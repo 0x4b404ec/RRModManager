@@ -1,0 +1,35 @@
+# 测试与已知限制
+
+## 跑测试
+
+```powershell
+dotnet test
+```
+
+全部 58 个用例应通过，耗时约 1 秒。
+
+## 覆盖范围
+
+| 主题 | 关键用例 |
+|---|---|
+| 路径安全 | `PathNormalizerTests`：`..`、盘符、非法字符、保留设备名、段尾空格/句点、越界解析 |
+| 顶层目录判定 | `RootDetectorTests`：modinfo 在根/在下一层、同名目录、`natives` 唯一顶层目录不被剥、多顶层目录标记歧义 |
+| 元数据 | `ModInfoParserTests`：大小写、引号、注释、坏行 |
+| 导入 | `ImportTests`：目录/压缩包、id 幂等、zip-slip 拦截、受管路径外文件被忽略 |
+| 计划 | `PlannerTests`：冲突裁决、外来文件阻塞/允许覆盖、收编、越界阻塞、缺失游戏目录 |
+| 执行 | `DeployTests`：**部署→卸载后目录树哈希逐字节复原**、覆盖后还原、幂等部署、第三方改动保护、崩溃回滚、哈希单调性 |
+| CLI | `CliTests`：端到端流程、阻塞返回 3、未知命令返回 2、`--dry-run` 不落盘 |
+
+## 手工验证（未自动化）
+
+**7z / rar 读取**：本机没有 7z/RAR 打包工具，自动化只覆盖 zip。读取走 SharpCompress 的 `ArchiveFactory`，需要人工确认：
+
+1. 用任意工具压一个含 `natives/` 的 `.7z`；
+2. `rrm import xxx.7z --game <key>`，确认文件数与 `modinfo.ini` 解析正常；
+3. 同样步骤换 `.rar` 再验一次。
+
+## M1 边界
+
+- 不生成/改写 `.pak`；`pak-mods` 模式的数字前缀排序规则留到 M3 与真游戏一起定。
+- 卸载不清理空目录。
+- 无 profile、无 `import-fluffy` 迁移（M2）、无 GUI（M3）。
