@@ -43,6 +43,10 @@ public sealed class RrmSession
     public RrmSession(string? dataRoot = null)
     {
         DataRoot = Path.GetFullPath(dataRoot ?? DefaultDataRoot());
+
+        // 便携优先：数据默认放程序目录下。程序目录不可写时明确报错，而不是偷偷落到用户目录。
+        EnsureDataRootWritable(DataRoot);
+
         Library = new ModLibrary(DataRoot);
         Games = new GameRegistry(DataRoot);
         Importer = new ModImporter(DataRoot, Library);
@@ -63,10 +67,28 @@ public sealed class RrmSession
     public SelectionStore Selections { get; }
     public Deployer Deployer { get; }
 
-    public static string DefaultDataRoot() =>
-        Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "RRModManager");
+    /// <summary>
+    /// 便携式数据根：程序所在目录下的 data/。不写 %LOCALAPPDATA%，避免用户数据散落在系统目录。
+    /// </summary>
+    public static string DefaultDataRoot() => Path.Combine(AppContext.BaseDirectory, "data");
+
+    private static void EnsureDataRootWritable(string dataRoot)
+    {
+        try
+        {
+            Directory.CreateDirectory(dataRoot);
+            var probe = Path.Combine(dataRoot, ".write-test");
+            File.WriteAllText(probe, string.Empty);
+            File.Delete(probe);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            throw new RrmException(
+                $"程序目录不可写，无法把数据放在 {dataRoot}{Environment.NewLine}" +
+                $"  原因: {ex.Message}{Environment.NewLine}" +
+                "  换到可写目录: rrm --root <目录> <命令>（或把程序解压到用户可写的位置）");
+        }
+    }
 
     public GameDefinition RegisterGame(
         string key,
