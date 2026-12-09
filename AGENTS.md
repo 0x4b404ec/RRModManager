@@ -1,0 +1,52 @@
+# RRModManager
+
+RE Engine 系游戏 mod 管理器。Core 只做"文件从哪来、放到哪、怎么撤"，不做游戏加载。
+
+## 技术栈与约束
+
+- .NET 8（`net8.0`），`Nullable enable`，xunit 2.9.2；SDK 10 可编译。
+- 唯一三方依赖：**SharpCompress 1.0.0**（MIT，纯托管解压 zip/7z/rar）。不引入 7z.exe/WinRAR 外部进程。
+- 不读写游戏 `.pak`。松散文件加载由 REFramework 提供，本工具只负责投放与记账。
+- 命令 `rrm`；数据默认 `%LOCALAPPDATA%\RRModManager`，`--root` 可覆盖（测试/便携）。
+
+## 分层
+
+```
+Core/
+  Paths        路径规范化、白名单判定、越界拦截、长路径
+  Io           Fs（长路径 + flush）、Hashing（sha256 / 目录树哈希）
+  Archives     压缩包读取、顶层目录判定
+  Metadata     modinfo.ini 解析
+  Library      staging 库与导入
+  Games        游戏定义（JSON 数据）与注册表
+  Planning     目标映射、冲突裁决、差异计划
+  Deployment   manifest、backup、journal、执行与回滚
+  State        启用集合
+  Application  RrmSession：UI/CLI 共用门面
+Cli/           参数解析 + 输出 + 退出码，不含业务判断
+```
+
+新增游戏只加 JSON，不改代码；新增界面只调 `RrmSession`，不碰 manifest/journal。
+
+## 硬性规则（改代码前先读）
+
+1. **日志先于动作**：`Deployer` 里任何写/删/还原，必须先 `journal.Append(...)` 再执行。违背这条，崩溃回滚就是假的。
+2. **写后校验哈希**：复制完算 sha256 对比，防止杀软/同步盘静默篡改。
+3. **不删来源不明的文件**：卸载时哈希不符就保留并报告；`recover` 时无法判定的文件移入 `trash/`，不直接删。
+4. **路径三重校验**：解包 entry、导入落库、部署目标各校验一次；越界一律拒绝并计入问题。
+5. **默认拒绝覆盖**：目标已有非本工具文件 → 阻塞；只有 `--allow-overwrite` 才备份后覆盖。
+6. **staging 不可变**：`library/<modId>/files/` 只读语义，重新导入生成新 id。
+
+## 命令
+
+```powershell
+dotnet build
+dotnet test          # 全部 58 个用例必须通过
+dotnet run --project src/RRModManager.Cli -- --root .\local-data --help
+```
+
+`local-data/` 已在 `.gitignore`，可放心用它做手工验证，不入库。
+
+## 文档
+
+入口 `docs/README.md`；设计文档在 `docs/superpowers/specs/`。

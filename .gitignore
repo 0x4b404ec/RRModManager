@@ -1,0 +1,27 @@
+# 构建产物
+bin/
+obj/
+publish/
+dist/
+*.user
+*.suo
+TestResults/
+*.trx
+
+# 前端
+web/node_modules/
+web/dist/
+web/.vite/
+*.tsbuildinfo
+
+# IDE
+.vs/
+.idea/
+.vscode/
+
+# 工具索引（体积大、可重建）
+.codegraph/
+
+# 本地运行数据（测试/调试产生的 mod 库，绝不入库）
+local-data/
+*.log
