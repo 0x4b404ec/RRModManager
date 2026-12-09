@@ -6,6 +6,7 @@ using RRModManager.Core.Games;
 using RRModManager.Core.Library;
 using RRModManager.Core.Planning;
 using RRModManager.Core.Serialization;
+using RRModManager.Core.Updates;
 
 namespace RRModManager.Cli;
 
@@ -35,6 +36,13 @@ public static class CliRunner
         }
 
         var json = parsed.Has("json");
+
+        // 更新后由新进程带着旧 exe 路径启动：等旧进程退出后删档，然后静默退出。
+        if (parsed.Value("post-update-cleanup") is { } cleanupPath)
+        {
+            Core.Updates.ExeReplacer.TryCleanup(cleanupPath);
+            return 0;
+        }
 
         try
         {
@@ -82,6 +90,10 @@ public static class CliRunner
                 return StatusCommand(session, parsed, stdout, json);
             case "recover":
                 return RecoverCommand(session, parsed, stdout, json);
+            case "version":
+                return VersionCommand(session, parsed, stdout, json);
+            case "update":
+                return UpdateCommand(session, parsed, stdout, json);
             default:
                 throw new UsageException($"未知命令: {command}\n\n{HelpText}");
         }
@@ -445,8 +457,7 @@ public static class CliRunner
         return 0;
     }
 
-    private static int RecoverCommand(RrmSession session, ParsedArgs parsed, TextWriter stdout, bool json)
-    {
+    private static int RecoverCommand(RrmSession session, ParsedArgs parsed, TextWriter stdout, bool json)    {
         var result = session.Recover(parsed.Require("game"));
 
         if (json)
@@ -462,6 +473,138 @@ public static class CliRunner
         }
 
         return 0;
+    }
+
+    private static int VersionCommand(RrmSession session, ParsedArgs parsed, TextWriter stdout, bool json)
+    {
+        var service = new UpdateService(session.DataRoot, parsed.Value("repo"));
+
+        if (json)
+        {
+            stdout.WriteLine(JsonIo.Serialize(new
+            {
+                service.VersionText,
+                service.Commit,
+                service.Distribution,
+                service.Repository,
+                service.CanSelfUpdate,
+            }));
+            return 0;
+        }
+
+        stdout.WriteLine($"rrm {service.VersionText}" +
+                         (service.Commit is null ? string.Empty : $" (commit {service.Commit})") +
+                         $"  分发形态: {service.Distribution}");
+        stdout.WriteLine($"  更新源: {service.Repository}");
+
+        if (!service.CanSelfUpdate)
+        {
+            stdout.WriteLine("  提示: 本地构建（dev）或非 exe 启动，rrm update 不能自替换。");
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// <c>update --check</c> 只查不装（退出码 10 表示有新版本）；
+    /// <c>update</c> 下载 → 校验 → 替换 → 自动重启（<c>--no-restart</c> 则下次启动生效）。
+    /// </summary>
+    private static int UpdateCommand(RrmSession session, ParsedArgs parsed, TextWriter stdout, bool json)
+    {
+        var service = new UpdateService(session.DataRoot, parsed.Value("repo"));
+
+        UpdateCheckResult check;
+        try
+        {
+            check = service.CheckAsync().GetAwaiter().GetResult();
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new RrmException($"检查更新失败（网络）: {ex.Message}");
+        }
+        catch (TaskCanceledException)
+        {
+            throw new RrmException("检查更新失败：请求超时");
+        }
+
+        if (json)
+        {
+            stdout.WriteLine(JsonIo.Serialize(new
+            {
+                Current = check.Current.ToString(),
+                Latest = check.Latest.ToString(),
+                check.IsNewer,
+                check.TagName,
+                check.ReleaseUrl,
+                check.PublishedAt,
+                Assets = check.Assets.Select(a => new { a.Name, a.Size }),
+                check.Notes,
+            }));
+        }
+        else
+        {
+            stdout.WriteLine($"当前 {check.Current}" +
+                             (check.IsNewer ? $" → 最新 {check.Latest}（{check.TagName}）" : "，已是最新版本"));
+            if (check.IsNewer)
+            {
+                stdout.WriteLine($"  发布页: {check.ReleaseUrl}");
+                if (!string.IsNullOrWhiteSpace(check.Notes))
+                {
+                    var firstLine = check.Notes.Split('\n', 2)[0].Trim();
+                    if (firstLine.Length > 0)
+                    {
+                        stdout.WriteLine($"  说明: {firstLine}");
+                    }
+                }
+            }
+        }
+
+        if (!check.IsNewer)
+        {
+            return 0;
+        }
+
+        if (parsed.Has("check"))
+        {
+            return 10;
+        }
+
+        StagedUpdate staged;
+        try
+        {
+            staged = service.StageAsync(check).GetAwaiter().GetResult();
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new RrmException($"下载更新失败（网络）: {ex.Message}");
+        }
+
+        var backupPath = service.Apply(staged);
+        stdout.WriteLine($"已替换为 {staged.Version}，旧版本备份: {Path.GetFileName(backupPath)}");
+
+        if (parsed.Has("no-restart"))
+        {
+            stdout.WriteLine("下次启动生效（--no-restart）。");
+            return 0;
+        }
+
+        try
+        {
+            var startInfo = new System.Diagnostics.ProcessStartInfo(
+                Environment.ProcessPath!,
+                $"--post-update-cleanup \"{backupPath}\"")
+            {
+                UseShellExecute = false,
+            };
+            System.Diagnostics.Process.Start(startInfo);
+            stdout.WriteLine("正在重启新版本…");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            stdout.WriteLine($"自动重启失败（{ex.Message}），请手动重新打开 rrm。");
+            return 0;
+        }
     }
 
     private static void PrintPlan(RrmSession session, DeployPlan plan, string gameKey, TextWriter stdout, bool json)
@@ -585,7 +728,12 @@ public static class CliRunner
           rrm status --game <key> [--json]
           rrm recover --game <key>
 
-        退出码: 0 成功 · 1 失败 · 2 用法错误 · 3 需要人工介入
+        退出码: 0 成功 · 1 失败 · 2 用法错误 · 3 需要人工介入 · 10 有新版本（update --check）
+
+        程序:
+          rrm version [--json]
+          rrm update --check [--json]      # 只查，有新版本返回 10
+          rrm update [--no-restart]        # 下载→SHA256 校验→替换→重启
 
         说明:
           - 只复制文件，不改写游戏 .pak；松散文件加载依赖 REFramework。

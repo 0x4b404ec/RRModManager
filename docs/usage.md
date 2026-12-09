@@ -21,7 +21,17 @@
 
 `modId` 支持唯一前缀，例如 `enable hd-alice`。全局选项：`--root <数据目录>`、`--json`。
 
-退出码：`0` 成功 · `1` 失败 · `2` 用法错误 · `3` 需要人工介入（被阻塞、需 `--allow-overwrite`、有未完成事务）。
+退出码：`0` 成功 · `1` 失败 · `2` 用法错误 · `3` 需要人工介入（被阻塞、需 `--allow-overwrite`、有未完成事务） · `10` 有新版本（`update --check`）。
+
+## 程序自身
+
+| 命令 | 作用 |
+|---|---|
+| `version [--json]` | 版本、提交号、分发形态（selfcontained / frameworkdependent / dev）、更新源 |
+| `update --check [--json]` | 只查最新版；有新版本返回 `10` |
+| `update [--no-restart]` | 下载 → SHA256 校验 → 替换 exe → 自动重启（`--no-restart` 下次启动生效） |
+
+发布与更新细节（资产命名、校验、失败回滚、手动回退）见 [发布与更新](release.md)。
 
 ## 内置预设
 
@@ -50,6 +60,8 @@ rrm game add sf6 --dir "D:\Steam\steamapps\common\Street Fighter 6" --preset sf6
 - **崩溃**：任何中断都会留下 `state/<game>/journal.jsonl`，`status` 会提示，`recover` 按日志逆序回滚并恢复旧 manifest。
 
 ## 数据目录
+
+**数据放在程序目录下的 `data/`**（便携，不写 `%LOCALAPPDATA%`）。程序目录不可写时直接报错，不会偷偷落到用户目录；需要时用 `--root <目录>` 指定。
 
 ```
 <root>/config/games/<key>.json        游戏定义（可手改）

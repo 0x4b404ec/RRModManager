@@ -7,7 +7,7 @@ RE Engine 系游戏 mod 管理器。Core 只做"文件从哪来、放到哪、�
 - .NET 8（`net8.0`），`Nullable enable`，xunit 2.9.2；SDK 10 可编译。
 - 唯一三方依赖：**SharpCompress 1.0.0**（MIT，纯托管解压 zip/7z/rar）。不引入 7z.exe/WinRAR 外部进程。
 - 不读写游戏 `.pak`。松散文件加载由 REFramework 提供，本工具只负责投放与记账。
-- 命令 `rrm`；数据默认 `%LOCALAPPDATA%\RRModManager`，`--root` 可覆盖（测试/便携）。
+- 命令 `rrm`；**数据默认放程序目录下的 `data/`**（便携，不写用户目录）。程序目录不可写时直接报错，提示用 `--root`；不要偷偷回落到 `%LOCALAPPDATA%`。
 
 ## 分层
 
@@ -42,7 +42,7 @@ Cli/           参数解析 + 输出 + 退出码，不含业务判断
 
 ```powershell
 dotnet build
-dotnet test          # 全部 75 个用例必须通过
+dotnet test          # 全部 96 个用例必须通过
 dotnet run --project src/RRModManager.Cli -- --root .\local-data --help
 ```
 

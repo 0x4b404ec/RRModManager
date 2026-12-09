@@ -23,5 +23,7 @@ web/.vite/
 .codegraph/
 
 # 本地运行数据（测试/调试产生的 mod 库，绝不入库）
+data/
 local-data/
+/out/
 *.log

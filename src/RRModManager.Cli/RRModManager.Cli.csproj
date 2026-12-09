@@ -6,7 +6,13 @@
     <RootNamespace>RRModManager.Cli</RootNamespace>
     <AssemblyName>rrm</AssemblyName>
     <PublishSingleFile Condition="'$(PublishSingleFile)' == ''">false</PublishSingleFile>
+    <!-- selfcontained / frameworkdependent / dev（本地构建）：更新器据此选发布资产 -->
+    <Distribution Condition="'$(Distribution)' == ''">dev</Distribution>
   </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="Distribution" Value="$(Distribution)" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\RRModManager.Core\RRModManager.Core.csproj" />

@@ -1,0 +1,67 @@
+# 发布与更新
+
+## 发布
+
+推 tag 即发布（`.github/workflows/release.yml`）：
+
+```powershell
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+CI 会 `test → 两次 publish → 打包 → 写校验文件 → 建 Release`。`main` 与 PR 只跑 `test`（`ci.yml`）。
+
+### 资产契约（改名字等于改协议）
+
+| 资产 | 内容 |
+|---|---|
+| `RRModManager-<ver>-win-x64-selfcontained.zip` | 单文件，自带 .NET 运行时，解压即用 |
+| `RRModManager-<ver>-win-x64-frameworkdependent.zip` | 单文件，体积小，需装 .NET 8 运行时 |
+| `SHA256SUMS.txt` | 每行 `<sha256>  <文件名>`（sha256sum 格式） |
+
+`<ver>` 由 tag 去掉 `v` 得到，必须 `major.minor.patch`。压缩包内只有 `rrm.exe`。
+
+更新器按 `Core/Updates/UpdateAssets.cs` 找资产：包里打进去的 `Distribution`（`selfcontained` / `frameworkdependent`）决定下载哪一个；`SHA256SUMS.txt` 里没有对应条目就拒绝安装。
+
+### 本地复现
+
+```powershell
+$v = "0.2.0"
+dotnet publish src/RRModManager.Cli -c Release -r win-x64 --self-contained true `
+  -p:PublishSingleFile=true -p:Distribution=selfcontained -p:Version=$v -p:DebugType=none -o out/selfcontained
+```
+
+## 更新机制
+
+```
+rrm update --check   → 查 /releases/latest，比较 semver，有新版本退出码 10
+rrm update           → 下载 → SHA256 校验 → 解出 rrm.exe 到 <数据根>/updates/<ver>/
+                     → 旧 exe 改名 .old-<时间戳> → 放新 exe → 校验 → 启动新进程
+                     → 新进程带 --post-update-cleanup，等旧进程退出后删 .old
+rrm update --no-restart → 只替换，下次启动生效
+```
+
+为什么不是零重启：Windows 不允许覆盖正在运行的 exe，只能改名后放新文件。要做到"改完即生效"得把 Core 抽成可卸载 DLL 或独立 backend 进程，属于架构级重构。
+
+### 失败语义
+
+| 情况 | 行为 |
+|---|---|
+| 网络失败 / 404 | 报错，退出 1，不动本地文件 |
+| 缺 `SHA256SUMS.txt` 或没有本形态条目 | 拒绝安装（fail-closed），不动本地文件 |
+| 下载哈希不匹配 | 删除临时包，拒绝安装 |
+| 包内不是恰好一个 `rrm.exe` 或路径非法 | 拒绝安装 |
+| 替换时复制/校验失败 | 删除半成品，把 `.old-*` 改回原名，保留旧版本 |
+| 自动重启失败 | 打印提示，本次进程正常退出，新版本下次启动生效 |
+
+### 限制
+
+- `Distribution=dev`（本地 `dotnet build`/`dotnet run`）不能自更新：`rrm update` 会拒绝并提示手动下载。
+- 通过 `dotnet run` 启动（进程不是 exe）同样拒绝。
+- 更新只替换 `rrm.exe`；将来若增加 `wwwroot` 之类的旁路文件，需要扩展资产与解包逻辑。
+- 仓库必须是公开的：未认证访问私有仓库的 `releases/latest` 会返回 404。
+- 未做代码签名，首次运行可能触发 SmartScreen；后续可加签名与签名校验。
+
+## 手动恢复
+
+更新后启动异常时，把同目录下的 `rrm.exe.old-<时间戳>` 改回 `rrm.exe` 即可回退到旧版本。

@@ -1,0 +1,123 @@
+using System.Reflection;
+
+namespace RRModManager.Core.Updates;
+
+/// <summary>
+/// 更新门面：CLI 只跟它打交道。仓库地址、当前版本、分发形态都从这里读，
+/// 便于以后换下载源或加签名而不改命令层。
+/// </summary>
+public sealed class UpdateService
+{
+    public const string DefaultRepository = "0x4b404ec/RRModManager";
+    public const string RepositoryOverrideVariable = "RRM_UPDATE_REPO";
+
+    public UpdateService(string dataRoot, string? repository = null, HttpClient? http = null)
+    {
+        DataRoot = dataRoot;
+        Repository = ResolveRepository(repository);
+        Distribution = ReadMetadata("Distribution") ?? UpdateAssets.Development;
+        VersionText = ReadVersion();
+        Commit = ReadCommit();
+        Http = http ?? CreateHttpClient();
+    }
+
+    public string DataRoot { get; }
+    public string Repository { get; }
+    public string Distribution { get; }
+    public string VersionText { get; }
+    public string? Commit { get; }
+    public HttpClient Http { get; }
+
+    public SemanticVersion CurrentVersion =>
+        SemanticVersion.TryParse(VersionText, out var version)
+            ? version
+            : new SemanticVersion(0, 0, 0);
+
+    /// <summary>能不能自更新：必须是发布版（有分发形态），且进程本身是 exe（不是 dotnet run 的 dll）。</summary>
+    public bool CanSelfUpdate =>
+        Distribution is UpdateAssets.SelfContained or UpdateAssets.FrameworkDependent &&
+        Environment.ProcessPath is { } path &&
+        path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+
+    public string StagingDirectory => Path.Combine(DataRoot, "updates");
+
+    public Task<UpdateCheckResult> CheckAsync(CancellationToken cancellationToken = default) =>
+        new UpdateChecker(Http, Repository).CheckAsync(CurrentVersion, cancellationToken);
+
+    public Task<StagedUpdate> StageAsync(UpdateCheckResult check, CancellationToken cancellationToken = default) =>
+        new UpdateDownloader(Http).StageAsync(check, Distribution, StagingDirectory, cancellationToken);
+
+    public string Apply(StagedUpdate staged)
+    {
+        if (!CanSelfUpdate)
+        {
+            throw new RrmException(
+                "当前不是发布版（或是通过 dotnet run 启动的），不能自更新。" +
+                "请手动下载 Release 里的压缩包替换。");
+        }
+
+        return ExeReplacer.Replace(Environment.ProcessPath!, staged.StagedExePath);
+    }
+
+    private string ResolveRepository(string? explicitRepository)
+    {
+        var repository = explicitRepository;
+        if (string.IsNullOrWhiteSpace(repository))
+        {
+            repository = Environment.GetEnvironmentVariable(RepositoryOverrideVariable);
+        }
+
+        if (string.IsNullOrWhiteSpace(repository))
+        {
+            repository = DefaultRepository;
+        }
+
+        if (!repository.Contains('/'))
+        {
+            throw new RrmException($"仓库名必须是 owner/repo 形式: {repository}");
+        }
+
+        return repository;
+    }
+
+    private static HttpClient CreateHttpClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(120) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("RRModManager");
+        return client;
+    }
+
+    private static Assembly TargetAssembly =>
+        Assembly.GetEntryAssembly() ?? typeof(UpdateService).Assembly;
+
+    private static string ReadVersion()
+    {
+        var assembly = TargetAssembly;
+        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        var version = assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+
+        // InformationalVersion 形如 1.2.3+abc1234：取数字部分，提交号另有去处。
+        var text = string.IsNullOrWhiteSpace(informational) ? version : informational;
+        var plus = text.IndexOf('+');
+        return plus >= 0 ? text[..plus] : text;
+    }
+
+    private static string? ReadCommit()
+    {
+        var informational = TargetAssembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (informational is null)
+        {
+            return null;
+        }
+
+        var plus = informational.IndexOf('+');
+        return plus >= 0 && plus + 1 < informational.Length ? informational[(plus + 1)..] : null;
+    }
+
+    private static string? ReadMetadata(string key) =>
+        TargetAssembly
+            .GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(attribute => attribute.Key.Equals(key, StringComparison.OrdinalIgnoreCase))
+            ?.Value;
+}

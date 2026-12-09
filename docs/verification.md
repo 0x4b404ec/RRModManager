@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 75 个用例应通过，耗时约 1 秒。
+全部 96 个用例应通过，耗时约 1 秒。
 
 ## 覆盖范围
 
@@ -18,10 +18,18 @@ dotnet test
 | 导入 | `ImportTests`：目录/压缩包、id 幂等、zip-slip 拦截、受管路径外文件被忽略 |
 | 计划 | `PlannerTests`：冲突裁决、外来文件阻塞/允许覆盖、收编、越界阻塞、缺失游戏目录 |
 | 预设 | `GamePresetsTests`：id/别名唯一、模式与受管路径合法、REFramework 环境提示、SF6 根目录 pak 与 Tekken 8 三件套端到端部署/卸载 |
+| 更新 | `UpdatesTests`：semver 比较、资产选择、SHA256SUMS 解析、下载后哈希校验、校验不符/缺校验文件被拒、exe 替换与回滚、旧包清理 |
 | 执行 | `DeployTests`：**部署→卸载后目录树哈希逐字节复原**、覆盖后还原、幂等部署、第三方改动保护、崩溃回滚、哈希单调性 |
 | CLI | `CliTests`：端到端流程、预设注册与覆盖、`--all` 跳过不适配的 mod、阻塞返回 3、未知命令返回 2、`--dry-run` 不落盘 |
 
 ## 手工验证（未自动化）
+
+**发布与自更新**：CI 出包与 `rrm update` 的真机流程必须在真实 Release 上走一遍（本机只能验证 publish 产物能跑、`version --json` 正确）：
+
+1. 推 tag `v0.2.0`，确认 Actions 产出两个 zip 与 `SHA256SUMS.txt`；
+2. 下载 selfcontained 包解压，`rrm version --json` 应为 `"distribution": "selfcontained"`；
+3. `rrm update --check` 应返回 0（已最新）；
+4. 再推 `v0.2.1`，用 0.2.0 执行 `rrm update`，确认替换后自动重启、`.old-*` 被清理。
 
 **预设路径**：`sf6`（pak 在游戏根目录）、`tekken8`（`Polaris/Content/Paks/Mods`）、`re9`（`pak_mods/`）的路径来自社区 mod 安装指南，本机没有这些游戏。首次使用前请先 `rrm plan` 核对目标路径，确认后再 `deploy`。
 
