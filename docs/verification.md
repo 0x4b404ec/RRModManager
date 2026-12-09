@@ -24,12 +24,13 @@ dotnet test
 
 ## 手工验证（未自动化）
 
-**发布与自更新**：CI 出包已在本仓库的 `v0.1.0` 上实跑通过（两个 zip + `SHA256SUMS.txt`）；`rrm update` 的完整链路（检查 → 下载 → 校验 → 替换 → 自动重启 → 清理 `.old`）已用本地 mock 源验证。仍需人工确认的是**跨版本真实升级**：
+**发布与自更新**：CI 出包已在 `v0.1.0` / `v0.1.1` 上实跑通过（两个 zip + `SHA256SUMS.txt`，`update --check` 跨版本返回 10）；`rrm update` 的完整链路（检查 → 下载 → 校验 → 替换 → 自动重启 → 清理 `.old`）用本地 mock 源验证通过。
 
-1. 推 tag `v0.2.0`，确认 Actions 产出两个 zip 与 `SHA256SUMS.txt`；
-2. 下载 selfcontained 包解压，`rrm version --json` 应为 `"distribution": "selfcontained"`；
-3. `rrm update --check` 应返回 0（已最新）；
-4. 用旧版本执行 `rrm update`，确认替换后自动重启、`.old-*` 被清理。
+**仍需人工确认**：本机到 GitHub Release CDN（`release-assets.githubusercontent.com`）的大文件连接会被网络中继掐断（curl 可下、HTTP 客户端中途 reset），所以真实 30MB 包升级没在真机网络跑通。请在正常网络下验证：
+
+1. 用 `v0.1.0` 的 selfcontained 包解压，`rrm update` 升级到 `v0.1.1`；
+2. 确认自动重启后 `rrm version` 已是新版本、目录里没有残留 `.old-*`；
+3. 被墙/企业网环境可用 `RRM_UPDATE_API` 指向镜像，或手动替换 `rrm.exe`。
 
 **预设路径**：`sf6`（pak 在游戏根目录）、`tekken8`（`Polaris/Content/Paks/Mods`）、`re9`（`pak_mods/`）的路径来自社区 mod 安装指南，本机没有这些游戏。首次使用前请先 `rrm plan` 核对目标路径，确认后再 `deploy`。
 
