@@ -30,12 +30,15 @@ public sealed class GameDefinition
     /// <summary>相对游戏目录的受管路径，可指向目录或单个文件；比较时大小写不敏感。</summary>
     public List<string> ManagedPaths { get; set; } = [];
 
+    /// <summary>注册时用的内置预设（如 sf6 / tekken8 / re4），便于诊断，可空。</summary>
+    public string? PresetId { get; set; }
+
     public bool RequiresReframework { get; set; }
 
     public bool IsManagedPath(string relativePath)
     {
         var key = PathNormalizer.ToKey(relativePath);
-        return ManagedPaths.Any(managed => PathNormalizer.IsUnder(key, PathNormalizer.ToKey(managed)));
+        return ManagedPaths.Any(managed => PathNormalizer.MatchesManaged(key, managed));
     }
 
     public string ResolveTarget(string relativePath) =>

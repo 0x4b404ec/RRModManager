@@ -6,11 +6,12 @@
 
 | 命令 | 作用 |
 |---|---|
-| `game add <key> --dir <目录> [--name <显示名>] [--mode loose\|pak-mods\|basic] [--managed a,b]` | 注册游戏；`--managed` 是写入白名单，`basic` 模式必填 |
+| `game presets` | 列出内置预设（sf6 / tekken8 / re2 / re3 / re4 / re8 / re9） |
+| `game add <key> --dir <目录> [--preset <id>] [--name <显示名>] [--mode ...] [--managed a,b]` | 注册游戏；`--preset` 自动带上模式与受管路径 |
 | `game list` | 列出已注册游戏 |
 | `import <压缩包\|目录> --game <key> [--name <名称>]` | 解包进 staging 库（zip/7z/rar/tar），自动剥顶层目录 |
 | `list [--game <key>]` | 列出库里的 mod，`*` 表示已启用 |
-| `enable <modId> \| --all --game <key>` | 启用（追加到末尾） |
+| `enable <modId> \| --all --game <key>` | 启用（追加到末尾）；`--all` 只启用适配该游戏的 mod |
 | `disable <modId> \| --all --game <key>` | 禁用 |
 | `plan --game <key> [--allow-overwrite] [--json]` | 只算不改：写入/删除/还原/备份/冲突/阻塞 |
 | `deploy --game <key> [--allow-overwrite] [--dry-run]` | 执行计划 |
@@ -21,6 +22,22 @@
 `modId` 支持唯一前缀，例如 `enable hd-alice`。全局选项：`--root <数据目录>`、`--json`。
 
 退出码：`0` 成功 · `1` 失败 · `2` 用法错误 · `3` 需要人工介入（被阻塞、需 `--allow-overwrite`、有未完成事务）。
+
+## 内置预设
+
+```powershell
+rrm game presets
+rrm game add sf6 --dir "D:\Steam\steamapps\common\Street Fighter 6" --preset sf6
+```
+
+| 预设 | 部署模式 | 受管路径 | 备注 |
+|---|---|---|---|
+| `sf6` | pak | `natives`, `reframework`, `*.pak` | pak 放游戏根目录；不自动改写 patch 序号 |
+| `tekken8` | pak | `Polaris/Content/Paks/Mods`, `.../~mods` | `.pak/.ucas/.utoc` 需同目录 |
+| `re2` `re3` `re4` `re8` | loose | `natives`, `reframework`, `dinput8.dll` | 需要 REFramework |
+| `re9` | pak | `pak_mods`, `reframework` | 2024+ 引擎封了 `natives` |
+
+别名可用：`tk8`、`re4r`、`village`、`requiem` 等。显式 `--mode` / `--managed` 会覆盖预设；只覆盖 `--mode` 时受管路径回落到该模式的默认值。预设路径来自社区 mod 安装指南，尚未实机验证。
 
 ## 行为约定
 

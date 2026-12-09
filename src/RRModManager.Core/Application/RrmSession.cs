@@ -73,7 +73,9 @@ public sealed class RrmSession
         string gameDirectory,
         string? displayName = null,
         DeploymentMode mode = DeploymentMode.Loose,
-        IReadOnlyList<string>? managedPaths = null)
+        IReadOnlyList<string>? managedPaths = null,
+        string? presetId = null,
+        bool? requiresReframework = null)
     {
         if (!GameDefaults.IsValidKey(key))
         {
@@ -89,7 +91,7 @@ public sealed class RrmSession
         var managed = new List<string>();
         foreach (var raw in managedPaths ?? GameDefaults.DefaultManagedPaths(mode))
         {
-            if (!Paths.PathNormalizer.TryNormalize(raw, out var normalized, out var error))
+            if (!Paths.PathNormalizer.TryNormalizeManagedPattern(raw, out var normalized, out var error))
             {
                 throw new UsageException($"受管路径非法 '{raw}': {error}");
             }
@@ -109,7 +111,8 @@ public sealed class RrmSession
             GameDirectory = fullDirectory,
             Mode = mode,
             ManagedPaths = managed,
-            RequiresReframework = GameDefaults.RequiresReframework(mode),
+            PresetId = presetId,
+            RequiresReframework = requiresReframework ?? GameDefaults.RequiresReframework(mode),
         };
 
         Games.Save(definition);
@@ -213,6 +216,15 @@ public sealed class RrmSession
             files,
             Journals.Exists(gameKey),
             manifest?.DeployedAt);
+    }
+
+    /// <summary>库里哪些 mod 的每个文件都落在该游戏的受管路径内（用于 <c>enable --all</c>）。</summary>
+    public IReadOnlyList<StagedMod> DeployableMods(string gameKey)
+    {
+        var game = Games.GetRequired(gameKey);
+        return Library.List()
+            .Where(mod => mod.Files.Count > 0 && mod.Files.All(file => game.IsManagedPath(file.Path)))
+            .ToList();
     }
 
     /// <summary>允许用 modId 前缀（唯一匹配）代替完整 id，CLI 里少打一半字。</summary>

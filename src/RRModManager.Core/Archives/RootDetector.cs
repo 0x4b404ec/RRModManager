@@ -53,10 +53,15 @@ public static class RootDetector
     /// <param name="files">已规范化的相对路径（'/' 分隔）。</param>
     /// <param name="sourceName">压缩包文件名（不含扩展名）或导入目录名。</param>
     /// <param name="protectedRootNames">受管根名（natives、nativePC、reframework…），它们不能被当成顶层目录剥掉。</param>
+    /// <param name="managedPatterns">
+    /// 游戏定义的受管路径。给了就用"哪个根目录能落下最多可部署文件"来选根，
+    /// 避免把 <c>Polaris/Content/Paks/Mods</c> 这种本身就是游戏路径的顶层目录剥掉。
+    /// </param>
     public static RootDetection Detect(
         IReadOnlyCollection<string> files,
         string sourceName,
-        IReadOnlyCollection<string>? protectedRootNames = null)
+        IReadOnlyCollection<string>? protectedRootNames = null,
+        IReadOnlyCollection<string>? managedPatterns = null)
     {
         var warnings = new List<string>();
         var paths = FilterJunk(files);
@@ -85,37 +90,80 @@ public static class RootDetector
         }
 
         var topDirectories = TopLevelDirectories(paths);
-        if (topDirectories.Count != 1)
+        var stripped = topDirectories.Count == 1 && IsSingleTopLevelDirectory(paths, topDirectories[0])
+            ? topDirectories[0]
+            : null;
+
+        var isSameName = stripped is not null &&
+            string.IsNullOrWhiteSpace(sourceName) is false &&
+            stripped.Equals(sourceName, StringComparison.OrdinalIgnoreCase);
+
+        // 3) 有受管路径时按"可部署文件数"决定要不要剥顶层目录。
+        if (stripped is not null && managedPatterns is { Count: > 0 })
         {
-            warnings.Add("包内存在多个顶层目录且没有 modinfo.ini，按包根处理；请在 plan 输出里确认目标路径");
-            return new RootDetection(".", RootKind.Ambiguous, warnings);
+            var rootScore = ScoreManaged(".", paths, managedPatterns);
+            var strippedScore = ScoreManaged(stripped, paths, managedPatterns);
+
+            if (rootScore != 0 || strippedScore != 0)
+            {
+                if (strippedScore > rootScore)
+                {
+                    warnings.Add($"已剥掉顶层目录 '{stripped}' 以对齐游戏的受管路径");
+                    return new RootDetection(stripped, isSameName ? RootKind.SameNameDirectory : RootKind.PackageRoot, warnings);
+                }
+
+                return new RootDetection(".", RootKind.PackageRoot, warnings);
+            }
         }
 
-        var only = topDirectories[0];
+        if (stripped is null)
+        {
+            if (topDirectories.Count > 1)
+            {
+                warnings.Add("包内存在多个顶层目录且没有 modinfo.ini，按包根处理；请在 plan 输出里确认目标路径");
+                return new RootDetection(".", RootKind.Ambiguous, warnings);
+            }
 
-        // 3) 唯一顶层目录本身就是受管根（natives 等）→ 它就是游戏根下的目录，不能剥。
-        //    这一条必须排在"同名目录"之前：natives.zip 里只装 natives/ 很常见。
+            return new RootDetection(".", RootKind.PackageRoot, warnings);
+        }
+
+        // 4) 唯一顶层目录本身就是受管根（natives 等）→ 它就是游戏根下的目录，不能剥。
         if (protectedRootNames is not null &&
-            protectedRootNames.Any(name => PathNormalizer.ToKey(name) == PathNormalizer.ToKey(only)))
+            protectedRootNames.Any(name => PathNormalizer.ToKey(name) == PathNormalizer.ToKey(stripped)))
         {
             return new RootDetection(".", RootKind.PackageRoot, warnings);
         }
 
-        // 4) 唯一顶层目录与包同名。
-        if (string.IsNullOrWhiteSpace(sourceName) is false &&
-            only.Equals(sourceName, StringComparison.OrdinalIgnoreCase))
+        // 5) 唯一顶层目录与包同名。
+        if (isSameName)
         {
-            return new RootDetection(only, RootKind.SameNameDirectory, warnings);
+            return new RootDetection(stripped, RootKind.SameNameDirectory, warnings);
         }
 
-        // 5) 唯一顶层目录：剥掉（<任意名字>/natives/... 这类布局）。
-        if (IsSingleTopLevelDirectory(paths, only))
+        // 6) 兜底：剥掉唯一顶层目录（<任意名字>/natives/...）。
+        warnings.Add($"已自动剥掉顶层目录 '{stripped}'；若非预期请检查目标路径");
+        return new RootDetection(stripped, RootKind.PackageRoot, warnings);
+    }
+
+    private static int ScoreManaged(string root, IReadOnlyCollection<string> paths, IReadOnlyCollection<string> managedPatterns)
+    {
+        var count = 0;
+        foreach (var path in paths)
         {
-            warnings.Add($"已自动剥掉顶层目录 '{only}'；若非预期请检查目标路径");
-            return new RootDetection(only, RootKind.PackageRoot, warnings);
+            if (root != "." && !path.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var deployable = root == "." ? path : path[(root.Length + 1)..];
+            var key = PathNormalizer.ToKey(deployable);
+            if (managedPatterns.Any(pattern => PathNormalizer.MatchesManaged(key, pattern)))
+            {
+                count++;
+            }
         }
 
-        return new RootDetection(".", RootKind.PackageRoot, warnings);
+        return count;
     }
 
     private static List<string> TopLevelDirectories(IReadOnlyCollection<string> paths) =>

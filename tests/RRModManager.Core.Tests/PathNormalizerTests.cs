@@ -61,6 +61,33 @@ public class PathNormalizerTests
     }
 
     [Fact]
+    public void MatchesManagedHandlesWildcardsWithoutCrossingDirectories()
+    {
+        Assert.True(PathNormalizer.MatchesManaged("re_chunk_000.pak.patch_007.pak", "*.pak"));
+        Assert.False(PathNormalizer.MatchesManaged("x.pakx", "*.pak"));
+        Assert.False(PathNormalizer.MatchesManaged("natives/stm/x.pak", "*.pak"));
+        Assert.True(PathNormalizer.MatchesManaged("a.pak", "?.pak"));
+        Assert.False(PathNormalizer.MatchesManaged("ab.pak", "?.pak"));
+        Assert.True(PathNormalizer.MatchesManaged("natives/stm/a.pfb", "natives"));
+        Assert.True(PathNormalizer.MatchesManaged("polaris/content/paks/mods/a.pak", "Polaris/Content/Paks/Mods"));
+        Assert.False(PathNormalizer.MatchesManaged("data/a.pak", "Polaris/Content/Paks/Mods"));
+    }
+
+    [Fact]
+    public void ManagedPatternsAllowWildcardsButStillBlockTraversal()
+    {
+        Assert.True(PathNormalizer.TryNormalizeManagedPattern("*.pak", out var pattern, out _));
+        Assert.Equal("*.pak", pattern);
+
+        // 普通路径不允许通配符，避免把模式误当文件名
+        Assert.False(PathNormalizer.TryNormalize("*.pak", out _, out _));
+
+        Assert.False(PathNormalizer.TryNormalizeManagedPattern("../*.pak", out _, out _));
+        Assert.False(PathNormalizer.TryNormalizeManagedPattern("/natives/*.pak", out _, out _));
+        Assert.False(PathNormalizer.TryNormalizeManagedPattern("C:/*.pak", out _, out _));
+    }
+
+    [Fact]
     public void ResolveUnderBlocksEscapes()
     {
         var root = Path.Combine(Path.GetTempPath(), "rrm-path-tests", Guid.NewGuid().ToString("N"));

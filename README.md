@@ -8,7 +8,8 @@ RE Engine 系游戏（RE2/3/4 Remake、RE8、DMC5、MH Rise 等）的 mod 管理
 dotnet build
 $rrm = "src/RRModManager.Cli/bin/Debug/net8.0/rrm.exe"
 
-& $rrm game add re4 --dir "D:\Steam\steamapps\common\RESIDENT EVIL 4  BIOHAZARD RE4"
+& $rrm game add re4 --dir "D:\Steam\steamapps\common\RESIDENT EVIL 4  BIOHAZARD RE4" --preset re4
+& $rrm game presets           # 内置 sf6 / tekken8 / re2 / re3 / re4 / re8 / re9
 & $rrm import "D:\Downloads\HD Alice.zip" --game re4
 & $rrm enable hd-alice --game re4
 & $rrm plan   --game re4      # 先看影响面

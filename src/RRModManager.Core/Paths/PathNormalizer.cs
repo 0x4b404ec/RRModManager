@@ -1,3 +1,6 @@
+﻿using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
+
 namespace RRModManager.Core.Paths;
 
 /// <summary>
@@ -7,6 +10,9 @@ namespace RRModManager.Core.Paths;
 public static class PathNormalizer
 {
     private static readonly char[] InvalidChars = ['<', '>', ':', '"', '|', '?', '*'];
+
+    /// <summary>受管路径模式允许通配，只禁 Windows 文件名禁用字符。</summary>
+    private static readonly char[] InvalidCharsWithoutWildcards = ['<', '>', ':', '"', '|'];
 
     // Windows 保留设备名。带扩展名同样非法（CON.txt == CON）。
     private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
@@ -18,11 +24,24 @@ public static class PathNormalizer
 
     public const int MaxSegmentLength = 255;
 
-    /// <summary>
-    /// 规范化成功时 <paramref name="normalized"/> 是 '/' 分隔、无首尾斜杠的相对路径。
+    /// <summary>规范化成功时 <paramref name="normalized"/> 是 '/' 分隔、无首尾斜杠的相对路径。
     /// 失败时 <paramref name="error"/> 给出人可读原因；调用方不得使用 normalized。
     /// </summary>
-    public static bool TryNormalize(string? raw, out string normalized, out string? error)
+    public static bool TryNormalize(string? raw, out string normalized, out string? error) =>
+        TryNormalizeCore(raw, allowWildcards: false, out normalized, out error);
+
+    /// <summary>
+    /// 受管路径模式：允许 <c>*</c>（任意个非分隔符字符）与 <c>?</c>（单个非分隔符字符）。
+    /// 通配符不跨越 '/'，所以 <c>*.pak</c> 只匹配根目录的 pak，不会匹配子目录。
+    /// </summary>
+    public static bool TryNormalizeManagedPattern(string? raw, out string normalized, out string? error) =>
+        TryNormalizeCore(raw, allowWildcards: true, out normalized, out error);
+
+    private static bool TryNormalizeCore(
+        string? raw,
+        bool allowWildcards,
+        out string normalized,
+        out string? error)
     {
         normalized = string.Empty;
 
@@ -76,7 +95,7 @@ public static class PathNormalizer
                 return false;
             }
 
-            if (segment.IndexOfAny(InvalidChars) >= 0)
+            if (segment.IndexOfAny(allowWildcards ? InvalidCharsWithoutWildcards : InvalidChars) >= 0)
             {
                 error = $"路径段包含非法字符: '{segment}'";
                 return false;
@@ -165,5 +184,27 @@ public static class PathNormalizer
         }
 
         return relativeKey.StartsWith(managedKey + "/", StringComparison.Ordinal);
+    }
+
+    private static readonly ConcurrentDictionary<string, Regex> ManagedPatternCache = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 受管路径匹配。模式含通配符时按"整条相对路径"匹配（通配符不跨 '/'），
+    /// 否则沿用目录前缀语义。调用方必须传入已规范化为小写的 key。
+    /// </summary>
+    public static bool MatchesManaged(string relativeKey, string managedPattern)
+    {
+        var pattern = ToKey(managedPattern);
+
+        if (pattern.IndexOfAny(['*', '?']) < 0)
+        {
+            return IsUnder(relativeKey, pattern);
+        }
+
+        var regex = ManagedPatternCache.GetOrAdd(pattern, static p => new Regex(
+            "^" + Regex.Escape(p).Replace("\\*", "[^/]*").Replace("\\?", "[^/]") + "$",
+            RegexOptions.CultureInvariant));
+
+        return regex.IsMatch(relativeKey);
     }
 }

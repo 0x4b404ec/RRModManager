@@ -86,6 +86,30 @@ public class RootDetectorTests
     }
 
     [Fact]
+    public void ManagedPatternsDecideWhetherTopDirectoryIsStripped()
+    {
+        // UE 布局：顶层目录本身就是游戏路径，不能剥。
+        var ue = RootDetector.Detect(
+            ["Polaris/Content/Paks/Mods/a.pak", "Polaris/Content/Paks/Mods/a.ucas"],
+            "ReinaSkin",
+            null,
+            ["Polaris/Content/Paks/Mods"]);
+        Assert.Equal(".", ue.Root);
+
+        // Fluffy 布局：顶层目录是 mod 自己的名字，要剥。
+        var fluffy = RootDetector.Detect(
+            ["ModName/natives/a.pfb"],
+            "ModName",
+            null,
+            ["natives"]);
+        Assert.Equal("ModName", fluffy.Root);
+
+        // SF6：根目录 pak 直接命中通配模式。
+        var sf6 = RootDetector.Detect(["chunli.pak"], "chunli", null, ["*.pak"]);
+        Assert.Equal(".", sf6.Root);
+    }
+
+    [Fact]
     public void EmptyArchiveIsReported()
     {
         var result = RootDetector.Detect([], "Empty", ProtectedRoots);

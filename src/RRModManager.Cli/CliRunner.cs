@@ -106,12 +106,32 @@ public static class CliRunner
                 return 0;
             }
 
-            stdout.WriteLine($"{"key",-12} {"模式",-8} {"受管路径",-34} 目录");
+            stdout.WriteLine($"{"key",-12} {"模式",-8} {"预设",-10} {"受管路径",-40} 目录");
             foreach (var game in games)
             {
-                stdout.WriteLine($"{game.Key,-12} {ToModeText(game.Mode),-8} {string.Join(",", game.ManagedPaths),-34} {game.GameDirectory}");
+                stdout.WriteLine($"{game.Key,-12} {ToModeText(game.Mode),-8} {game.PresetId ?? "-",-10} {string.Join(",", game.ManagedPaths),-40} {game.GameDirectory}");
             }
 
+            return 0;
+        }
+
+        if (sub.Equals("presets", StringComparison.OrdinalIgnoreCase))
+        {
+            if (json)
+            {
+                stdout.WriteLine(JsonIo.Serialize(GamePresets.All));
+                return 0;
+            }
+
+            stdout.WriteLine($"{"id",-10} {"模式",-8} {"REFramework",-12} 受管路径");
+            foreach (var item in GamePresets.All)
+            {
+                stdout.WriteLine($"{item.Id,-10} {ToModeText(item.Mode),-8} {(item.RequiresReframework ? "需要" : "-"),-12} {string.Join(", ", item.ManagedPaths)}");
+                stdout.WriteLine($"    {item.DisplayName} — {item.Notes}");
+            }
+
+            stdout.WriteLine();
+            stdout.WriteLine("用法: rrm game add <key> --dir <游戏目录> --preset <id>");
             return 0;
         }
 
@@ -120,18 +140,38 @@ public static class CliRunner
             throw new UsageException($"未知子命令: game {sub}");
         }
 
-        var key = rest.Skip(1).FirstOrDefault() ?? throw new UsageException("用法: rrm game add <key> --dir <游戏目录>");
-        var modeText = parsed.Value("mode") ?? "loose";
-        if (!Enum.TryParse<DeploymentMode>(modeText, ignoreCase: true, out var mode))
+        var key = rest.Skip(1).FirstOrDefault() ?? throw new UsageException("用法: rrm game add <key> --dir <游戏目录> [--preset <id>]");
+
+        GamePreset? preset = null;
+        if (parsed.Value("preset") is { } presetId)
         {
-            throw new UsageException($"未知部署模式: {modeText}（可选 loose / pak-mods / basic）");
+            preset = GamePresets.Find(presetId)
+                ?? throw new UsageException($"未知预设: {presetId}（可用: {string.Join(", ", GamePresets.All.Select(p => p.Id))}）");
         }
 
+        var modeOverridden = parsed.Value("mode") is not null;
+        var mode = preset?.Mode ?? DeploymentMode.Loose;
+        if (parsed.Value("mode") is { } modeText)
+        {
+            if (!Enum.TryParse<DeploymentMode>(modeText, ignoreCase: true, out mode))
+            {
+                throw new UsageException($"未知部署模式: {modeText}（可选 loose / pak-mods / basic）");
+            }
+        }
+
+        // 只覆盖模式时，受管路径与 REFramework 要求回落到该模式的默认值，避免和预设混搭出不存在的组合。
         var managed = parsed.Value("managed")?
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .ToList();
+            .ToList() ?? (modeOverridden ? null : preset?.ManagedPaths.ToList());
 
-        var definition = session.RegisterGame(key, parsed.Require("dir"), parsed.Value("name"), mode, managed);
+        var definition = session.RegisterGame(
+            key,
+            parsed.Require("dir"),
+            parsed.Value("name") ?? preset?.DisplayName,
+            mode,
+            managed,
+            preset?.Id,
+            modeOverridden ? null : preset?.RequiresReframework);
 
         if (json)
         {
@@ -139,12 +179,24 @@ public static class CliRunner
             return 0;
         }
 
-        stdout.WriteLine($"已注册 {definition.Key}（{definition.DisplayName}）");
+        stdout.WriteLine($"已注册 {definition.Key}（{definition.DisplayName}）" +
+                         (definition.PresetId is null ? string.Empty : $" · 预设 {definition.PresetId}"));
         stdout.WriteLine($"  目录: {definition.GameDirectory}");
         stdout.WriteLine($"  模式: {ToModeText(definition.Mode)}  受管: {string.Join(", ", definition.ManagedPaths)}");
+
         if (definition.RequiresReframework)
         {
             stdout.WriteLine("  注意: 该模式要求游戏已安装 REFramework（否则引擎不读松散文件/pak_mods）");
+        }
+
+        if (preset is not null)
+        {
+            stdout.WriteLine("  预设说明: " + preset.Notes);
+        }
+
+        foreach (var warning in GamePresets.EnvironmentWarnings(definition))
+        {
+            stdout.WriteLine("  ⚠ " + warning);
         }
 
         return 0;
@@ -229,12 +281,20 @@ public static class CliRunner
         {
             if (enabled)
             {
-                foreach (var mod in session.Library.List())
+                // 库是全局的：sf6 的根目录 pak 套到 tekken8 就成了越界文件，所以只启用适配该游戏的 mod。
+                var deployable = session.DeployableMods(gameKey);
+                var skipped = session.Library.List().Count - deployable.Count;
+
+                foreach (var mod in deployable)
                 {
                     session.Selections.Enable(gameKey, mod.Id);
                 }
 
-                stdout.WriteLine($"已启用全部 {session.Library.List().Count} 个 mod（顺序即启用顺序）");
+                stdout.WriteLine($"已启用 {deployable.Count} 个适配该游戏的 mod（顺序即启用顺序）");
+                if (skipped > 0)
+                {
+                    stdout.WriteLine($"跳过 {skipped} 个与该游戏受管路径不匹配的 mod");
+                }
             }
             else
             {
@@ -503,7 +563,9 @@ public static class CliRunner
           rrm [--root <数据目录>] <命令> [参数]
 
         游戏:
-          rrm game add <key> --dir <游戏目录> [--name <显示名>] [--mode loose|pak-mods|basic] [--managed <a,b>]
+          rrm game presets
+          rrm game add <key> --dir <游戏目录> [--preset <id>] [--name <显示名>]
+                        [--mode loose|pak-mods|basic] [--managed <a,b>]
           rrm game list
 
         mod 库:

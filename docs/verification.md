@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 58 个用例应通过，耗时约 1 秒。
+全部 75 个用例应通过，耗时约 1 秒。
 
 ## 覆盖范围
 
@@ -17,10 +17,13 @@ dotnet test
 | 元数据 | `ModInfoParserTests`：大小写、引号、注释、坏行 |
 | 导入 | `ImportTests`：目录/压缩包、id 幂等、zip-slip 拦截、受管路径外文件被忽略 |
 | 计划 | `PlannerTests`：冲突裁决、外来文件阻塞/允许覆盖、收编、越界阻塞、缺失游戏目录 |
+| 预设 | `GamePresetsTests`：id/别名唯一、模式与受管路径合法、REFramework 环境提示、SF6 根目录 pak 与 Tekken 8 三件套端到端部署/卸载 |
 | 执行 | `DeployTests`：**部署→卸载后目录树哈希逐字节复原**、覆盖后还原、幂等部署、第三方改动保护、崩溃回滚、哈希单调性 |
-| CLI | `CliTests`：端到端流程、阻塞返回 3、未知命令返回 2、`--dry-run` 不落盘 |
+| CLI | `CliTests`：端到端流程、预设注册与覆盖、`--all` 跳过不适配的 mod、阻塞返回 3、未知命令返回 2、`--dry-run` 不落盘 |
 
 ## 手工验证（未自动化）
+
+**预设路径**：`sf6`（pak 在游戏根目录）、`tekken8`（`Polaris/Content/Paks/Mods`）、`re9`（`pak_mods/`）的路径来自社区 mod 安装指南，本机没有这些游戏。首次使用前请先 `rrm plan` 核对目标路径，确认后再 `deploy`。
 
 **7z / rar 读取**：本机没有 7z/RAR 打包工具，自动化只覆盖 zip。读取走 SharpCompress 的 `ArchiveFactory`，需要人工确认：
 

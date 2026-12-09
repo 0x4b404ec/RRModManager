@@ -105,6 +105,103 @@ public class CliTests
     }
 
     [Fact]
+    public void PresetRegistrationFillsModeAndManagedPaths()
+    {
+        using var env = new TestEnv();
+        var dataRoot = Path.Combine(env.BaseDirectory, "preset-data");
+        var gameDirectory = Path.Combine(env.BaseDirectory, "preset-game");
+        Directory.CreateDirectory(gameDirectory);
+
+        var add = Run("--root", dataRoot, "game", "add", "sf6", "--dir", gameDirectory, "--preset", "sf6");
+        Assert.Equal(0, add.Code);
+        Assert.Contains("预设 sf6", add.Output);
+
+        var definition = new Core.Application.RrmSession(dataRoot).Games.Get("sf6")!;
+        Assert.Equal("Street Fighter 6", definition.DisplayName);
+        Assert.Equal(Core.Games.DeploymentMode.PakMods, definition.Mode);
+        Assert.Contains("*.pak", definition.ManagedPaths);
+        Assert.False(definition.RequiresReframework);
+        Assert.Equal("sf6", definition.PresetId);
+    }
+
+    [Fact]
+    public void ExplicitModeOverridesPresetAndFallsBackToModeDefaults()
+    {
+        using var env = new TestEnv();
+        var dataRoot = Path.Combine(env.BaseDirectory, "preset-data-2");
+        var gameDirectory = Path.Combine(env.BaseDirectory, "preset-game-2");
+        Directory.CreateDirectory(gameDirectory);
+
+        Run("--root", dataRoot, "game", "add", "custom", "--dir", gameDirectory, "--preset", "sf6", "--mode", "loose");
+
+        var definition = new Core.Application.RrmSession(dataRoot).Games.Get("custom")!;
+        Assert.Equal(Core.Games.DeploymentMode.Loose, definition.Mode);
+        Assert.DoesNotContain("*.pak", definition.ManagedPaths);
+        Assert.Contains("natives", definition.ManagedPaths);
+    }
+
+    [Fact]
+    public void PresetsCommandListsBuiltIns()
+    {
+        using var env = new TestEnv();
+        var dataRoot = Path.Combine(env.BaseDirectory, "preset-data-3");
+
+        var result = Run("--root", dataRoot, "game", "presets");
+
+        Assert.Equal(0, result.Code);
+        Assert.Contains("sf6", result.Output);
+        Assert.Contains("tekken8", result.Output);
+        Assert.Contains("re4", result.Output);
+        Assert.DoesNotContain("tekken7", result.Output);
+    }
+
+    [Fact]
+    public void UnknownPresetIsUsageError()
+    {
+        using var env = new TestEnv();
+        var dataRoot = Path.Combine(env.BaseDirectory, "preset-data-4");
+        var gameDirectory = Path.Combine(env.BaseDirectory, "preset-game-4");
+        Directory.CreateDirectory(gameDirectory);
+
+        var result = Run("--root", dataRoot, "game", "add", "x", "--dir", gameDirectory, "--preset", "nope");
+
+        Assert.Equal(2, result.Code);
+        Assert.Contains("未知预设", result.Error);
+    }
+
+    [Fact]
+    public void EnableAllSkipsModsThatDoNotFitTheGame()
+    {
+        using var env = new TestEnv();
+        var sf6Directory = Path.Combine(env.BaseDirectory, "sf6");
+        var tk8Directory = Path.Combine(env.BaseDirectory, "tk8");
+        Directory.CreateDirectory(sf6Directory);
+        Directory.CreateDirectory(tk8Directory);
+
+        var dataRoot = Path.Combine(env.BaseDirectory, "cli-all");
+
+        Run("--root", dataRoot, "game", "add", "sf6", "--dir", sf6Directory, "--preset", "sf6");
+        Run("--root", dataRoot, "game", "add", "tk8", "--dir", tk8Directory, "--preset", "tk8");
+
+        // 同一个库里既有 SF6 的根目录 pak，也有 TK8 的 Polaris 布局。
+        var sf6Source = env.CreateModSource("ChunLi", ("ChunLi.pak", "pak"));
+        var tk8Source = env.CreateModSource("Reina", ("Polaris/Content/Paks/Mods/Reina.pak", "pak"));
+
+        Assert.Equal(0, Run("--root", dataRoot, "import", sf6Source, "--game", "sf6").Code);
+        Assert.Equal(0, Run("--root", dataRoot, "import", tk8Source, "--game", "tk8").Code);
+
+        var result = Run("--root", dataRoot, "enable", "--all", "--game", "tk8");
+
+        Assert.Equal(0, result.Code);
+        Assert.Contains("已启用 1 个", result.Output);
+        Assert.Contains("跳过 1 个", result.Output);
+
+        var session = new Core.Application.RrmSession(dataRoot);
+        var enabled = Assert.Single(session.Selections.Get("tk8").ModIds);
+        Assert.Equal("Reina", session.Library.Get(enabled)!.Name);
+    }
+
+    [Fact]
     public void DryRunDoesNotTouchGameDirectory()
     {
         using var env = new TestEnv();

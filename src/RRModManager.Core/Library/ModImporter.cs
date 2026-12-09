@@ -69,7 +69,7 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
                 throw new RrmException("压缩包里没有可部署的文件");
             }
 
-            var detection = RootDetector.Detect(allFiles, sourceName, protectedRootNames);
+            var detection = RootDetector.Detect(allFiles, sourceName, protectedRootNames, allowedPaths);
             warnings.AddRange(detection.Warnings);
 
             var modInfo = ReadModInfo(contentDirectory, detection.Root);
@@ -158,7 +158,7 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
 
         var managedKeys = allowedPaths.Select(PathNormalizer.ToKey).ToList();
         var ignored = files
-            .Where(file => !managedKeys.Any(managed => PathNormalizer.IsUnder(PathNormalizer.ToKey(file.Path), managed)))
+            .Where(file => !managedKeys.Any(managed => PathNormalizer.MatchesManaged(PathNormalizer.ToKey(file.Path), managed)))
             .ToList();
 
         if (ignored.Count == 0)
