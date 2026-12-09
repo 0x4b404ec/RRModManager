@@ -1,0 +1,533 @@
+using RRModManager.Core;
+using RRModManager.Core.Application;
+using RRModManager.Core.Archives;
+using RRModManager.Core.Deployment;
+using RRModManager.Core.Games;
+using RRModManager.Core.Library;
+using RRModManager.Core.Planning;
+using RRModManager.Core.Serialization;
+
+namespace RRModManager.Cli;
+
+/// <summary>
+/// 命令分发与输出。所有业务判断都在 Core，这里只做参数校验、文本排版和退出码映射，
+/// 便于将来把同一批命令暴露给 GUI（postMessage JSON-RPC）。
+/// </summary>
+public static class CliRunner
+{
+    public static int Run(string[] args, TextWriter stdout, TextWriter stderr)
+    {
+        ParsedArgs parsed;
+        try
+        {
+            parsed = ParsedArgs.Parse(args);
+        }
+        catch (Exception ex)
+        {
+            stderr.WriteLine(ex.Message);
+            return 2;
+        }
+
+        if (parsed.Positionals.Count == 0 || parsed.Has("help") || parsed.Positionals[0] is "help" or "-h" or "/?")
+        {
+            stdout.WriteLine(HelpText);
+            return 0;
+        }
+
+        var json = parsed.Has("json");
+
+        try
+        {
+            var root = parsed.Value("root");
+            var session = new RrmSession(root);
+            return Dispatch(session, parsed, stdout, json);
+        }
+        catch (RrmException ex)
+        {
+            stderr.WriteLine(ex.Message);
+            return ex.ExitCode;
+        }
+        catch (Exception ex)
+        {
+            stderr.WriteLine("未预期的错误: " + ex.Message);
+            stderr.WriteLine(ex.StackTrace);
+            return 1;
+        }
+    }
+
+    private static int Dispatch(RrmSession session, ParsedArgs parsed, TextWriter stdout, bool json)
+    {
+        var command = parsed.Positionals[0];
+        var rest = parsed.Positionals.Skip(1).ToList();
+
+        switch (command)
+        {
+            case "game":
+                return GameCommand(session, rest, parsed, stdout, json);
+            case "import":
+                return ImportCommand(session, rest, parsed, stdout, json);
+            case "list":
+                return ListCommand(session, parsed, stdout, json);
+            case "enable":
+                return SetEnabled(session, rest, parsed, stdout, enabled: true);
+            case "disable":
+                return SetEnabled(session, rest, parsed, stdout, enabled: false);
+            case "plan":
+                return PlanCommand(session, parsed, stdout, json);
+            case "deploy":
+                return DeployCommand(session, parsed, stdout, json);
+            case "purge":
+                return PurgeCommand(session, parsed, stdout, json);
+            case "status":
+                return StatusCommand(session, parsed, stdout, json);
+            case "recover":
+                return RecoverCommand(session, parsed, stdout, json);
+            default:
+                throw new UsageException($"未知命令: {command}\n\n{HelpText}");
+        }
+    }
+
+    private static int GameCommand(RrmSession session, List<string> rest, ParsedArgs parsed, TextWriter stdout, bool json)
+    {
+        var sub = rest.FirstOrDefault() ?? throw new UsageException("用法: rrm game add|list");
+
+        if (sub.Equals("list", StringComparison.OrdinalIgnoreCase))
+        {
+            var games = session.Games.List();
+            if (json)
+            {
+                stdout.WriteLine(JsonIo.Serialize(games));
+                return 0;
+            }
+
+            if (games.Count == 0)
+            {
+                stdout.WriteLine("还没有注册任何游戏。用 rrm game add <key> --dir <游戏目录> 添加。");
+                return 0;
+            }
+
+            stdout.WriteLine($"{"key",-12} {"模式",-8} {"受管路径",-34} 目录");
+            foreach (var game in games)
+            {
+                stdout.WriteLine($"{game.Key,-12} {ToModeText(game.Mode),-8} {string.Join(",", game.ManagedPaths),-34} {game.GameDirectory}");
+            }
+
+            return 0;
+        }
+
+        if (!sub.Equals("add", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new UsageException($"未知子命令: game {sub}");
+        }
+
+        var key = rest.Skip(1).FirstOrDefault() ?? throw new UsageException("用法: rrm game add <key> --dir <游戏目录>");
+        var modeText = parsed.Value("mode") ?? "loose";
+        if (!Enum.TryParse<DeploymentMode>(modeText, ignoreCase: true, out var mode))
+        {
+            throw new UsageException($"未知部署模式: {modeText}（可选 loose / pak-mods / basic）");
+        }
+
+        var managed = parsed.Value("managed")?
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToList();
+
+        var definition = session.RegisterGame(key, parsed.Require("dir"), parsed.Value("name"), mode, managed);
+
+        if (json)
+        {
+            stdout.WriteLine(JsonIo.Serialize(definition));
+            return 0;
+        }
+
+        stdout.WriteLine($"已注册 {definition.Key}（{definition.DisplayName}）");
+        stdout.WriteLine($"  目录: {definition.GameDirectory}");
+        stdout.WriteLine($"  模式: {ToModeText(definition.Mode)}  受管: {string.Join(", ", definition.ManagedPaths)}");
+        if (definition.RequiresReframework)
+        {
+            stdout.WriteLine("  注意: 该模式要求游戏已安装 REFramework（否则引擎不读松散文件/pak_mods）");
+        }
+
+        return 0;
+    }
+
+    private static int ImportCommand(RrmSession session, List<string> rest, ParsedArgs parsed, TextWriter stdout, bool json)
+    {
+        var source = rest.FirstOrDefault() ?? throw new UsageException("用法: rrm import <压缩包|目录> --game <key>");
+        var gameKey = parsed.Require("game");
+        var result = session.Import(source, gameKey, parsed.Value("name"));
+
+        if (json)
+        {
+            stdout.WriteLine(JsonIo.Serialize(result));
+            return 0;
+        }
+
+        var mod = result.Mod;
+        stdout.WriteLine(result.AlreadyStaged
+            ? $"已存在，跳过解包: {mod.Id}"
+            : $"已导入: {mod.Id}");
+        stdout.WriteLine($"  名称: {mod.Name}{(string.IsNullOrEmpty(mod.Version) ? "" : "  v" + mod.Version)}");
+        stdout.WriteLine($"  文件: {mod.Files.Count} 个 / {FormatSize(mod.TotalBytes)}  根目录: {mod.RootPath}（{mod.RootKind}）");
+        if (mod.Warnings.Count > 0)
+        {
+            stdout.WriteLine("  提示:");
+            foreach (var warning in mod.Warnings)
+            {
+                stdout.WriteLine($"    - {warning}");
+            }
+        }
+
+        return 0;
+    }
+
+    private static int ListCommand(RrmSession session, ParsedArgs parsed, TextWriter stdout, bool json)
+    {
+        var mods = session.Library.List();
+        var gameKey = parsed.Value("game");
+        var enabled = gameKey is null
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(session.Selections.Get(gameKey).ModIds, StringComparer.OrdinalIgnoreCase);
+
+        if (json)
+        {
+            stdout.WriteLine(JsonIo.Serialize(mods.Select(m => new
+            {
+                m.Id,
+                m.Name,
+                m.Version,
+                m.Author,
+                Files = m.Files.Count,
+                Bytes = m.TotalBytes,
+                Enabled = enabled.Contains(m.Id),
+            })));
+            return 0;
+        }
+
+        if (mods.Count == 0)
+        {
+            stdout.WriteLine("staging 库是空的。用 rrm import <压缩包> --game <key> 导入。");
+            return 0;
+        }
+
+        stdout.WriteLine($"共 {mods.Count} 个 mod（{session.DataRoot}）");
+        foreach (var mod in mods)
+        {
+            var mark = enabled.Contains(mod.Id) ? "*" : " ";
+            var version = string.IsNullOrEmpty(mod.Version) ? string.Empty : $" v{mod.Version}";
+            stdout.WriteLine($"{mark} {mod.Id}{version}");
+            stdout.WriteLine($"    {mod.Files.Count} 文件 / {FormatSize(mod.TotalBytes)} · 来源 {Path.GetFileName(mod.SourcePath)}");
+        }
+
+        return 0;
+    }
+
+    private static int SetEnabled(RrmSession session, List<string> rest, ParsedArgs parsed, TextWriter stdout, bool enabled)
+    {
+        var gameKey = parsed.Require("game");
+
+        if (parsed.Has("all"))
+        {
+            if (enabled)
+            {
+                foreach (var mod in session.Library.List())
+                {
+                    session.Selections.Enable(gameKey, mod.Id);
+                }
+
+                stdout.WriteLine($"已启用全部 {session.Library.List().Count} 个 mod（顺序即启用顺序）");
+            }
+            else
+            {
+                session.Selections.Clear(gameKey);
+                stdout.WriteLine("已清空启用集合");
+            }
+
+            return 0;
+        }
+
+        var token = rest.FirstOrDefault() ?? throw new UsageException("用法: rrm enable|disable <modId> --game <key>");
+        var modId = session.ResolveModId(token);
+
+        if (enabled)
+        {
+            session.Selections.Enable(gameKey, modId);
+            stdout.WriteLine($"已启用: {modId}");
+        }
+        else
+        {
+            stdout.WriteLine(session.Selections.Disable(gameKey, modId)
+                ? $"已禁用: {modId}"
+                : $"{modId} 本来就没有启用");
+        }
+
+        stdout.WriteLine("提示: 需要执行 rrm deploy 才会落到游戏目录。");
+        return 0;
+    }
+
+    private static int PlanCommand(RrmSession session, ParsedArgs parsed, TextWriter stdout, bool json)
+    {
+        var plan = session.Plan(parsed.Require("game"), parsed.Has("allow-overwrite"));
+        PrintPlan(session, plan, parsed.Require("game"), stdout, json);
+        return plan.HasBlockers ? 3 : 0;
+    }
+
+    private static int DeployCommand(RrmSession session, ParsedArgs parsed, TextWriter stdout, bool json)
+    {
+        var gameKey = parsed.Require("game");
+
+        if (parsed.Has("dry-run"))
+        {
+            var preview = session.Plan(gameKey, parsed.Has("allow-overwrite"));
+            stdout.WriteLine("[dry-run] 以下动作不会执行：");
+            PrintPlan(session, preview, gameKey, stdout, json);
+            return preview.HasBlockers ? 3 : 0;
+        }
+
+        var result = session.Deploy(gameKey, parsed.Has("allow-overwrite"));
+
+        if (result.TransactionId == "(no-op)")
+        {
+            stdout.WriteLine("已经是最新状态，无需变更。");
+            return 0;
+        }
+
+        if (json)
+        {
+            stdout.WriteLine(JsonIo.Serialize(new
+            {
+                result.TransactionId,
+                result.Written,
+                result.Removed,
+                result.Restored,
+                result.BackedUp,
+                result.Preserved,
+            }));
+            return 0;
+        }
+
+        stdout.WriteLine($"部署完成（事务 {result.TransactionId}）");
+        stdout.WriteLine($"  写入 {result.Written} · 删除 {result.Removed} · 还原 {result.Restored} · 备份 {result.BackedUp}");
+
+        if (result.Preserved.Count > 0)
+        {
+            stdout.WriteLine($"  保留 {result.Preserved.Count} 个被第三方改动过的文件（未删除）：");
+            foreach (var path in result.Preserved.Take(20))
+            {
+                stdout.WriteLine($"    - {path}");
+            }
+        }
+
+        foreach (var note in result.Plan.Notes)
+        {
+            stdout.WriteLine("  · " + note);
+        }
+
+        return 0;
+    }
+
+    private static int PurgeCommand(RrmSession session, ParsedArgs parsed, TextWriter stdout, bool json)
+    {
+        var result = session.Purge(parsed.Require("game"));
+
+        if (json)
+        {
+            stdout.WriteLine(JsonIo.Serialize(new
+            {
+                result.TransactionId,
+                result.Removed,
+                result.Restored,
+                result.Preserved,
+            }));
+            return 0;
+        }
+
+        stdout.WriteLine($"卸载完成（事务 {result.TransactionId}）");
+        stdout.WriteLine($"  删除 {result.Removed} · 还原 {result.Restored}");
+        if (result.Preserved.Count > 0)
+        {
+            stdout.WriteLine($"  保留 {result.Preserved.Count} 个被改动过的文件（请人工确认）：");
+            foreach (var path in result.Preserved.Take(20))
+            {
+                stdout.WriteLine($"    - {path}");
+            }
+        }
+
+        return 0;
+    }
+
+    private static int StatusCommand(RrmSession session, ParsedArgs parsed, TextWriter stdout, bool json)
+    {
+        var status = session.Status(parsed.Require("game"));
+
+        if (json)
+        {
+            stdout.WriteLine(JsonIo.Serialize(status));
+            return 0;
+        }
+
+        stdout.WriteLine($"{status.Game.Key} · {ToModeText(status.Game.Mode)} · {status.Game.GameDirectory}");
+        stdout.WriteLine($"  启用 {status.EnabledMods} 个 mod · 受管文件 {status.TotalTracked} 个");
+        stdout.WriteLine(status.DeployedAt is null
+            ? "  尚未部署"
+            : $"  上次部署: {status.DeployedAt:yyyy-MM-dd HH:mm:ss}");
+        stdout.WriteLine($"  缺失 {status.Missing} · 被改动 {status.Modified}");
+
+        if (status.PendingTransaction)
+        {
+            stdout.WriteLine("  ⚠ 存在未完成事务，执行 rrm recover 回滚");
+        }
+
+        foreach (var file in status.Files.Where(f => f.State != TrackedFileState.Ok).Take(30))
+        {
+            stdout.WriteLine($"  [{file.State}] {file.Path}");
+        }
+
+        return 0;
+    }
+
+    private static int RecoverCommand(RrmSession session, ParsedArgs parsed, TextWriter stdout, bool json)
+    {
+        var result = session.Recover(parsed.Require("game"));
+
+        if (json)
+        {
+            stdout.WriteLine(JsonIo.Serialize(result));
+            return 0;
+        }
+
+        stdout.WriteLine($"已回滚事务 {result.TransactionId}（{result.Reverted} 个文件）");
+        foreach (var detail in result.Details)
+        {
+            stdout.WriteLine("  " + detail);
+        }
+
+        return 0;
+    }
+
+    private static void PrintPlan(RrmSession session, DeployPlan plan, string gameKey, TextWriter stdout, bool json)
+    {
+        if (json)
+        {
+            stdout.WriteLine(JsonIo.Serialize(new
+            {
+                Game = gameKey,
+                Writes = plan.Writes.Select(w => new { w.Path, w.ModId, Kind = w.Kind.ToString() }),
+                Removes = plan.Removes.Select(r => r.Path),
+                Restores = plan.Restores.Select(r => r.Path),
+                Backups = plan.Backups.Select(b => b.Path),
+                Conflicts = plan.Conflicts.Select(c => new { c.Path, c.WinnerModId, c.LoserModIds }),
+                Problems = plan.Problems.Select(p => new { p.Kind, p.Path, p.ModId, p.Message }),
+                plan.Notes,
+                plan.IsNoOp,
+            }));
+            return;
+        }
+
+        stdout.WriteLine(
+            $"计划: 写入 {plan.Writes.Count} · 删除 {plan.Removes.Count} · " +
+            $"还原 {plan.Restores.Count} · 备份 {plan.Backups.Count}");
+
+        if (!plan.HasBlockers && plan.IsNoOp && !plan.ManifestChanged)
+        {
+            stdout.WriteLine("  已经是目标状态，无需变更。");
+        }
+
+        foreach (var write in plan.Writes.Take(25))
+        {
+            stdout.WriteLine($"  + {write.Kind,-6} {write.Path}  ← {write.ModId}");
+        }
+
+        if (plan.Writes.Count > 25)
+        {
+            stdout.WriteLine($"  … 另有 {plan.Writes.Count - 25} 个写入");
+        }
+
+        foreach (var remove in plan.Removes.Take(15))
+        {
+            stdout.WriteLine($"  - 删除   {remove.Path}  （原属 {remove.ModId}）");
+        }
+
+        foreach (var restore in plan.Restores.Take(15))
+        {
+            stdout.WriteLine($"  ↺ 还原   {restore.Path}");
+        }
+
+        if (plan.Conflicts.Count > 0)
+        {
+            stdout.WriteLine($"冲突 {plan.Conflicts.Count} 处（靠后启用的胜出）：");
+            foreach (var conflict in plan.Conflicts.Take(10))
+            {
+                stdout.WriteLine($"  ! {conflict.Path}  胜 {conflict.WinnerModId}  败 {string.Join(", ", conflict.LoserModIds)}");
+            }
+        }
+
+        if (plan.Problems.Count > 0)
+        {
+            stdout.WriteLine("问题：");
+            foreach (var problem in plan.Problems.Take(20))
+            {
+                stdout.WriteLine($"  ! [{problem.Kind}] {problem.Path} {problem.Message}");
+            }
+        }
+
+        if (plan.Notes.Count > 0)
+        {
+            stdout.WriteLine("提示：");
+            foreach (var note in plan.Notes.Take(10))
+            {
+                stdout.WriteLine("  · " + note);
+            }
+        }
+    }
+
+    private static string ToModeText(DeploymentMode mode) => mode switch
+    {
+        DeploymentMode.Loose => "loose",
+        DeploymentMode.PakMods => "pak-mods",
+        DeploymentMode.Basic => "basic",
+        _ => mode.ToString(),
+    };
+
+    private static string FormatSize(long bytes) => bytes switch
+    {
+        >= 1L << 30 => $"{bytes / (double)(1L << 30):0.##} GB",
+        >= 1L << 20 => $"{bytes / (double)(1L << 20):0.##} MB",
+        >= 1L << 10 => $"{bytes / (double)(1L << 10):0.#} KB",
+        _ => $"{bytes} B",
+    };
+
+    private const string HelpText = """
+        RRModManager（rrm）— RE Engine 系 mod 管理器
+
+        用法:
+          rrm [--root <数据目录>] <命令> [参数]
+
+        游戏:
+          rrm game add <key> --dir <游戏目录> [--name <显示名>] [--mode loose|pak-mods|basic] [--managed <a,b>]
+          rrm game list
+
+        mod 库:
+          rrm import <压缩包|目录> --game <key> [--name <名称>]
+          rrm list [--game <key>]
+
+        启用集合:
+          rrm enable  <modId> --game <key>
+          rrm enable  --all --game <key>
+          rrm disable <modId> --game <key>
+          rrm disable --all --game <key>
+
+        部署:
+          rrm plan   --game <key> [--allow-overwrite] [--json]
+          rrm deploy --game <key> [--allow-overwrite] [--dry-run]
+          rrm purge  --game <key>
+          rrm status --game <key> [--json]
+          rrm recover --game <key>
+
+        退出码: 0 成功 · 1 失败 · 2 用法错误 · 3 需要人工介入
+
+        说明:
+          - 只复制文件，不改写游戏 .pak；松散文件加载依赖 REFramework。
+          - 目标位置已有非本工具写入的文件时默认拒绝部署，--allow-overwrite 才先备份再覆盖。
+          - 数据默认放在 %LOCALAPPDATA%\RRModManager，也可用 --root 指定。
+        """;
+}

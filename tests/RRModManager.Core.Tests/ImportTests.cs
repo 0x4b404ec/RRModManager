@@ -1,0 +1,109 @@
+using RRModManager.Core.Archives;
+
+namespace RRModManager.Core.Tests;
+
+public class ImportTests
+{
+    [Fact]
+    public void ImportsDirectoryModWithModInfo()
+    {
+        using var env = new TestEnv();
+        var source = env.CreateModSource(
+            "HD Alice",
+            ("modinfo.ini", "name=HD Alice\nversion=1.2\nauthor=alice"),
+            ("natives/STM/alice.pfb.16", "model-bytes"),
+            ("README.txt", "readme"));
+
+        var result = env.Session.Import(source, "test");
+
+        Assert.False(result.AlreadyStaged);
+        Assert.Equal("HD Alice", result.Mod.Name);
+        Assert.Equal("1.2", result.Mod.Version);
+        Assert.StartsWith("hd-alice-", result.Mod.Id);
+        Assert.Single(result.Mod.Files);
+        Assert.Contains(result.Mod.Files, f => f.Path == "natives/STM/alice.pfb.16");
+        Assert.Equal(".", result.Mod.RootPath);
+        Assert.Contains(result.Mod.Warnings, w => w.Contains("受管路径之外"));
+
+        // 解出来的内容真的在 staging 库里
+        var staged = Path.Combine(env.Session.Library.FilesDirectory(result.Mod.Id), "natives", "STM", "alice.pfb.16");
+        Assert.True(File.Exists(staged));
+    }
+
+    [Fact]
+    public void SameSourceImportsToSameId()
+    {
+        using var env = new TestEnv();
+        var source = env.CreateModSource("CoolMod", ("natives/a.txt", "same"));
+
+        var first = env.Session.Import(source, "test");
+        var second = env.Session.Import(source, "test");
+
+        Assert.Equal(first.Mod.Id, second.Mod.Id);
+        Assert.True(second.AlreadyStaged);
+    }
+
+    [Fact]
+    public void ZipImportStripsSameNamedTopDirectory()
+    {
+        using var env = new TestEnv();
+        var zip = TestEnv.CreateZip(Path.Combine(env.SourcesDirectory, "CoolMod.zip"),
+        [
+            ("CoolMod/modinfo.ini", "name=Cool Mod"),
+            ("CoolMod/natives/b.txt", "content"),
+        ]);
+
+        var result = env.Session.Import(zip, "test");
+
+        Assert.Equal("Cool Mod", result.Mod.Name);
+        Assert.Contains(result.Mod.Files, f => f.Path == "natives/b.txt");
+        Assert.Equal(RootKind.ModInfoDirectory, result.Mod.RootKind);
+    }
+
+    [Fact]
+    public void ZipSlipEntriesAreSkippedAndNothingEscapes()
+    {
+        using var env = new TestEnv();
+        var zip = TestEnv.CreateZip(Path.Combine(env.SourcesDirectory, "evil.zip"),
+        [
+            ("natives/good.txt", "good"),
+            ("../../evil.txt", "evil"),
+            ("natives/../../evil2.txt", "evil2"),
+        ]);
+
+        var result = env.Session.Import(zip, "test");
+
+        Assert.Contains(result.Mod.Files, f => f.Path == "natives/good.txt");
+        Assert.DoesNotContain(result.Mod.Files, f => f.Path.Contains("evil.txt", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Mod.Warnings, w => w.Contains("非法路径"));
+        Assert.False(File.Exists(Path.Combine(env.BaseDirectory, "evil.txt")));
+        Assert.False(File.Exists(Path.Combine(env.BaseDirectory, "data", "evil.txt")));
+    }
+
+    [Fact]
+    public void NativesOnlyArchiveKeepsPackageRoot()
+    {
+        using var env = new TestEnv();
+        var zip = TestEnv.CreateZip(Path.Combine(env.SourcesDirectory, "NativesOnly.zip"),
+        [
+            ("natives/STM/a.pfb.16", "x"),
+        ]);
+
+        var result = env.Session.Import(zip, "test");
+
+        Assert.Equal(".", result.Mod.RootPath);
+        Assert.Single(result.Mod.Files);
+        Assert.Equal("natives/STM/a.pfb.16", result.Mod.Files[0].Path);
+    }
+
+    [Fact]
+    public void UnsupportedFormatIsRejected()
+    {
+        using var env = new TestEnv();
+        var path = Path.Combine(env.SourcesDirectory, "mod.exe");
+        File.WriteAllText(path, "not an archive");
+
+        var error = Assert.Throws<RrmException>(() => env.Session.Import(path, "test"));
+        Assert.Contains("不支持的压缩格式", error.Message);
+    }
+}

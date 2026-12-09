@@ -1,0 +1,116 @@
+using RRModManager.Core.Games;
+using RRModManager.Core.Planning;
+
+namespace RRModManager.Core.Tests;
+
+public class PlannerTests
+{
+    [Fact]
+    public void LaterEnabledModWinsConflict()
+    {
+        using var env = new TestEnv();
+        var first = env.ImportMod("First", ("natives/shared.txt", "first"), ("natives/only1.txt", "a"));
+        var second = env.ImportMod("Second", ("natives/shared.txt", "second"));
+
+        env.Session.Selections.Enable("test", first.Id);
+        env.Session.Selections.Enable("test", second.Id);
+
+        var plan = env.Session.Plan("test");
+
+        var conflict = Assert.Single(plan.Conflicts);
+        Assert.Equal("natives/shared.txt", conflict.Path);
+        Assert.Equal(second.Id, conflict.WinnerModId);
+        Assert.Contains(first.Id, conflict.LoserModIds);
+
+        var write = Assert.Single(plan.Writes, w => w.Path == "natives/shared.txt");
+        Assert.Equal(second.Id, write.ModId);
+    }
+
+    [Fact]
+    public void ForeignFileIsBlockedUnlessOverwriteAllowed()
+    {
+        using var env = new TestEnv();
+        env.WriteGameFile("natives/shared.txt", "original");
+        var mod = env.ImportMod("Mod", ("natives/shared.txt", "modded"));
+        env.Session.Selections.Enable("test", mod.Id);
+
+        var blocked = env.Session.Plan("test");
+        Assert.True(blocked.HasBlockers);
+        Assert.Contains(blocked.Problems, p => p.Kind == PlanProblemKind.Blocked);
+        Assert.Empty(blocked.Writes);
+
+        var allowed = env.Session.Plan("test", allowOverwrite: true);
+        Assert.False(allowed.HasBlockers);
+        Assert.Single(allowed.Writes);
+        Assert.Single(allowed.Backups);
+        Assert.True(allowed.NextOverwritten.ContainsKey("natives/shared.txt"));
+    }
+
+    [Fact]
+    public void IdenticalExistingFileIsAdoptedWithoutCopying()
+    {
+        using var env = new TestEnv();
+        env.WriteGameFile("natives/same.txt", "same-content");
+        var mod = env.ImportMod("Mod", ("natives/same.txt", "same-content"));
+        env.Session.Selections.Enable("test", mod.Id);
+
+        var plan = env.Session.Plan("test");
+
+        Assert.Empty(plan.Writes);
+        Assert.False(plan.HasBlockers);
+        Assert.Contains(plan.Notes, n => n.Contains("收编"));
+        Assert.True(plan.NextEntries.ContainsKey("natives/same.txt"));
+        Assert.True(plan.ManifestChanged);
+    }
+
+    [Fact]
+    public void OutOfScopePathBlocksWholePlan()
+    {
+        using var env = new TestEnv();
+
+        // 模拟"游戏配置被收窄"：导入时允许 data/，之后配置只剩 natives/。
+        env.Session.RegisterGame("test", env.GameDirectory, "Test Game", Games.DeploymentMode.Loose,
+            ["natives", "data"]);
+
+        var mod = env.ImportMod("Hacky", ("natives/ok.txt", "ok"), ("data/outside.txt", "nope"));
+        env.Session.Selections.Enable("test", mod.Id);
+
+        env.Session.RegisterGame("test", env.GameDirectory, "Test Game", Games.DeploymentMode.Loose, ["natives"]);
+
+        var plan = env.Session.Plan("test");
+
+        Assert.True(plan.HasBlockers);
+        Assert.Contains(plan.Problems, p => p.Kind == PlanProblemKind.OutOfScope && p.Path == "data/outside.txt");
+    }
+
+    [Fact]
+    public void MissingGameDirectoryIsReported()
+    {
+        using var env = new TestEnv();
+        var mod = env.ImportMod("Mod", ("natives/a.txt", "a"));
+        env.Session.Selections.Enable("test", mod.Id);
+
+        Directory.Delete(env.GameDirectory, recursive: true);
+
+        var plan = env.Session.Plan("test");
+
+        Assert.True(plan.HasBlockers);
+        Assert.Contains(plan.Problems, p => p.Kind == PlanProblemKind.GameDirectoryMissing);
+    }
+
+    [Fact]
+    public void DisablingAModPlansRemoval()
+    {
+        using var env = new TestEnv();
+        var mod = env.ImportMod("Mod", ("natives/a.txt", "a"));
+        env.Session.Selections.Enable("test", mod.Id);
+        env.Session.Deploy("test");
+
+        env.Session.Selections.Disable("test", mod.Id);
+        var plan = env.Session.Plan("test");
+
+        Assert.Single(plan.Removes);
+        Assert.Equal("natives/a.txt", plan.Removes[0].Path);
+        Assert.Empty(plan.Writes);
+    }
+}

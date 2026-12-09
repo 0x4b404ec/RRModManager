@@ -1,0 +1,237 @@
+using RRModManager.Core.Deployment;
+using RRModManager.Core.Games;
+using RRModManager.Core.Io;
+using RRModManager.Core.Library;
+using RRModManager.Core.Planning;
+using RRModManager.Core.State;
+
+namespace RRModManager.Core.Application;
+
+public enum TrackedFileState
+{
+    Ok,
+    Missing,
+    Modified,
+}
+
+public sealed record TrackedFile(string Path, string ModId, TrackedFileState State);
+
+public sealed record StatusReport(
+    GameDefinition Game,
+    int EnabledMods,
+    int TotalTracked,
+    int Missing,
+    int Modified,
+    IReadOnlyList<TrackedFile> Files,
+    bool PendingTransaction,
+    DateTimeOffset? DeployedAt);
+
+public sealed record GameRegistration(
+    string Key,
+    string DisplayName,
+    string GameDirectory,
+    DeploymentMode Mode,
+    IReadOnlyList<string> ManagedPaths,
+    bool RequiresReframework);
+
+/// <summary>
+/// CLI 与未来 GUI 共用的门面：把"库 + 游戏配置 + 选择 + 计划 + 执行"拼成一个动作，
+/// 界面层不需要知道 manifest / journal 的存在。
+/// </summary>
+public sealed class RrmSession
+{
+    public RrmSession(string? dataRoot = null)
+    {
+        DataRoot = Path.GetFullPath(dataRoot ?? DefaultDataRoot());
+        Library = new ModLibrary(DataRoot);
+        Games = new GameRegistry(DataRoot);
+        Importer = new ModImporter(DataRoot, Library);
+        Manifests = new ManifestStore(DataRoot);
+        Backups = new BackupStore(DataRoot);
+        Journals = new JournalStore(DataRoot);
+        Selections = new SelectionStore(DataRoot);
+        Deployer = new Deployer(Backups, Manifests, Journals);
+    }
+
+    public string DataRoot { get; }
+    public ModLibrary Library { get; }
+    public GameRegistry Games { get; }
+    public ModImporter Importer { get; }
+    public ManifestStore Manifests { get; }
+    public BackupStore Backups { get; }
+    public JournalStore Journals { get; }
+    public SelectionStore Selections { get; }
+    public Deployer Deployer { get; }
+
+    public static string DefaultDataRoot() =>
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "RRModManager");
+
+    public GameDefinition RegisterGame(
+        string key,
+        string gameDirectory,
+        string? displayName = null,
+        DeploymentMode mode = DeploymentMode.Loose,
+        IReadOnlyList<string>? managedPaths = null)
+    {
+        if (!GameDefaults.IsValidKey(key))
+        {
+            throw new UsageException("游戏 key 只能是小写字母/数字/下划线/短横线，最长 32 字符");
+        }
+
+        var fullDirectory = Path.GetFullPath(gameDirectory);
+        if (!Fs.DirectoryExists(fullDirectory))
+        {
+            throw new RrmException($"游戏目录不存在: {fullDirectory}");
+        }
+
+        var managed = new List<string>();
+        foreach (var raw in managedPaths ?? GameDefaults.DefaultManagedPaths(mode))
+        {
+            if (!Paths.PathNormalizer.TryNormalize(raw, out var normalized, out var error))
+            {
+                throw new UsageException($"受管路径非法 '{raw}': {error}");
+            }
+
+            managed.Add(normalized);
+        }
+
+        if (managed.Count == 0)
+        {
+            throw new UsageException("basic 模式必须用 --managed 显式给出受管路径（如 --managed data,mods）");
+        }
+
+        var definition = new GameDefinition
+        {
+            Key = key,
+            DisplayName = string.IsNullOrWhiteSpace(displayName) ? key : displayName,
+            GameDirectory = fullDirectory,
+            Mode = mode,
+            ManagedPaths = managed,
+            RequiresReframework = GameDefaults.RequiresReframework(mode),
+        };
+
+        Games.Save(definition);
+        return definition;
+    }
+
+    public ImportResult Import(string sourcePath, string gameKey, string? displayName = null)
+    {
+        var game = Games.GetRequired(gameKey);
+        var protectedRoots = game.ManagedPaths
+            .Concat(["natives", "nativePC", "reframework", "pak_mods", "dinput8.dll"])
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return Importer.Import(new ImportRequest(sourcePath, displayName), protectedRoots, game.ManagedPaths);
+    }
+
+    public DeployPlan Plan(string gameKey, bool allowOverwrite = false)
+    {
+        var game = Games.GetRequired(gameKey);
+        var planner = new DeployPlanner(Library, game);
+        return planner.Build(Selections.Get(gameKey).ModIds, Manifests.Read(gameKey), allowOverwrite);
+    }
+
+    public DeployResult Deploy(string gameKey, bool allowOverwrite = false)
+    {
+        var game = Games.GetRequired(gameKey);
+        var plan = Plan(gameKey, allowOverwrite);
+
+        if (plan.HasBlockers)
+        {
+            throw new NeedsAttentionException("部署被阻塞，未做任何改动：" + Environment.NewLine + plan.DescribeBlockers());
+        }
+
+        if (plan.IsNoOp && !plan.ManifestChanged)
+        {
+            // 已经是目标状态：不是错误，直接返回空结果，CLI 打印"无需变更"。
+            return new DeployResult("(no-op)", 0, 0, 0, 0, [], plan);
+        }
+
+        return Deployer.Execute(game, plan);
+    }
+
+    public DeployResult Purge(string gameKey)
+    {
+        var game = Games.GetRequired(gameKey);
+        var manifest = Manifests.Read(gameKey)
+            ?? throw new NeedsAttentionException($"游戏 '{gameKey}' 没有部署记录，无需卸载");
+
+        var planner = new DeployPlanner(Library, game);
+        var plan = planner.BuildPurge(manifest);
+        return Deployer.Execute(game, plan);
+    }
+
+    public RecoverResult Recover(string gameKey)
+    {
+        var game = Games.GetRequired(gameKey);
+        return Deployer.Recover(game);
+    }
+
+    public StatusReport Status(string gameKey)
+    {
+        var game = Games.GetRequired(gameKey);
+        var manifest = Manifests.Read(gameKey);
+        var selection = Selections.Get(gameKey);
+        var files = new List<TrackedFile>();
+        var missing = 0;
+        var modified = 0;
+
+        if (manifest is not null)
+        {
+            foreach (var entry in manifest.Entries.Values.OrderBy(e => e.Path, StringComparer.OrdinalIgnoreCase))
+            {
+                var target = game.ResolveTarget(entry.Path);
+                TrackedFileState state;
+                if (!Fs.FileExists(target))
+                {
+                    state = TrackedFileState.Missing;
+                    missing++;
+                }
+                else if (!Hashing.Sha256File(target).Equals(entry.Sha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    state = TrackedFileState.Modified;
+                    modified++;
+                }
+                else
+                {
+                    state = TrackedFileState.Ok;
+                }
+
+                files.Add(new TrackedFile(entry.Path, entry.ModId, state));
+            }
+        }
+
+        return new StatusReport(
+            game,
+            selection.ModIds.Count,
+            files.Count,
+            missing,
+            modified,
+            files,
+            Journals.Exists(gameKey),
+            manifest?.DeployedAt);
+    }
+
+    /// <summary>允许用 modId 前缀（唯一匹配）代替完整 id，CLI 里少打一半字。</summary>
+    public string ResolveModId(string token)
+    {
+        if (Library.Exists(token))
+        {
+            return token;
+        }
+
+        var matches = Library.List()
+            .Where(m => m.Id.StartsWith(token, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        return matches.Count switch
+        {
+            1 => matches[0].Id,
+            0 => throw new RrmException($"未找到 mod '{token}'"),
+            _ => throw new UsageException($"'{token}' 匹配到多个 mod，请写全: {string.Join(", ", matches.Select(m => m.Id))}"),
+        };
+    }
+}

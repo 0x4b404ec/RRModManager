@@ -1,0 +1,97 @@
+using RRModManager.Core.Archives;
+
+namespace RRModManager.Core.Tests;
+
+public class RootDetectorTests
+{
+    private static readonly string[] ProtectedRoots = ["natives", "nativePC", "reframework", "pak_mods", "dinput8.dll"];
+
+    [Fact]
+    public void RootWithModInfoStaysAtPackageRoot()
+    {
+        var result = RootDetector.Detect(
+            ["modinfo.ini", "natives/a.txt"],
+            "SomeMod",
+            ProtectedRoots);
+
+        Assert.Equal(".", result.Root);
+        Assert.Equal(RootKind.ModInfoDirectory, result.Kind);
+    }
+
+    [Fact]
+    public void ModInfoOneLevelDownDecidesRoot()
+    {
+        var result = RootDetector.Detect(
+            ["HD Alice/modinfo.ini", "HD Alice/natives/a.txt"],
+            "whatever",
+            ProtectedRoots);
+
+        Assert.Equal("HD Alice", result.Root);
+        Assert.Equal(RootKind.ModInfoDirectory, result.Kind);
+    }
+
+    [Fact]
+    public void SameNamedTopDirectoryIsStripped()
+    {
+        var result = RootDetector.Detect(
+            ["MyMod/natives/a.txt", "MyMod/README.txt"],
+            "MyMod",
+            ProtectedRoots);
+
+        Assert.Equal("MyMod", result.Root);
+        Assert.Equal(RootKind.SameNameDirectory, result.Kind);
+    }
+
+    [Fact]
+    public void SingleProtectedTopDirectoryIsNotStripped()
+    {
+        // 关键回归：只有 natives/ 一个顶层目录时，剥掉它会把文件放到游戏根。
+        var result = RootDetector.Detect(["natives/a.txt", "natives/b.txt"], "natives", ProtectedRoots);
+
+        Assert.Equal(".", result.Root);
+        Assert.Equal(RootKind.PackageRoot, result.Kind);
+    }
+
+    [Fact]
+    public void ArbitrarySingleTopDirectoryIsStrippedWithWarning()
+    {
+        var result = RootDetector.Detect(["SomeFolder/natives/a.txt"], "SomeFolder", ProtectedRoots);
+
+        Assert.Equal("SomeFolder", result.Root);
+        Assert.Equal(RootKind.SameNameDirectory, result.Kind);
+    }
+
+    [Fact]
+    public void MultipleTopDirectoriesAreAmbiguous()
+    {
+        var result = RootDetector.Detect(
+            ["natives/a.txt", "reframework/b.lua"],
+            "MixedMod",
+            ProtectedRoots);
+
+        Assert.Equal(".", result.Root);
+        Assert.Equal(RootKind.Ambiguous, result.Kind);
+        Assert.NotEmpty(result.Warnings);
+    }
+
+    [Fact]
+    public void JunkFilesAreIgnored()
+    {
+        var result = RootDetector.Detect(
+            ["__MACOSX/._a.txt", ".DS_Store", "Thumbs.db", "ModName/natives/a.txt"],
+            "ModName",
+            ProtectedRoots);
+
+        Assert.Equal("ModName", result.Root);
+    }
+
+    [Fact]
+    public void EmptyArchiveIsReported()
+    {
+        var result = RootDetector.Detect([], "Empty", ProtectedRoots);
+
+        Assert.Equal(".", result.Root);
+        Assert.Equal(RootKind.Ambiguous, result.Kind);
+        Assert.NotEmpty(result.Warnings);
+    }
+}

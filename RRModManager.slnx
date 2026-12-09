@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/RRModManager.Cli/RRModManager.Cli.csproj" />
+    <Project Path="src/RRModManager.Core/RRModManager.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/RRModManager.Core.Tests/RRModManager.Core.Tests.csproj" />
+  </Folder>
+</Solution>

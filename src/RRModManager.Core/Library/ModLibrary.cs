@@ -1,0 +1,112 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using RRModManager.Core.Archives;
+
+namespace RRModManager.Core.Library;
+
+public sealed class StagedFile
+{
+    public string Path { get; set; } = string.Empty;
+    public string Sha256 { get; set; } = string.Empty;
+    public long Size { get; set; }
+}
+
+/// <summary>
+/// 一个已经解包、剥好顶层目录、可以参与部署计算的 mod。
+/// meta.json 就是它的持久化形式；文件清单里带 sha256，计划阶段不必重新读盘算哈希。
+/// </summary>
+public sealed class StagedMod
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string? Version { get; set; }
+    public string? Author { get; set; }
+
+    /// <summary>导入来源（压缩包或目录的绝对路径），只用于展示和排错。</summary>
+    public string SourcePath { get; set; } = string.Empty;
+
+    /// <summary>来源内容哈希：压缩包 = 文件哈希；目录 = 目录树哈希。</summary>
+    public string SourceHash { get; set; } = string.Empty;
+
+    public RootKind RootKind { get; set; }
+    public string RootPath { get; set; } = ".";
+    public DateTimeOffset InstalledAt { get; set; }
+
+    public List<StagedFile> Files { get; set; } = [];
+    public List<string> Warnings { get; set; } = [];
+
+    public long TotalBytes => Files.Sum(f => f.Size);
+}
+
+/// <summary>
+/// modId 规则：<c>&lt;slug&gt;-&lt;内容哈希前 8 位&gt;</c>。
+/// 带哈希是为了同一 mod 换版本时不覆盖旧库，同时保证同内容重复导入落到同一 id。
+/// </summary>
+public static partial class ModIdFactory
+{
+    [GeneratedRegex("[^a-z0-9]+")]
+    private static partial Regex NonSlugCharacters();
+
+    public static string Create(string? name, string sourceHash)
+    {
+        var slug = NonSlugCharacters().Replace((name ?? string.Empty).ToLowerInvariant(), "-").Trim('-');
+        if (slug.Length > 48)
+        {
+            slug = slug[..48].Trim('-');
+        }
+
+        if (slug.Length == 0)
+        {
+            slug = "mod";
+        }
+
+        var hash = sourceHash.Length >= 8 ? sourceHash[..8] : sourceHash;
+        return $"{slug}-{hash}";
+    }
+}
+
+/// <summary>
+/// staging 库：<c>&lt;root&gt;/library/&lt;modId&gt;/{meta.json,files/}</c>。
+/// 只增删整目录，不做部分更新——导入要么完整成功，要么什么也没留下。
+/// </summary>
+public sealed class ModLibrary(string dataRoot)
+{
+    public string LibraryDirectory { get; } = Path.Combine(dataRoot, "library");
+
+    public string FilesDirectory(string modId) => Path.Combine(LibraryDirectory, modId, "files");
+
+    public string MetaPath(string modId) => Path.Combine(LibraryDirectory, modId, "meta.json");
+
+    public bool Exists(string modId) => Io.Fs.FileExists(MetaPath(modId));
+
+    public StagedMod? Get(string modId)
+    {
+        var meta = Serialization.JsonIo.ReadFile<StagedMod>(MetaPath(modId));
+        return meta;
+    }
+
+    public IReadOnlyList<StagedMod> List()
+    {
+        if (!Io.Fs.DirectoryExists(LibraryDirectory))
+        {
+            return [];
+        }
+
+        var mods = new List<StagedMod>();
+        foreach (var directory in Directory.EnumerateDirectories(Io.Fs.Long(LibraryDirectory)))
+        {
+            var id = Path.GetFileName(directory);
+            var mod = Get(id);
+            if (mod is not null)
+            {
+                mods.Add(mod);
+            }
+        }
+
+        return mods.OrderBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    public void Save(StagedMod mod) => Serialization.JsonIo.WriteFile(MetaPath(mod.Id), mod);
+
+    public void Delete(string modId) => Io.Fs.DeleteDirectory(Path.Combine(LibraryDirectory, modId));
+}
