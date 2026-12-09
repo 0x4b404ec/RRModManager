@@ -29,6 +29,14 @@ public static class CliRunner
             return 2;
         }
 
+        // 更新后由新进程带着旧 exe 路径启动：等旧进程退出后删档，然后静默退出。
+        // 必须放在帮助判断之前——这个调用没有任何位置参数。
+        if (parsed.Value("post-update-cleanup") is { } cleanupPath)
+        {
+            Core.Updates.ExeReplacer.TryCleanup(cleanupPath);
+            return 0;
+        }
+
         if (parsed.Positionals.Count == 0 || parsed.Has("help") || parsed.Positionals[0] is "help" or "-h" or "/?")
         {
             stdout.WriteLine(HelpText);
@@ -36,13 +44,6 @@ public static class CliRunner
         }
 
         var json = parsed.Has("json");
-
-        // 更新后由新进程带着旧 exe 路径启动：等旧进程退出后删档，然后静默退出。
-        if (parsed.Value("post-update-cleanup") is { } cleanupPath)
-        {
-            Core.Updates.ExeReplacer.TryCleanup(cleanupPath);
-            return 0;
-        }
 
         try
         {
@@ -520,7 +521,8 @@ public static class CliRunner
         }
         catch (HttpRequestException ex)
         {
-            throw new RrmException($"检查更新失败（网络）: {ex.Message}");
+            throw new RrmException($"检查更新失败（网络）: {ex.Message}" +
+                                   (ex.InnerException is null ? string.Empty : $" / {ex.InnerException.Message}"));
         }
         catch (TaskCanceledException)
         {
@@ -576,7 +578,9 @@ public static class CliRunner
         }
         catch (HttpRequestException ex)
         {
-            throw new RrmException($"下载更新失败（网络）: {ex.Message}");
+            throw new RrmException($"下载更新失败（网络）: {ex.Message}" +
+                                   (ex.InnerException is null ? string.Empty : $" / {ex.InnerException.Message}") +
+                                   Environment.NewLine + "  可手动下载 Release 压缩包替换 rrm.exe。");
         }
 
         var backupPath = service.Apply(staged);
@@ -738,6 +742,6 @@ public static class CliRunner
         说明:
           - 只复制文件，不改写游戏 .pak；松散文件加载依赖 REFramework。
           - 目标位置已有非本工具写入的文件时默认拒绝部署，--allow-overwrite 才先备份再覆盖。
-          - 数据默认放在 %LOCALAPPDATA%\RRModManager，也可用 --root 指定。
+          - 数据放在程序目录下的 data/（便携）；不可写时报错，用 --root 换个可写目录。
         """;
 }

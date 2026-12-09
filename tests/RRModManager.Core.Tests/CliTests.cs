@@ -202,6 +202,32 @@ public class CliTests
     }
 
     [Fact]
+    public void VersionCommandReportsDistribution()
+    {
+        using var env = new TestEnv();
+        var result = Run("--root", Path.Combine(env.BaseDirectory, "v-data"), "version", "--json");
+
+        Assert.Equal(0, result.Code);
+        Assert.Contains("\"distribution\"", result.Output);
+        Assert.Contains("\"repository\"", result.Output);
+    }
+
+    [Fact]
+    public void PostUpdateCleanupRunsWithoutAnyCommand()
+    {
+        using var env = new TestEnv();
+        var backup = Path.Combine(env.BaseDirectory, "rrm.exe.old-20261209");
+        File.WriteAllText(backup, "old");
+
+        // 这条路径由更新后的新进程调用：没有位置参数，必须在帮助判断之前处理。
+        var result = Run("--root", Path.Combine(env.BaseDirectory, "c-data"), "--post-update-cleanup", backup);
+
+        Assert.Equal(0, result.Code);
+        Assert.False(File.Exists(backup));
+        Assert.DoesNotContain("RRModManager", result.Output);
+    }
+
+    [Fact]
     public void DryRunDoesNotTouchGameDirectory()
     {
         using var env = new TestEnv();

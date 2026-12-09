@@ -42,7 +42,7 @@ Cli/           参数解析 + 输出 + 退出码，不含业务判断
 
 ```powershell
 dotnet build
-dotnet test          # 全部 96 个用例必须通过
+dotnet test          # 全部 98 个用例必须通过
 dotnet run --project src/RRModManager.Cli -- --root .\local-data --help
 ```
 

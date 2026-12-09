@@ -10,11 +10,13 @@ public sealed class UpdateService
 {
     public const string DefaultRepository = "0x4b404ec/RRModManager";
     public const string RepositoryOverrideVariable = "RRM_UPDATE_REPO";
+    public const string ApiBaseOverrideVariable = "RRM_UPDATE_API";
 
     public UpdateService(string dataRoot, string? repository = null, HttpClient? http = null)
     {
         DataRoot = dataRoot;
         Repository = ResolveRepository(repository);
+        ApiBase = ResolveApiBase();
         Distribution = ReadMetadata("Distribution") ?? UpdateAssets.Development;
         VersionText = ReadVersion();
         Commit = ReadCommit();
@@ -23,6 +25,9 @@ public sealed class UpdateService
 
     public string DataRoot { get; }
     public string Repository { get; }
+
+    /// <summary>默认 api.github.com；自建/镜像源可用 <c>RRM_UPDATE_API</c> 覆盖。</summary>
+    public string ApiBase { get; }
     public string Distribution { get; }
     public string VersionText { get; }
     public string? Commit { get; }
@@ -42,7 +47,7 @@ public sealed class UpdateService
     public string StagingDirectory => Path.Combine(DataRoot, "updates");
 
     public Task<UpdateCheckResult> CheckAsync(CancellationToken cancellationToken = default) =>
-        new UpdateChecker(Http, Repository).CheckAsync(CurrentVersion, cancellationToken);
+        new UpdateChecker(Http, Repository, ApiBase).CheckAsync(CurrentVersion, cancellationToken);
 
     public Task<StagedUpdate> StageAsync(UpdateCheckResult check, CancellationToken cancellationToken = default) =>
         new UpdateDownloader(Http).StageAsync(check, Distribution, StagingDirectory, cancellationToken);
@@ -78,6 +83,12 @@ public sealed class UpdateService
         }
 
         return repository;
+    }
+
+    private static string ResolveApiBase()
+    {
+        var value = Environment.GetEnvironmentVariable(ApiBaseOverrideVariable);
+        return string.IsNullOrWhiteSpace(value) ? "https://api.github.com" : value.TrimEnd('/');
     }
 
     private static HttpClient CreateHttpClient()

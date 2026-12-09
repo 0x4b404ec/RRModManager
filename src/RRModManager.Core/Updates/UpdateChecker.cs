@@ -20,15 +20,17 @@ public sealed record UpdateCheckResult(
 /// 只读检查：<c>GET /repos/{owner}/{repo}/releases/latest</c>。
 /// 不做认证也能用（未认证 60 次/小时），所以这里不碰 token，也不落任何凭据。
 /// </summary>
-public sealed class UpdateChecker(HttpClient http, string repository)
+public sealed class UpdateChecker(HttpClient http, string repository, string apiBase = "https://api.github.com")
 {
     public string Repository { get; } = repository;
+
+    public string ApiBase { get; } = apiBase.TrimEnd('/');
 
     public async Task<UpdateCheckResult> CheckAsync(SemanticVersion current, CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(
             HttpMethod.Get,
-            $"https://api.github.com/repos/{Repository}/releases/latest");
+            $"{ApiBase}/repos/{Repository}/releases/latest");
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
 

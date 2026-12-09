@@ -41,6 +41,13 @@ rrm update           → 下载 → SHA256 校验 → 解出 rrm.exe 到 <数据
 rrm update --no-restart → 只替换，下次启动生效
 ```
 
+环境变量（也给自建/镜像源留口子）：
+
+| 变量 | 默认 | 作用 |
+|---|---|---|
+| `RRM_UPDATE_REPO` | `0x4b404ec/RRModManager` | Release 所在仓库 |
+| `RRM_UPDATE_API` | `https://api.github.com` | API 基址，可指向镜像 |
+
 为什么不是零重启：Windows 不允许覆盖正在运行的 exe，只能改名后放新文件。要做到"改完即生效"得把 Core 抽成可卸载 DLL 或独立 backend 进程，属于架构级重构。
 
 ### 失败语义
