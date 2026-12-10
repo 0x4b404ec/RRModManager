@@ -125,7 +125,14 @@ function onDragStrip(event: MouseEvent) {
             <template v-if="context === 'home'">
               <HomeView v-if="page === 'overview'" @select-game="selectContext" />
               <GamesView v-else-if="page === 'games'" />
-              <SettingsView v-else :info="info" />
+              <SettingsView
+                v-else
+                :info="info"
+                :presets="presets"
+                :games="games"
+                @changed="reloadGames"
+                @register-preset="registerPreset"
+              />
             </template>
 
             <template v-else>

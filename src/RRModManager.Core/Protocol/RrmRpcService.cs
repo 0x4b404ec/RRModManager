@@ -80,6 +80,26 @@ public sealed class RrmRpcService
             RpcParams.RequireString(parameters, "presetId"),
             RpcParams.RequireString(parameters, "directory")));
 
+        dispatcher.On("games.setPinned", parameters =>
+        {
+            var presetId = RpcParams.RequireString(parameters, "presetId");
+            var pinned = RpcParams.GetBool(parameters, "pinned") ?? true;
+            var preset = GamePresets.Find(presetId) ?? throw new UsageException($"未知预设: {presetId}");
+
+            var settings = session.UiSettings.Get();
+            settings.PinnedPresets = settings.PinnedPresets
+                .Where(id => !id.Equals(preset.Id, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (pinned)
+            {
+                settings.PinnedPresets.Add(preset.Id);
+            }
+
+            session.UiSettings.Save(settings);
+            return new { presetId = preset.Id, pinned };
+        });
+
         dispatcher.On("mods.list", parameters =>
         {
             var gameKey = RpcParams.GetString(parameters, "gameKey");

@@ -1,25 +1,104 @@
 <script setup lang="ts">
-import { Settings, FolderTree, Info } from '@lucide/vue'
-import type { AppInfo } from '../types'
+import { computed } from 'vue'
+import { Settings, FolderTree, Info, Gamepad2, Plus } from '@lucide/vue'
+import { rpc } from '../rpc'
+import type { AppInfo, GameDefinition, PresetInfo } from '../types'
 
-defineProps<{ info: AppInfo | null }>()
+const props = defineProps<{ info: AppInfo | null; presets: PresetInfo[]; games: GameDefinition[] }>()
+const emit = defineEmits<{
+  (event: 'changed'): void
+  (event: 'registerPreset', presetId: string): void
+}>()
+
+const pinnedCount = computed(() => props.presets.filter((preset) => preset.pinned && !preset.registered).length)
+
+function gameFor(preset: PresetInfo) {
+  return props.games.find((game) => game.presetId === preset.id) ?? null
+}
+
+function modeLabel(mode: string) {
+  return mode === 'pakMods' ? 'pak' : mode === 'loose' ? '松散文件' : mode
+}
+
+async function togglePinned(preset: PresetInfo) {
+  await rpc.call('games.setPinned', { presetId: preset.id, pinned: !preset.pinned })
+  emit('changed')
+}
 </script>
 
 <template>
   <section class="flex h-full flex-col">
-    <header class="border-b border-border/70 px-8 py-6 pr-40">
+    <header class="shrink-0 border-b border-border/70 px-8 py-6 pr-40">
       <div class="flex items-center gap-3">
         <div class="flex size-11 items-center justify-center rounded-xl bg-muted">
           <Settings class="size-6 text-muted-foreground" />
         </div>
         <div>
           <h1 class="text-xl font-semibold">设置</h1>
-          <p class="text-sm text-muted-foreground">P1 只展示运行时信息；数据目录、Nexus key、更新在 P3 接。</p>
+          <p class="text-sm text-muted-foreground">支持的游戏可以在左栏预置，点一下就选目录添加。</p>
         </div>
       </div>
     </header>
 
     <div class="flex-1 space-y-4 overflow-auto px-8 py-6">
+      <div class="rounded-xl border border-border/70 bg-card/50">
+        <div class="flex items-center gap-2 border-b border-border/70 px-5 py-3">
+          <Gamepad2 class="size-4 text-muted-foreground" />
+          <span class="text-sm font-medium">支持的游戏</span>
+          <span class="text-xs text-muted-foreground">左栏当前预置 {{ pinnedCount }} 个</span>
+        </div>
+
+        <div class="divide-y divide-border/60">
+          <div v-for="preset in presets" :key="preset.id" class="flex items-center gap-3 px-5 py-3">
+            <div class="flex size-8 items-center justify-center rounded-md bg-muted text-xs font-semibold">
+              {{ preset.displayName.slice(0, 1) }}
+            </div>
+
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="truncate text-sm font-medium">{{ preset.displayName }}</span>
+                <span class="rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  {{ modeLabel(preset.mode) }}
+                </span>
+              </div>
+              <div class="truncate font-mono text-[11px] text-muted-foreground">
+                {{ preset.nexusDomain ?? preset.id }}
+              </div>
+            </div>
+
+            <span
+              v-if="gameFor(preset)"
+              class="ml-auto max-w-[240px] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+              :title="gameFor(preset)?.gameDirectory"
+            >
+              已添加 · {{ gameFor(preset)?.key }}
+            </span>
+            <button
+              v-else
+              class="ml-auto inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] hover:bg-accent"
+              @click="emit('registerPreset', preset.id)"
+            >
+              <Plus class="size-3" /> 选择目录
+            </button>
+
+            <label
+              class="flex w-32 items-center justify-end gap-2 text-[11px] text-muted-foreground"
+              :class="gameFor(preset) ? 'opacity-40' : ''"
+              :title="gameFor(preset) ? '已添加的游戏始终显示在左栏' : '未添加时是否在左栏显示入口'"
+            >
+              显示在左栏
+              <input
+                type="checkbox"
+                class="size-4 accent-[var(--primary)]"
+                :checked="preset.pinned"
+                :disabled="!!gameFor(preset)"
+                @change="togglePinned(preset)"
+              />
+            </label>
+          </div>
+        </div>
+      </div>
+
       <div class="rounded-xl border border-border/70 bg-card/50 p-5">
         <div class="mb-3 flex items-center gap-2 text-sm font-medium">
           <Info class="size-4 text-muted-foreground" />
@@ -49,7 +128,6 @@ defineProps<{ info: AppInfo | null }>()
       <div class="rounded-xl border border-dashed border-border/70 p-5">
         <div class="text-sm font-medium">未接入（后续阶段）</div>
         <ul class="mt-2 list-disc space-y-1 pl-5 text-xs text-muted-foreground">
-          <li>P2：导入、启用排序、部署/卸载、profile</li>
           <li>P3：Nexus 搜索与安装、设置项可写、更新检查</li>
           <li>P4：GUI 发布包与自更新</li>
         </ul>

@@ -199,6 +199,8 @@ class MockRpc implements RpcClient {
         ] as T
       case 'games.register':
         return this.game as T
+      case 'games.setPinned':
+        return { presetId: params?.presetId, pinned: params?.pinned } as T
       case 'mods.list':
         return this.mods.map((mod) => ({
           ...mod,

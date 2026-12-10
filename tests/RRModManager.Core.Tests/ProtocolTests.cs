@@ -285,6 +285,30 @@ public class RrmRpcServiceTests
         Assert.Contains("目录不存在", error.GetProperty("message").GetString());
     }
 
+    [Fact]
+    public void PinToggleUpdatesPresetListAndPersists()
+    {
+        using var env = new TestEnv();
+        var dispatcher = Create(env);
+
+        using var unpin = Call(dispatcher, "games.setPinned", """{"presetId":"sf6","pinned":false}""");
+        Assert.False(unpin.RootElement.GetProperty("result").GetProperty("pinned").GetBoolean());
+
+        using (var presets = Call(dispatcher, "games.presets"))
+        {
+            var sf6 = presets.RootElement.GetProperty("result").EnumerateArray()
+                .Single(p => p.GetProperty("id").GetString() == "sf6");
+            Assert.False(sf6.GetProperty("pinned").GetBoolean());
+        }
+
+        // 落盘：新会话读到的还是关闭状态
+        Assert.DoesNotContain("sf6", new Core.Application.RrmSession(env.DataRoot).UiSettings.Get().PinnedPresets);
+
+        using var repin = Call(dispatcher, "games.setPinned", """{"presetId":"re4","pinned":true}""");
+        Assert.True(repin.RootElement.GetProperty("result").GetProperty("pinned").GetBoolean());
+        Assert.Contains("re4", new Core.Application.RrmSession(env.DataRoot).UiSettings.Get().PinnedPresets);
+    }
+
     private sealed class CollectingProgress(List<OperationProgress> sink) : IProgress<OperationProgress>
     {
         public void Report(OperationProgress value) => sink.Add(value);
