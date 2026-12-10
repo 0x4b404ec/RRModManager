@@ -18,12 +18,17 @@ Core/
   Archives     压缩包读取、顶层目录判定
   Metadata     modinfo.ini 解析
   Library      staging 库与导入
-  Games        游戏定义（JSON 数据）与注册表
+  Games        游戏定义（JSON 数据）与注册表、内置预设
   Planning     目标映射、冲突裁决、差异计划
   Deployment   manifest、backup、journal、执行与回滚
-  State        启用集合
+  State        启用集合、数据目录写锁
+  Nexus        v3 API 客户端、凭据（DPAPI）、下载安装编排
+  Activities   长操作的进度事件
+  Protocol     JSON-RPC 分发器（GUI 桥，可单测）
   Application  RrmSession：UI/CLI 共用门面
 Cli/           参数解析 + 输出 + 退出码，不含业务判断
+App/           WinForms + WebView2 薄宿主，不含业务判断
+web/           Vue 3 + Tailwind 4 + shadcn-vue 约定
 ```
 
 新增游戏只加 JSON，不改代码；新增界面只调 `RrmSession`，不碰 manifest/journal。
@@ -39,12 +44,14 @@ Cli/           参数解析 + 输出 + 退出码，不含业务判断
 7. **受管路径两种形态**：目录前缀（`natives`）与单层通配（`*.pak`，不跨 `/`）。新增受管路径必须能被 `PathNormalizer.TryNormalizeManagedPattern` 通过，否则注册时就报错。
 8. **凭据不进日志**：Nexus API key 只经 `NexusCredentialStore`（DPAPI）读写，任何命令都不得打印 key、写到异常消息或落进 manifest。
 9. **写命令持锁**：任何会改 `manifest/journal/selection/library` 的命令必须先 `DataRootLock.Acquire`；只读命令不加锁。长操作通过 `IProgress<OperationProgress>` 上报，CLI 写 stderr、GUI 走 JSON-RPC，不另造一套进度类型。
+10. **宿主不写业务**：`App/` 只做窗口、WebView2 生命周期与 JSON-RPC 转发；所有业务经 `RrmSession`。前端只通过 `RpcClient` 访问数据，禁止直接读写文件。UI 改动必须能通过 `RRModManager.exe --self-test`。
 
 ## 命令
 
 ```powershell
 dotnet build
-dotnet test          # 全部 118 个用例必须通过
+dotnet test          # 全部 129 个用例必须通过
+dotnet build src/RRModManager.App   # GUI 也要能编译（需要先 npm install）
 dotnet run --project src/RRModManager.Cli -- --root .\local-data --help
 ```
 

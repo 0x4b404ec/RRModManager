@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 118 个用例应通过，耗时约 2 秒。
+全部 129 个用例应通过，耗时约 3 秒。
 
 ## 覆盖范围
 
@@ -20,11 +20,14 @@ dotnet test
 | 预设 | `GamePresetsTests`：id/别名唯一、模式与受管路径合法、REFramework 环境提示、SF6 根目录 pak 与 Tekken 8 三件套端到端部署/卸载 |
 | 更新 | `UpdatesTests`：semver 比较、资产选择、SHA256SUMS 解析、下载后哈希校验、校验不符/缺校验文件被拒、exe 替换与回滚、旧包清理 |
 | Nexus | `NexusTests`：DPAPI 凭据往返与篡改拒绝、搜索/文件/版本响应解析、免费下载键透传、401/403/429/404 映射、下载落盘、下载→导入→启用全链路 |
+| 桌面桥 | `ProtocolTests`：JSON-RPC 成功/未知方法/应用错误带退出码/通知无响应/坏 JSON/参数透传；`app.info`、`games.list`、`mods.list` 启用标记、`status`/`plan` 与真实部署一致 |
 | 并发与进度 | `ActivityAndLockTests`：同一数据根二次加锁被拒、不同根互不影响、持锁时写命令退出 3 而只读命令仍可用、部署/导入/卸载的进度事件与 stderr 输出 |
 | 执行 | `DeployTests`：**部署→卸载后目录树哈希逐字节复原**、覆盖后还原、幂等部署、第三方改动保护、崩溃回滚、哈希单调性 |
 | CLI | `CliTests`：端到端流程、预设注册与覆盖、`--all` 跳过不适配的 mod、`version` 输出、`--post-update-cleanup` 无需命令即可执行、阻塞返回 3、未知命令返回 2、`--dry-run` 不落盘 |
 
 ## 手工验证（未自动化）
+
+**桌面界面**：有免人工点击的自检——`RRModManager.exe --self-test --root <临时目录>`，加载页面并确认 `app.info` / `games.list` 通过后退出 0（本机已验证）。仍需人工看的是布局与交互：P1 只读页的排版、P2 起写操作的进度与冲突展示。
 
 **发布与自更新**：CI 出包已在 `v0.1.0` / `v0.1.1` 上实跑通过（两个 zip + `SHA256SUMS.txt`，`update --check` 跨版本返回 10）；`rrm update` 的完整链路（检查 → 下载 → 校验 → 替换 → 自动重启 → 清理 `.old`）用本地 mock 源验证通过。
 

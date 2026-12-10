@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/RRModManager.App/RRModManager.App.csproj" />
     <Project Path="src/RRModManager.Cli/RRModManager.Cli.csproj" />
     <Project Path="src/RRModManager.Core/RRModManager.Core.csproj" />
   </Folder>

@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>RRModManager.App</RootNamespace>
+    <AssemblyName>RRModManager</AssemblyName>
+    <!-- ui / ui-dev：写进程序集元数据，供"关于"页与将来的 GUI 自更新识别 -->
+    <Distribution Condition="'$(Distribution)' == ''">ui-dev</Distribution>
+    <WebDirectory>$(MSBuildProjectDirectory)\..\..\web</WebDirectory>
+    <!-- WebView2 包同时带 WPF/WinForms 两份程序集，WinForms 项目会报 WindowsBase 版本统一警告，与功能无关 -->
+    <NoWarn>$(NoWarn);MSB3277</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\RRModManager.Core\RRModManager.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="Distribution" Value="$(Distribution)" />
+  </ItemGroup>
+
+  <!--
+    前端资源由 Vite 构建后拷到输出目录的 wwwroot。
+    node_modules 不存在时只警告不报错，保证纯后端开发者也能 dotnet build。
+  -->
+  <Target Name="WarnMissingWebAssets" BeforeTargets="Build" Condition="!Exists('$(WebDirectory)\node_modules')">
+    <Warning Text="web/node_modules 不存在，跳过前端构建；UI 会没有 wwwroot。先在 web/ 里 npm install。" />
+  </Target>
+
+  <Target Name="BuildWebAssets" BeforeTargets="Build"
+          Condition="'$(SkipWebBuild)' != 'true' and Exists('$(WebDirectory)\node_modules')">
+    <Exec Command="npm run build" WorkingDirectory="$(WebDirectory)" />
+  </Target>
+
+  <Target Name="CopyWebAssets" AfterTargets="Build" Condition="Exists('$(WebDirectory)\dist')">
+    <ItemGroup>
+      <WebAssets Include="$(WebDirectory)\dist\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WebAssets)"
+          DestinationFiles="@(WebAssets->'$(OutDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="CopyWebAssetsToPublish" AfterTargets="Publish" Condition="Exists('$(WebDirectory)\dist')">
+    <ItemGroup>
+      <WebAssetsPublish Include="$(WebDirectory)\dist\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WebAssetsPublish)"
+          DestinationFiles="@(WebAssetsPublish->'$(PublishDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

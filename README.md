@@ -25,6 +25,8 @@ $rrm = "src/RRModManager.Cli/bin/Debug/net8.0/rrm.exe"
   全部命令、参数、退出码，以及冲突、收编、拒绝覆盖等行为约定。
 - [Nexus Mods 集成](docs/nexus.md)
   在工具里搜 mod、下载、导入并启用；API key 本地 DPAPI 加密，支持免费账号的下载键。
+- [桌面界面](docs/ui.md)
+  WebView2 薄宿主 + Vue 3 + Tailwind 4 的分层与开发方式；P1 提供库/游戏/部署状态只读页。
 - [测试与已知限制](docs/verification.md)
   怎么跑测试、覆盖了什么、7z/rar 与预设路径的手工验证步骤、M1 的边界。
 - [发布与更新](docs/release.md)
@@ -35,8 +37,10 @@ $rrm = "src/RRModManager.Cli/bin/Debug/net8.0/rrm.exe"
 ## 目录
 
 ```
-src/RRModManager.Core   领域层：路径、解包、库、游戏配置、计划、事务、状态
+src/RRModManager.Core   领域层：路径、解包、库、游戏配置、计划、事务、状态、Nexus、JSON-RPC
 src/RRModManager.Cli    rrm 命令（只做参数校验与排版）
+src/RRModManager.App    WebView2 薄宿主（窗口 + 消息转发，无业务）
+web/                    Vue 3 + Vite + Tailwind 4 前端
 tests/                  xunit，假游戏目录 + 临时压缩包
 docs/                   文档
 ```
