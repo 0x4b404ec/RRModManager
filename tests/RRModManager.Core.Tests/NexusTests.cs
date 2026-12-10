@@ -139,9 +139,9 @@ public class NexusClientTests
         });
 
         var path = Path.Combine(workspace.Path, "mod.zip");
-        await Client(handler).DownloadAsync("https://cdn.example/mod.zip", path);
-
-        Assert.Equal("payload", File.ReadAllText(path));
+        var downloaded = await Client(handler).DownloadAsync("https://cdn.example/mod.zip", path);
+        Assert.Equal(path, downloaded.Path);
+        Assert.Equal("payload", File.ReadAllText(downloaded.Path));
     }
 
     [Fact]
@@ -341,6 +341,35 @@ public class NexusInstallerTests
         Assert.Equal("901", result.File.Id);
         Assert.Equal("5002", result.Version.GameScopedId);
         Assert.Contains("2 个可用文件", result.Warning);
+    }
+
+    [Fact]
+    public async Task InstallsGuidNamedDownloadBySniffingZipMagic()
+    {
+        using var env = CreateEnv();
+        var zip = TestEnv.CreateZip(Path.Combine(env.SourcesDirectory, "Guid.zip"), [("natives/a.txt", "v")]);
+        var zipBytes = File.ReadAllBytes(zip);
+
+        var handler = new StubHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            return path switch
+            {
+                "/v3/games/tekken8/mods/218" => Json("""{"data":{"id":"100","game_scoped_id":"218","name":"Mod","version":"1.0"}}"""),
+                "/v3/mods/100/files" => Json("""{"data":{"mod_files":[{"id":"900","name":"Main","is_active":true}]}}"""),
+                "/v3/mod-files/900/versions" => Json("""{"data":{"versions":[{"id":"500","game_scoped_id":"5001","name":"Main","version":"1.0","category":"main","is_primary":true}]}}"""),
+                "/v3/games/tekken8/mod-file-versions/5001/download-link" => Json("""{"data":{"links":[{"url":"https://cdn.example/5e293b74-0614-4c00-8af2-3975bf26d8af"}]}}"""),
+                // 没有 Content-Disposition、URL 也没有扩展名：只能靠文件头认。
+                "/5e293b74-0614-4c00-8af2-3975bf26d8af" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) },
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            };
+        });
+
+        var installer = new NexusInstaller(new NexusClient(new HttpClient(handler), "key", "0.1.0"), env.Session, Path.Combine(env.BaseDirectory, "tmp"));
+        var result = await installer.InstallAsync("test", "218");
+
+        Assert.Single(result.Mod.Files);
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(env.BaseDirectory, "tmp")));
     }
 
     [Fact]

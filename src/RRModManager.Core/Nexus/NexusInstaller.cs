@@ -42,7 +42,7 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
             throw new RrmException($"Nexus mod {modId} 没有可下载的文件");
         }
 
-        var selection = await ResolveSelectionAsync(client, files, fileId, cancellationToken).ConfigureAwait(false);
+        var selection = await ResolveSelectionAsync(client, domain, modId, files, fileId, cancellationToken).ConfigureAwait(false);
         var file = selection.File;
         var pinnedVersion = selection.Version;
         var warning = selection.Warning;
@@ -58,9 +58,11 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
         var url = await client.GetDownloadUrlAsync(domain, version.GameScopedId, cancellationToken)
             .ConfigureAwait(false);
 
-        var fileName = ResolveFileName(url, modId, version);
+        var fileName = ResolveTempFileName(url, modId, version);
         Fs.EnsureDirectory(tempDirectory);
         var downloadPath = Path.Combine(tempDirectory, fileName);
+
+        string? archivePath = null;
 
         try
         {
@@ -76,9 +78,12 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
                     value.Total is { } total ? (int)Math.Min(total, int.MaxValue) : null,
                     fileName)));
 
-            await client.DownloadAsync(url, downloadPath, byteProgress, cancellationToken).ConfigureAwait(false);
+            var download = await client.DownloadAsync(url, downloadPath, byteProgress, cancellationToken)
+                .ConfigureAwait(false);
 
-            var imported = session.Import(downloadPath, gameKey, progress: progress);
+            archivePath = FinalizeArchiveName(download, modId, version.Version);
+
+            var imported = session.Import(archivePath, gameKey, progress: progress);
             var annotated = session.AnnotateNexusSource(imported.Mod.Id, new NexusSource
             {
                 GameDomain = domain,
@@ -99,7 +104,51 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
         {
             // 临时下载包导入完就没用了；留着只会让数据目录越滚越大。
             Fs.DeleteFile(downloadPath);
+            if (archivePath is not null && !archivePath.Equals(downloadPath, StringComparison.OrdinalIgnoreCase))
+            {
+                Fs.DeleteFile(archivePath);
+            }
         }
+    }
+
+    /// <summary>
+    /// Nexus 的 CDN 有时给 GUID 文件名（如 5e293b74-…）：先看 Content-Disposition，
+    /// 再看文件头魔数，都认不出来才报错。
+    /// </summary>
+    private static string FinalizeArchiveName(DownloadedFile download, string modId, string version)
+    {
+        var currentName = Path.GetFileName(download.Path);
+        if (ArchiveExtractor.IsSupportedArchive(currentName))
+        {
+            return download.Path;
+        }
+
+        var directory = Path.GetDirectoryName(download.Path)!;
+
+        if (download.SuggestedFileName is { Length: > 0 } suggested && ArchiveExtractor.IsSupportedArchive(suggested))
+        {
+            var target = Path.Combine(directory, Path.GetFileName(suggested));
+            if (!target.Equals(download.Path, StringComparison.OrdinalIgnoreCase))
+            {
+                Fs.Move(download.Path, target, overwrite: true);
+            }
+
+            return target;
+        }
+
+        var extension = ArchiveExtractor.DetectExtension(download.Path)
+            ?? throw new RrmException(
+                "下载回来的文件不是可识别的压缩格式（zip/7z/rar），请在网页手动下载后用 rrm import 导入");
+
+        var baseName = Path.GetFileNameWithoutExtension(download.SuggestedFileName ?? currentName);
+        if (string.IsNullOrWhiteSpace(baseName))
+        {
+            baseName = $"{modId}-{version}";
+        }
+
+        var renamed = Path.Combine(directory, baseName + extension);
+        Fs.Move(download.Path, renamed, overwrite: true);
+        return renamed;
     }
 
     /// <summary>
@@ -124,6 +173,8 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
     /// </summary>
     private static async Task<FileSelection> ResolveSelectionAsync(
         NexusClient client,
+        string gameDomain,
+        string modId,
         IReadOnlyList<NexusModFile> files,
         string? fileId,
         CancellationToken cancellationToken)
@@ -153,6 +204,24 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
         var active = files.Where(file => file.IsActive).ToList();
         var pool = active.Count > 0 ? active : files.ToList();
         var missingNote = string.IsNullOrWhiteSpace(fileId) ? string.Empty : $"（指定的文件 {fileId} 不存在）";
+
+        // 网页链接里的 file_id 是旧版 v1 的编号：用 v1 接口按名字映射回 v3 文件。
+        if (!string.IsNullOrWhiteSpace(fileId))
+        {
+            var legacyName = await client.TryGetLegacyFileNameAsync(gameDomain, modId, fileId, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (!string.IsNullOrWhiteSpace(legacyName))
+            {
+                var mapped = files.FirstOrDefault(file =>
+                    file.Name.Equals(legacyName, StringComparison.OrdinalIgnoreCase));
+
+                if (mapped is not null)
+                {
+                    return new FileSelection(mapped, null, null);
+                }
+            }
+        }
 
         if (pool.Count == 1)
         {
@@ -188,19 +257,16 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
         return primary ?? usable.OrderByDescending(v => v.UploadedAt).First();
     }
 
-    private static string ResolveFileName(string url, string modId, NexusFileVersion version)
+    /// <summary>
+    /// 下载落盘用的临时名：CDN 可能给 GUID 或没有扩展名，先随便起个名字，
+    /// 真实格式在下载后按 Content-Disposition / 文件头判断。
+    /// </summary>
+    private static string ResolveTempFileName(string url, string modId, NexusFileVersion version)
     {
         var name = Path.GetFileName(new Uri(url).AbsolutePath);
-        if (string.IsNullOrWhiteSpace(name))
+        if (string.IsNullOrWhiteSpace(name) || !ArchiveExtractor.IsSupportedArchive(name))
         {
-            name = $"{modId}-{version.Version}.zip";
-        }
-
-        if (!ArchiveExtractor.IsSupportedArchive(name))
-        {
-            throw new RrmException(
-                $"Nexus 下载的文件 '{name}' 不是支持的压缩格式（zip/7z/rar 等）。" +
-                "请在网页手动下载后用 rrm import 导入");
+            return $"{modId}-{version.Version}.download";
         }
 
         return name;

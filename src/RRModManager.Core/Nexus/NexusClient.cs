@@ -7,6 +7,8 @@ using RRModManager.Core.Serialization;
 
 namespace RRModManager.Core.Nexus;
 
+public sealed record DownloadedFile(string Path, string? SuggestedFileName, long Bytes);
+
 public sealed record NexusModSummary(
     string Id,
     string GameScopedId,
@@ -176,7 +178,52 @@ public sealed class NexusClient
             .ToList();
     }
 
-    /// <summary>取签名下载地址；免费用户需先通过参数带上网页生成的 key/expires。</summary>
+    /// <summary>
+    /// 旧版 v1 的 file_id（网页链接里的 file_id 就是它）在 v3 里没有直接对应字段。
+    /// 这里查 v1 的 files.json 拿到文件名，再回 v3 按名字匹配；失败返回 null。
+    /// </summary>
+    public async Task<string?> TryGetLegacyFileNameAsync(
+        string gameDomain,
+        string modId,
+        string fileId,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            $"https://api.nexusmods.com/v1/games/{gameDomain}/mods/{modId}/files.json");
+        request.Headers.Add("apikey", apiKey ?? string.Empty);
+        request.Headers.UserAgent.ParseAdd($"{ApplicationName}/{applicationVersion}");
+
+        using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        var body = await SafeBodyAsync(response, cancellationToken).ConfigureAwait(false);
+        using var document = JsonDocument.Parse(body);
+        if (!document.RootElement.TryGetProperty("files", out var files) ||
+            files.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        foreach (var file in files.EnumerateArray())
+        {
+            if (file.TryGetProperty("file_id", out var id) &&
+                id.ValueKind == JsonValueKind.Number &&
+                id.GetInt64().ToString() == fileId &&
+                file.TryGetProperty("name", out var name) &&
+                name.ValueKind == JsonValueKind.String)
+            {
+                return name.GetString();
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>取下载地址；免费用户需先通过参数带上网页生成的 key/expires。</summary>
     public async Task<string> GetDownloadUrlAsync(
         string gameDomain,
         string versionGameScopedId,
@@ -196,7 +243,7 @@ public sealed class NexusClient
     }
 
     /// <summary>签名地址是 CDN，不带 apikey 头，避免把凭据发给第三方域。</summary>
-    public async Task<string> DownloadAsync(
+    public async Task<DownloadedFile> DownloadAsync(
         string url,
         string destination,
         IProgress<(long Received, long? Total)>? progress = null,
@@ -214,6 +261,8 @@ public sealed class NexusClient
             throw MapError(response.StatusCode, await SafeBodyAsync(response, cancellationToken).ConfigureAwait(false));
         }
 
+        var suggestedName = response.Content.Headers.ContentDisposition?.FileNameStar
+                            ?? response.Content.Headers.ContentDisposition?.FileName?.Trim('"');
         var total = response.Content.Headers.ContentLength;
         Io.Fs.EnsureDirectory(Path.GetDirectoryName(destination)!);
         var temp = destination + ".tmp";
@@ -242,7 +291,7 @@ public sealed class NexusClient
 
         progress?.Report((received, total));
         Io.Fs.Move(temp, destination, overwrite: true);
-        return destination;
+        return new DownloadedFile(destination, suggestedName, received);
     }
 
     /// <summary>用一次需要鉴权的调用确认 key 是否有效。</summary>
