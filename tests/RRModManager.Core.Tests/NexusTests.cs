@@ -310,6 +310,40 @@ public class NexusInstallerTests
     }
 
     [Fact]
+    public async Task PicksPrimaryFileWhenLinkHasNoFileId()
+    {
+        using var env = CreateEnv();
+        var zip = TestEnv.CreateZip(Path.Combine(env.SourcesDirectory, "Multi.zip"), [("natives/a.txt", "v")]);
+
+        var handler = new StubHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            return path switch
+            {
+                "/v3/games/tekken8/mods/218" => Json("""{"data":{"id":"100","game_scoped_id":"218","name":"Multi","version":"1.0"}}"""),
+                "/v3/mods/100/files" => Json("""
+                    {"data":{"mod_files":[
+                      {"id":"900","name":"Alt A","is_active":true,"last_file_uploaded_at":"2026-01-01T00:00:00Z"},
+                      {"id":"901","name":"Main B","is_active":true,"last_file_uploaded_at":"2026-02-01T00:00:00Z"}
+                    ]}}
+                    """),
+                "/v3/mod-files/900/versions" => Json("""{"data":{"versions":[{"id":"5001","game_scoped_id":"5001","name":"A","version":"1","category":"main"}]}}"""),
+                "/v3/mod-files/901/versions" => Json("""{"data":{"versions":[{"id":"5002","game_scoped_id":"5002","name":"B","version":"2","category":"main","is_primary":true}]}}"""),
+                "/v3/games/tekken8/mod-file-versions/5002/download-link" => Json("""{"data":{"links":[{"url":"https://cdn.example/Multi.zip"}]}}"""),
+                "/Multi.zip" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(File.ReadAllBytes(zip)) },
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            };
+        });
+
+        var installer = new NexusInstaller(new NexusClient(new HttpClient(handler), "key", "0.1.0"), env.Session, Path.Combine(env.BaseDirectory, "tmp"));
+        var result = await installer.InstallAsync("test", "218");
+
+        Assert.Equal("901", result.File.Id);
+        Assert.Equal("5002", result.Version.GameScopedId);
+        Assert.Contains("2 个可用文件", result.Warning);
+    }
+
+    [Fact]
     public async Task InstallRequiresNexusDomain()
     {
         using var env = new TestEnv();

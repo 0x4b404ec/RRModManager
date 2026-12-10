@@ -42,23 +42,16 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
             throw new RrmException($"Nexus mod {modId} 没有可下载的文件");
         }
 
-        var file = ResolveFile(files, fileId);
+        var selection = await ResolveSelectionAsync(client, files, fileId, cancellationToken).ConfigureAwait(false);
+        var file = selection.File;
+        var pinnedVersion = selection.Version;
+        var warning = selection.Warning;
+
         progress?.Report(new OperationProgress(ActivityNames.Download, "resolve", null, null, file.Name));
 
-        NexusFileVersion? pinnedVersion = null;
-        string? warning = null;
-
-        if (!string.IsNullOrWhiteSpace(fileId) && file.Id != fileId)
-        {
-            // nxm 链接里的 file id 有时是"文件版本号"而不是 mod file id：到各文件的版本里再找一次。
-            pinnedVersion = await FindVersionByIdAsync(client, files, fileId, cancellationToken).ConfigureAwait(false);
-            if (pinnedVersion is null)
-            {
-                warning = $"指定的文件 {fileId} 不存在（可能已归档），已改为最新可用版本";
-            }
-        }
-
-        var versions = await client.GetVersionsAsync(file.Id, cancellationToken).ConfigureAwait(false);
+        var versions = pinnedVersion is null
+            ? await client.GetVersionsAsync(file.Id, cancellationToken).ConfigureAwait(false)
+            : [];
         var version = pinnedVersion ?? SelectVersion(versions)
             ?? throw new RrmException($"Nexus mod {modId} 的文件 '{file.Name}' 没有可用版本");
 
@@ -123,50 +116,64 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
         return mod?.Id ?? modId;
     }
 
-    private static NexusModFile ResolveFile(IReadOnlyList<NexusModFile> files, string? fileId) =>
-        !string.IsNullOrWhiteSpace(fileId)
-            ? files.FirstOrDefault(file => file.Id.Equals(fileId, StringComparison.Ordinal)) ?? SelectDefaultFile(files)
-            : SelectDefaultFile(files);
+    private readonly record struct FileSelection(NexusModFile File, NexusFileVersion? Version, string? Warning);
 
-    /// <summary>nxm 的 file id 可能是"文件版本"编号：到各文件版本里找，找到就能精确下载该版本。</summary>
-    private static async Task<NexusFileVersion?> FindVersionByIdAsync(
+    /// <summary>
+    /// 选文件：先按 file id 精确匹配（可能是 mod file id，也可能是文件版本 id）；
+    /// 都没有时选主文件（某个文件的最新版本 is_primary），否则选最近更新的，并给出提示。
+    /// </summary>
+    private static async Task<FileSelection> ResolveSelectionAsync(
         NexusClient client,
         IReadOnlyList<NexusModFile> files,
-        string fileId,
+        string? fileId,
         CancellationToken cancellationToken)
     {
-        foreach (var file in files)
+        if (!string.IsNullOrWhiteSpace(fileId))
         {
-            var versions = await client.GetVersionsAsync(file.Id, cancellationToken).ConfigureAwait(false);
-            var match = versions.FirstOrDefault(version =>
-                version.GameScopedId.Equals(fileId, StringComparison.Ordinal) ||
-                version.Id.Equals(fileId, StringComparison.Ordinal));
-
-            if (match is not null)
+            var exact = files.FirstOrDefault(candidate => candidate.Id.Equals(fileId, StringComparison.Ordinal));
+            if (exact is not null)
             {
-                return match;
+                return new FileSelection(exact, null, null);
+            }
+
+            foreach (var candidate in files)
+            {
+                var versions = await client.GetVersionsAsync(candidate.Id, cancellationToken).ConfigureAwait(false);
+                var match = versions.FirstOrDefault(version =>
+                    version.GameScopedId.Equals(fileId, StringComparison.Ordinal) ||
+                    version.Id.Equals(fileId, StringComparison.Ordinal));
+
+                if (match is not null)
+                {
+                    return new FileSelection(candidate, match, null);
+                }
             }
         }
 
-        return null;
-    }
+        var active = files.Where(file => file.IsActive).ToList();
+        var pool = active.Count > 0 ? active : files.ToList();
+        var missingNote = string.IsNullOrWhiteSpace(fileId) ? string.Empty : $"（指定的文件 {fileId} 不存在）";
 
-    private static NexusModFile SelectDefaultFile(IReadOnlyList<NexusModFile> files)
-    {
-        var candidates = files.Where(file => file.IsActive).ToList();
-        if (candidates.Count == 1)
+        if (pool.Count == 1)
         {
-            return candidates[0];
+            return new FileSelection(pool[0], null, missingNote.Length == 0 ? null : $"指定的文件 {fileId} 不存在，已改为 «{pool[0].Name}»");
         }
 
-        if (candidates.Count > 1)
+        // 主文件：某个文件存在 is_primary 的版本。
+        NexusModFile? primary = null;
+        foreach (var candidate in pool)
         {
-            throw new RrmException(
-                $"该 mod 有 {candidates.Count} 个可用文件，请用 --file 指定：" + Environment.NewLine +
-                string.Join(Environment.NewLine, candidates.Select(file => $"  {file.Id}  {file.Name}")));
+            var versions = await client.GetVersionsAsync(candidate.Id, cancellationToken).ConfigureAwait(false);
+            if (versions.Any(version => version.IsPrimary))
+            {
+                primary = candidate;
+                break;
+            }
         }
 
-        return files.OrderByDescending(file => file.LastUploadedAt ?? DateTimeOffset.MinValue).First();
+        var chosen = primary ?? pool.OrderByDescending(file => file.LastUploadedAt ?? DateTimeOffset.MinValue).First();
+        var warning = $"该 mod 有 {pool.Count} 个可用文件{missingNote}，已默认选择 «{chosen.Name}»；如需其它文件请用 --file 指定";
+        return new FileSelection(chosen, null, warning);
     }
 
     private static NexusFileVersion? SelectVersion(IReadOnlyList<NexusFileVersion> versions)
