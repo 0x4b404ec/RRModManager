@@ -4,7 +4,8 @@
 
 - 修复 Nexus 下载文件名是 GUID（`5e293b74-…`）被当成"不支持的压缩格式"：现在先看 `Content-Disposition`，再按文件头魔数识别 zip/7z/rar，识别后改成带扩展名的名字再导入。
 - 修复网页 `file_id` 与 v3 对不上：先按文件版本匹配；仍不中则查旧版 v1 `files.json` 把 file_id 换成文件名，再回 v3 按名字匹配；最后才退回主文件并提示。
-- 修复下载进度回调在线程池执行导致 `CoreWebView2 can only be accessed from the UI thread`：宿主统一切回 UI 线程，Core 改为同步转发字节进度。`r`n- 左栏去掉占位的「+」按钮；底部改为显示 Nexus 下载进度（文件名 + 百分比）与版本号。
+- 修复下载进度回调在线程池执行导致 `CoreWebView2 can only be accessed from the UI thread`：宿主统一切回 UI 线程，Core 改为同步转发字节进度。
+- 左栏去掉占位的「+」按钮；底部改为显示 Nexus 下载进度（文件名 + 百分比）与版本号。
 - 修复 nxm:// 下载报 "Mod not found"：链接里的 mod id 是站点号（game_scoped_id），现在先用 `games/{domain}/mods/{id}` 换成全局 id，再列文件。
 - 修复 nxm:// 的 file id 对不上：该编号可能是「文件版本」号，现在会到各文件版本里匹配；实在找不到则退回最新可用版本并在结果里提示。
 - 设置页改版：支持的游戏改为可折叠；「更新」并入「关于」；新增 Nexus 账号（在界面里保存并校验 API key，不再需要命令行）。
