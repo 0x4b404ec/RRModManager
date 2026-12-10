@@ -3,7 +3,12 @@ import { computed } from 'vue'
 import { House, Plus } from '@lucide/vue'
 import type { GameDefinition, PresetInfo } from '../types'
 
-const props = defineProps<{ games: GameDefinition[]; presets: PresetInfo[]; context: string }>()
+const props = defineProps<{
+  games: GameDefinition[]
+  presets: PresetInfo[]
+  icons: Record<string, string>
+  context: string
+}>()
 const emit = defineEmits<{
   (event: 'select', value: string): void
   (event: 'registerPreset', presetId: string): void
@@ -43,7 +48,15 @@ function hue(key: string) {
       :title="game.displayName"
       @click="emit('select', game.key)"
     >
+      <img
+        v-if="icons[game.key]"
+        data-rrm-game-icon
+        :src="icons[game.key]"
+        :alt="game.displayName"
+        class="size-8 rounded-md object-contain"
+      />
       <span
+        v-else
         class="flex size-8 items-center justify-center rounded-md text-xs"
         :style="{ backgroundColor: `oklch(0.55 0.12 ${hue(game.key)})` }"
         :class="context === game.key ? 'text-white' : 'text-white/85'"

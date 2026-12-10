@@ -192,6 +192,8 @@ class MockRpc implements RpcClient {
         } satisfies AppInfo as T
       case 'games.list':
         return [this.game] as T
+      case 'games.icons':
+        return {} as T
       case 'games.presets':
         return [
           { id: 'sf6', displayName: 'Street Fighter 6', mode: 'pakMods', nexusDomain: 'streetfighter6', registered: false, pinned: true },

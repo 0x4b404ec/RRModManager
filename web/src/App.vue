@@ -15,6 +15,7 @@ const context = ref('home')
 const page = ref('overview')
 const games = ref<GameDefinition[]>([])
 const presets = ref<PresetInfo[]>([])
+const icons = ref<Record<string, string>>({})
 const info = ref<AppInfo | null>(null)
 const error = ref<string | null>(null)
 
@@ -37,6 +38,7 @@ onMounted(async () => {
 async function reloadGames() {
   games.value = await rpc.call<GameDefinition[]>('games.list')
   presets.value = await rpc.call<PresetInfo[]>('games.presets')
+  icons.value = await rpc.call<Record<string, string>>('games.icons')
 }
 
 /** 点左栏预置游戏：选目录后按预设注册，然后直接切过去。 */
@@ -106,6 +108,7 @@ function onDragStrip(event: MouseEvent) {
       <Rail
         :games="games"
         :presets="presets"
+        :icons="icons"
         :context="context"
         @select="selectContext"
         @register-preset="registerPreset"

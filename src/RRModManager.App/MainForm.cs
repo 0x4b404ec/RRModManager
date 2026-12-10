@@ -126,9 +126,73 @@ internal sealed class MainForm : Form
             });
     }
 
-    /// <summary>WebView2 拿不到本地文件路径，导入必须由宿主弹系统对话框。</summary>
-    private void RegisterFileHandlers(JsonRpcDispatcher dispatcher)
+    private static readonly Dictionary<string, string> IconCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 左栏图标：直接取游戏目录里最大那个 exe 的关联图标（RE 系与 UE 都适用）。
+    /// 没有 exe 或取不到图标时返回空，页面会退回首字母色块。
+    /// </summary>
+    private void RegisterGameHandlers(RrmSession session, JsonRpcDispatcher dispatcher)
     {
+        dispatcher.On("games.icons", _ =>
+        {
+            var icons = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var game in session.Games.List())
+            {
+                var icon = TryReadGameIcon(game.GameDirectory);
+                if (icon is not null)
+                {
+                    icons[game.Key] = icon;
+                }
+            }
+
+            return icons;
+        });
+    }
+
+    private static string? TryReadGameIcon(string gameDirectory)
+    {
+        try
+        {
+            var executable = Directory
+                .EnumerateFiles(gameDirectory, "*.exe", SearchOption.TopDirectoryOnly)
+                .Select(path => new FileInfo(path))
+                .OrderByDescending(file => file.Length)
+                .FirstOrDefault();
+
+            if (executable is null)
+            {
+                return null;
+            }
+
+            var cacheKey = $"{executable.FullName}|{executable.LastWriteTimeUtc.Ticks}";
+            if (IconCache.TryGetValue(cacheKey, out var cached))
+            {
+                return cached;
+            }
+
+            using var icon = Icon.ExtractAssociatedIcon(executable.FullName);
+            if (icon is null)
+            {
+                return null;
+            }
+
+            using var bitmap = icon.ToBitmap();
+            using var buffer = new MemoryStream();
+            bitmap.Save(buffer, System.Drawing.Imaging.ImageFormat.Png);
+
+            var dataUrl = "data:image/png;base64," + Convert.ToBase64String(buffer.ToArray());
+            IconCache[cacheKey] = dataUrl;
+            return dataUrl;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>WebView2 拿不到本地文件路径，导入必须由宿主弹系统对话框。</summary>
+    private void RegisterFileHandlers(JsonRpcDispatcher dispatcher)    {
         dispatcher
             .On("file.pickArchive", _ =>
             {
@@ -188,6 +252,7 @@ internal sealed class MainForm : Form
 
             var jobs = new JobRunner(webView, dispatcher);
             dispatcher.On("jobs.run", jobs.Start);
+            RegisterGameHandlers(session, dispatcher);
 
             // WebView2 的用户数据（缓存/Cookie）也放在数据目录里，保持便携、不写用户目录。
             var environment = await CoreWebView2Environment.CreateAsync(
@@ -263,7 +328,9 @@ internal sealed class MainForm : Form
 
                 var controls = await webView.ExecuteScriptAsync(
                     "document.querySelector('[data-rrm-window-controls]') !== null");
-                Log(controls == "true" ? "ready" : "window-controls-missing");
+                var icons = await webView.ExecuteScriptAsync(
+                    "document.querySelectorAll('img[data-rrm-game-icon]').length");
+                Log((controls == "true" ? "ready" : "window-controls-missing") + $" icons={icons}");
                 ExitCode = controls == "true" ? 0 : 1;
                 Close();
                 return;
