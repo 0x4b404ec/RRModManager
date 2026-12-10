@@ -82,3 +82,12 @@ export interface AppInfo {
   dataRoot: string
   presets: Array<{ id: string; displayName: string; mode: string; nexusDomain?: string | null }>
 }
+
+export interface PresetInfo {
+  id: string
+  displayName: string
+  mode: string
+  nexusDomain?: string | null
+  registered: boolean
+  pinned: boolean
+}

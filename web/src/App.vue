@@ -9,18 +9,19 @@ import ModsView from './views/ModsView.vue'
 import StatusView from './views/StatusView.vue'
 import SettingsView from './views/SettingsView.vue'
 import { rpc, windowApi } from './rpc'
-import type { AppInfo, GameDefinition } from './types'
+import type { AppInfo, GameDefinition, PresetInfo } from './types'
 
 const context = ref('home')
 const page = ref('overview')
 const games = ref<GameDefinition[]>([])
+const presets = ref<PresetInfo[]>([])
 const info = ref<AppInfo | null>(null)
 const error = ref<string | null>(null)
 
 onMounted(async () => {
   try {
     info.value = await rpc.call<AppInfo>('app.info')
-    games.value = await rpc.call<GameDefinition[]>('games.list')
+    await reloadGames()
     // 窗口控制是宿主能力：这里顺带验证宿主注册了 window.*，缺了就是装配错误。
     await windowApi.state()
     applyHash()
@@ -32,6 +33,27 @@ onMounted(async () => {
     window.__rrmReady = true
   }
 })
+
+async function reloadGames() {
+  games.value = await rpc.call<GameDefinition[]>('games.list')
+  presets.value = await rpc.call<PresetInfo[]>('games.presets')
+}
+
+/** 点左栏预置游戏：选目录后按预设注册，然后直接切过去。 */
+async function registerPreset(presetId: string) {
+  try {
+    const directory = await rpc.call<string | null>('file.pickFolder')
+    if (!directory) {
+      return
+    }
+
+    const game = await rpc.call<GameDefinition>('games.register', { presetId, directory })
+    await reloadGames()
+    selectContext(game.key)
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
 
 /** 深链接：宿主可用 --route /game/re4/mods 直接打开某个游戏页（也方便自动化截图）。 */
 function applyHash() {
@@ -81,7 +103,13 @@ function onDragStrip(event: MouseEvent) {
     <WindowControls />
 
     <div class="flex min-h-0 flex-1">
-      <Rail :games="games" :context="context" @select="selectContext" />
+      <Rail
+        :games="games"
+        :presets="presets"
+        :context="context"
+        @select="selectContext"
+        @register-preset="registerPreset"
+      />
       <Sidebar :games="games" :context="context" :page="page" @navigate="page = $event" />
 
       <main class="flex min-w-0 flex-1 flex-col">

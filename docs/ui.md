@@ -51,6 +51,12 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 
 写操作在后台线程执行，进度通过 `job.progress`（operation/stage/current/total/message）推送，完成后 `job.done` 带 `result` 或 `error`。前端 `runJob()` 负责把两者接到 Promise 与进度条。
 
+## 预置游戏
+
+- `config/ui.json` 的 `pinnedPresets`（默认 `["sf6"]`）决定左栏预置哪些游戏。
+- 预置但未注册的游戏以虚线图标 + `+` 角标出现；点击弹目录选择，走 `games.register` 按预设建配置，然后直接切到该游戏。
+- `games.presets` 返回全部预设及其 `registered` / `pinned` 状态，设置页后续可直接改。
+
 ## 开发
 
 ```powershell

@@ -192,6 +192,13 @@ class MockRpc implements RpcClient {
         } satisfies AppInfo as T
       case 'games.list':
         return [this.game] as T
+      case 'games.presets':
+        return [
+          { id: 'sf6', displayName: 'Street Fighter 6', mode: 'pakMods', nexusDomain: 'streetfighter6', registered: false, pinned: true },
+          { id: 're4', displayName: 'Resident Evil 4 Remake', mode: 'loose', nexusDomain: 'residentevil42023', registered: true, pinned: false },
+        ] as T
+      case 'games.register':
+        return this.game as T
       case 'mods.list':
         return this.mods.map((mod) => ({
           ...mod,

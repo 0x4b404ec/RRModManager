@@ -50,12 +50,35 @@ public sealed class RrmRpcService
             {
                 p.Id,
                 p.DisplayName,
-                Mode = p.Mode.ToString(),
+                Mode = ModeName(p.Mode),
                 p.NexusDomain,
             }),
         });
 
         dispatcher.On("games.list", _ => session.Games.List());
+
+        dispatcher.On("games.presets", _ =>
+        {
+            var registered = session.Games.List()
+                .Where(game => !string.IsNullOrWhiteSpace(game.PresetId))
+                .Select(game => game.PresetId!)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var pinned = session.UiSettings.Get().PinnedPresets;
+
+            return GamePresets.All.Select(preset => new
+            {
+                preset.Id,
+                preset.DisplayName,
+                Mode = ModeName(preset.Mode),
+                preset.NexusDomain,
+                Registered = registered.Contains(preset.Id),
+                Pinned = pinned.Contains(preset.Id, StringComparer.OrdinalIgnoreCase),
+            });
+        });
+
+        dispatcher.On("games.register", parameters => session.RegisterFromPreset(
+            RpcParams.RequireString(parameters, "presetId"),
+            RpcParams.RequireString(parameters, "directory")));
 
         dispatcher.On("mods.list", parameters =>
         {
@@ -191,6 +214,13 @@ public sealed class RrmRpcService
 
         return dispatcher;
     }
+
+    private static string ModeName(DeploymentMode mode) => mode switch
+    {
+        DeploymentMode.Loose => "loose",
+        DeploymentMode.PakMods => "pakMods",
+        _ => "basic",
+    };
 
     private sealed class ProgressScope(Action dispose) : IDisposable
     {

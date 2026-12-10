@@ -55,6 +55,7 @@ public sealed class RrmSession
         Backups = new BackupStore(DataRoot);
         Journals = new JournalStore(DataRoot);
         Selections = new SelectionStore(DataRoot);
+        UiSettings = new UiSettingsStore(DataRoot);
         Deployer = new Deployer(Backups, Manifests, Journals);
     }
 
@@ -67,6 +68,7 @@ public sealed class RrmSession
     public JournalStore Journals { get; }
     public SelectionStore Selections { get; }
     public Deployer Deployer { get; }
+    public UiSettingsStore UiSettings { get; }
 
     /// <summary>
     /// 便携式数据根：程序所在目录下的 data/。不写 %LOCALAPPDATA%，避免用户数据散落在系统目录。
@@ -142,6 +144,23 @@ public sealed class RrmSession
 
         Games.Save(definition);
         return definition;
+    }
+
+    /// <summary>按内置预设注册（左栏点未注册的预置游戏时走这里）。</summary>
+    public GameDefinition RegisterFromPreset(string presetId, string gameDirectory)
+    {
+        var preset = GamePresets.Find(presetId)
+            ?? throw new UsageException($"未知预设: {presetId}");
+
+        return RegisterGame(
+            preset.Id,
+            gameDirectory,
+            preset.DisplayName,
+            preset.Mode,
+            preset.ManagedPaths,
+            preset.Id,
+            preset.RequiresReframework,
+            preset.NexusDomain);
     }
 
     public ImportResult Import(

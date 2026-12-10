@@ -234,6 +234,57 @@ public class RrmRpcServiceTests
         Assert.Equal(3, error.GetProperty("data").GetProperty("exitCode").GetInt32());
     }
 
+    [Fact]
+    public void PresetsAreListedWithPinnedStreetFighter()
+    {
+        using var env = new TestEnv();
+        using var document = Call(Create(env), "games.presets");
+
+        var presets = document.RootElement.GetProperty("result").EnumerateArray().ToList();
+        var sf6 = presets.Single(p => p.GetProperty("id").GetString() == "sf6");
+
+        Assert.True(sf6.GetProperty("pinned").GetBoolean());
+        Assert.False(sf6.GetProperty("registered").GetBoolean());
+        Assert.Equal("pakMods", sf6.GetProperty("mode").GetString());
+    }
+
+    [Fact]
+    public void RegisterPresetCreatesGameFromPresetDefinition()
+    {
+        using var env = new TestEnv();
+        var dispatcher = Create(env);
+
+        using var registered = Call(
+            dispatcher,
+            "games.register",
+            $$"""{"presetId":"sf6","directory":{{System.Text.Json.JsonSerializer.Serialize(env.GameDirectory)}}}""");
+
+        var game = registered.RootElement.GetProperty("result");
+        Assert.Equal("sf6", game.GetProperty("key").GetString());
+        Assert.Equal("Street Fighter 6", game.GetProperty("displayName").GetString());
+        Assert.Equal("pakMods", game.GetProperty("mode").GetString());
+        Assert.Equal("streetfighter6", game.GetProperty("nexusDomain").GetString());
+
+        using var presets = Call(dispatcher, "games.presets");
+        var sf6 = presets.RootElement.GetProperty("result").EnumerateArray()
+            .Single(p => p.GetProperty("id").GetString() == "sf6");
+        Assert.True(sf6.GetProperty("registered").GetBoolean());
+    }
+
+    [Fact]
+    public void RegisterPresetRejectsMissingDirectory()
+    {
+        using var env = new TestEnv();
+        using var document = Call(
+            Create(env),
+            "games.register",
+            """{"presetId":"sf6","directory":"Z:\\definitely-missing"}""");
+
+        var error = document.RootElement.GetProperty("error");
+        Assert.Equal(-32000, error.GetProperty("code").GetInt32());
+        Assert.Contains("目录不存在", error.GetProperty("message").GetString());
+    }
+
     private sealed class CollectingProgress(List<OperationProgress> sink) : IProgress<OperationProgress>
     {
         public void Report(OperationProgress value) => sink.Add(value);

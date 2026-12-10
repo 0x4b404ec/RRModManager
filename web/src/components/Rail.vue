@@ -1,9 +1,16 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { House, Plus } from '@lucide/vue'
-import type { GameDefinition } from '../types'
+import type { GameDefinition, PresetInfo } from '../types'
 
-defineProps<{ games: GameDefinition[]; context: string }>()
-const emit = defineEmits<{ (event: 'select', value: string): void }>()
+const props = defineProps<{ games: GameDefinition[]; presets: PresetInfo[]; context: string }>()
+const emit = defineEmits<{
+  (event: 'select', value: string): void
+  (event: 'registerPreset', presetId: string): void
+}>()
+
+/** 预置但还没指定目录的游戏：出现在左栏，点了先选目录。 */
+const pinnedPresets = computed(() => props.presets.filter((preset) => preset.pinned && !preset.registered))
 
 /** 游戏图标先用首字母 + 稳定色相，等有封面资源再换图。 */
 function hue(key: string) {
@@ -49,9 +56,28 @@ function hue(key: string) {
       />
     </button>
 
+    <!-- 预置游戏：还没选目录，点了先让你选 -->
+    <button
+      v-for="preset in pinnedPresets"
+      :key="preset.id"
+      class="relative flex size-11 items-center justify-center rounded-lg text-sm font-semibold text-muted-foreground/70 transition-colors hover:bg-accent/40 hover:text-muted-foreground"
+      :title="`添加 ${preset.displayName}（点击选择游戏目录）`"
+      @click="emit('registerPreset', preset.id)"
+    >
+      <span
+        class="flex size-8 items-center justify-center rounded-md border border-dashed border-border text-xs text-foreground/70"
+        :style="{ backgroundColor: `oklch(0.45 0.07 ${hue(preset.id)})` }"
+      >
+        {{ preset.displayName.slice(0, 1).toUpperCase() }}
+      </span>
+      <span class="absolute bottom-0.5 right-0.5 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground">
+        <Plus class="size-2.5" />
+      </span>
+    </button>
+
     <button
       class="mt-1 flex size-11 items-center justify-center rounded-lg text-muted-foreground/50"
-      title="添加游戏（P2 支持）"
+      title="添加其它游戏（用命令行 --preset）"
       disabled
     >
       <Plus class="size-5" />
