@@ -29,20 +29,58 @@ public sealed class FluffyScanner(string dataRoot)
 {
     private readonly Dictionary<string, string> extracted = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>扫描出所有候选 mod；没有 modinfo.ini 时返回空集合（调用方回退到普通导入）。</summary>
+    /// <summary>扫描出所有候选 mod；没有 modinfo.ini 且不是多文件夹包时返回空集合（调用方回退到普通导入）。</summary>
     public IReadOnlyList<FluffyCandidate> Scan(string sourcePath)
     {
         var full = Path.GetFullPath(sourcePath);
+        var isDirectory = Fs.DirectoryExists(full);
 
-        // 普通 mod 压缩包通常没有 modinfo.ini：先看条目名，避免为了扫描白解一遍包。
-        if (Fs.FileExists(full) &&
-            ArchiveExtractor.IsSupportedArchive(full) &&
-            !ArchiveExtractor.ContainsFile(full, ModInfoParser.ModInfoFileName))
+        IReadOnlyList<string> names;
+        if (isDirectory)
+        {
+            names = RelativeFiles(full);
+        }
+        else
+        {
+            if (!Fs.FileExists(full))
+            {
+                throw new UsageException($"路径不存在: {full}");
+            }
+
+            if (!ArchiveExtractor.IsSupportedArchive(full))
+            {
+                throw new UsageException($"不支持的压缩格式: {Path.GetExtension(full)}（支持 zip/7z/rar/tar 等）");
+            }
+
+            // 只看条目名，不先解包：普通 mod 压缩包不该为了扫描白解一遍。
+            names = ArchiveExtractor.ListFileNames(full);
+        }
+
+        var hasModInfo = names.Any(name =>
+            Path.GetFileName(name).Equals(ModInfoParser.ModInfoFileName, StringComparison.OrdinalIgnoreCase));
+        var variantFolders = VariantFolders(names);
+
+        if (!hasModInfo && variantFolders.Count < 2)
         {
             return [];
         }
 
         var root = ResolveRoot(full);
+        var candidates = hasModInfo
+            ? FromModInfoRoots(root)
+            : FromVariantFolders(root, variantFolders);
+
+        if (candidates.Count == 0)
+        {
+            // 普通 mod 会回退到 mods.import；这里清掉为扫描解出来的临时目录。
+            Cleanup(sourcePath);
+        }
+
+        return candidates;
+    }
+
+    private static IReadOnlyList<FluffyCandidate> FromModInfoRoots(string root)
+    {
         var candidates = new List<FluffyCandidate>();
 
         foreach (var directory in FindModRoots(root))
@@ -64,13 +102,73 @@ public sealed class FluffyScanner(string dataRoot)
                 TotalBytes: totalBytes));
         }
 
-        if (candidates.Count == 0)
+        return candidates;
+    }
+
+    /// <summary>
+    /// 没有 modinfo.ini 的"多文件夹包"：把每个顶层文件夹当成一个变体。
+    /// 例如 OutfitPack.zip 里有 Red/natives/... 和 Blue/natives/...，就拆成 Red、Blue 两个候选，
+    /// 由合集弹窗选择；natives/reframework 这类游戏根目录不参与分组。
+    /// </summary>
+    private static IReadOnlyList<FluffyCandidate> FromVariantFolders(string root, IReadOnlyList<string> folders)
+    {
+        var candidates = new List<FluffyCandidate>();
+
+        foreach (var folder in folders)
         {
-            // 普通 mod 会回退到 mods.import；这里清掉为扫描解出来的临时目录。
-            Cleanup(sourcePath);
+            var directory = Path.Combine(root, folder);
+            if (!Fs.DirectoryExists(directory))
+            {
+                continue;
+            }
+
+            var (fileCount, totalBytes) = Measure(directory);
+            if (fileCount == 0)
+            {
+                continue;
+            }
+
+            candidates.Add(new FluffyCandidate(
+                Key: folder,
+                Name: folder,
+                Version: null,
+                Author: null,
+                Description: null,
+                PreviewPath: FindPreview(directory, ModInfo.Empty),
+                Directory: directory,
+                FileCount: fileCount,
+                TotalBytes: totalBytes));
         }
 
-        return candidates;
+        return candidates.Count >= 2 ? candidates : [];
+    }
+
+    private static readonly HashSet<string> GameRootNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "natives", "nativePC", "reframework", "pak_mods", "Polaris", "~mods", "dinput8.dll",
+    };
+
+    private static IReadOnlyList<string> VariantFolders(IReadOnlyList<string> names)
+    {
+        var top = names
+            .Where(name => name.Contains('/'))
+            .Select(name => name.Split('/')[0])
+            .Where(name => name.Length > 0 &&
+                           !name.StartsWith('.') &&
+                           !GameRootNames.Contains(name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return top.Count >= 2 ? top : [];
+    }
+
+    private static IReadOnlyList<string> RelativeFiles(string directory)
+    {
+        var root = Path.GetFullPath(directory);
+        return Directory.EnumerateFiles(Fs.Long(root), "*", SearchOption.AllDirectories)
+            .Select(file => Path.GetRelativePath(root, file).Replace('\\', '/'))
+            .Where(path => !RootDetector.IsJunk(path))
+            .ToList();
     }
 
     /// <summary>导入完成后清掉为该来源解出来的临时目录。</summary>

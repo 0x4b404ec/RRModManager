@@ -112,6 +112,41 @@ public class FluffyScannerTests
     }
 
     [Fact]
+    public void GroupsMultipleTopLevelFoldersAsVariants()
+    {
+        using var env = new TestEnv();
+        var zip = TestEnv.CreateZip(Path.Combine(env.SourcesDirectory, "Outfits.zip"),
+        [
+            ("Red/natives/red.txt", "r"),
+            ("Blue/natives/blue.txt", "b"),
+        ]);
+
+        var candidates = env.Session.ScanFluffy(zip);
+
+        Assert.Equal(2, candidates.Count);
+        Assert.Equal(["Blue", "Red"], candidates.Select(candidate => candidate.Name).OrderBy(name => name).ToArray());
+        Assert.All(candidates, candidate => Assert.Null(candidate.Version));
+
+        var results = env.Session.ImportFluffy("test", zip, null);
+        var mods = results.Select(result => env.Session.Library.Get(result.Mod.Id)!).ToList();
+        Assert.All(mods, mod => Assert.False(string.IsNullOrWhiteSpace(mod.BundleId)));
+        Assert.Single(mods.Select(mod => mod.BundleId).Distinct());
+    }
+
+    [Fact]
+    public void DoesNotGroupKnownGameRootsAsVariants()
+    {
+        using var env = new TestEnv();
+        var zip = TestEnv.CreateZip(Path.Combine(env.SourcesDirectory, "Plain.zip"),
+        [
+            ("natives/a.txt", "a"),
+            ("reframework/b.txt", "b"),
+        ]);
+
+        Assert.Empty(env.Session.ScanFluffy(zip));
+    }
+
+    [Fact]
     public void RemoveModRejectsEnabledModAndDeletesDisabledOne()
     {
         using var env = new TestEnv();

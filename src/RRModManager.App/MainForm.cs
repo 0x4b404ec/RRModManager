@@ -43,7 +43,6 @@ internal sealed class MainForm : Form
     private readonly List<DownloadEntry> downloads = [];
     private readonly Dictionary<string, CancellationTokenSource> downloadTokens = [];
     private bool pumpingDownloads;
-    private DateTime lastDropAt = DateTime.MinValue;
 
     public MainForm(
         string dataRoot,
@@ -80,12 +79,8 @@ internal sealed class MainForm : Form
         Controls.Add(splash);
         splash.BringToFront();
 
-        // 外部拖入交给宿主处理：WebView2 不接外部 drop，否则拿不到本地路径。
-        AllowDrop = true;
-        webView.AllowExternalDrop = false;
-        DragEnter += OnFileDragEnter;
-        DragLeave += OnFileDragLeave;
-        DragDrop += OnFileDragDrop;
+        // 外部拖入交给 WebView2 处理；打开/下载时宿主拦截，拿到真实路径。
+        webView.AllowExternalDrop = true;
 
         Load += async (_, _) => await OnLoadedAsync();
         HandleCreated += (_, _) => WindowChrome.Apply(this);
@@ -510,50 +505,6 @@ internal sealed class MainForm : Form
         }
     }
 
-    /// <summary>拖入文件/目录：WebView2 关闭外部 drop，宿主持有真实路径并转给页面。</summary>
-    private void OnFileDragEnter(object? sender, DragEventArgs e)
-    {
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
-        {
-            return;
-        }
-
-        e.Effect = DragDropEffects.Copy;
-        NotifyPage("rrm:drag", new { active = true });
-    }
-
-    private void OnFileDragLeave(object? sender, EventArgs e) =>
-        NotifyPage("rrm:drag", new { active = false });
-
-    private void OnFileDragDrop(object? sender, DragEventArgs e)
-    {
-        NotifyPage("rrm:drag", new { active = false });
-
-        // 表单和 WebView2 都挂了 handler：同一个物理 drop 只处理一次。
-        if ((DateTime.UtcNow - lastDropAt) < TimeSpan.FromMilliseconds(400))
-        {
-            return;
-        }
-
-        lastDropAt = DateTime.UtcNow;
-
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop) ||
-            e.Data.GetData(DataFormats.FileDrop) is not string[] dropped)
-        {
-            return;
-        }
-
-        var paths = dropped
-            .Where(path => Fs.DirectoryExists(path) ||
-                           (Fs.FileExists(path) && ArchiveExtractor.IsSupportedArchive(path)))
-            .ToArray();
-
-        if (paths.Length > 0)
-        {
-            NotifyPage("rrm:drop", new { paths });
-        }
-    }
-
     private void NotifyPage(string eventName, object detail)
     {
         if (IsDisposed || webView.CoreWebView2 is null)
@@ -564,6 +515,29 @@ internal sealed class MainForm : Form
         var json = JsonSerializer.Serialize(detail, JsonIo.Compact);
         _ = webView.ExecuteScriptAsync(
             $"window.dispatchEvent(new CustomEvent('{eventName}', {{ detail: {json} }}))");
+    }
+
+    private static bool TryGetLocalPath(string uriText, out string path)
+    {
+        path = string.Empty;
+        if (!Uri.TryCreate(uriText, UriKind.Absolute, out var uri) || !uri.IsFile)
+        {
+            return false;
+        }
+
+        path = uri.LocalPath;
+        return path.Length > 0;
+    }
+
+    private void HandleDroppedPath(string path)
+    {
+        if (!Fs.DirectoryExists(path) &&
+            !(Fs.FileExists(path) && ArchiveExtractor.IsSupportedArchive(path)))
+        {
+            return;
+        }
+
+        NotifyPage("rrm:drop", new { paths = new[] { path } });
     }
 
     private static bool TryCacheImage(string url, string destination)
@@ -1341,8 +1315,24 @@ internal sealed class MainForm : Form
             // 关掉它，由页面自己提供 mod 行的右键菜单。
             core.Settings.AreDefaultContextMenusEnabled = false;
 
-            // 拖入文件由宿主处理（页面拿不到本地路径）。
-            webView.AllowExternalDrop = false;
+            // 拖入文件：WebView2 会尝试打开/下载，拦下来拿真实路径。
+            core.NewWindowRequested += (_, args) =>
+            {
+                if (TryGetLocalPath(args.Uri, out var path))
+                {
+                    args.Handled = true;
+                    HandleDroppedPath(path);
+                }
+            };
+
+            core.DownloadStarting += (_, args) =>
+            {
+                if (TryGetLocalPath(args.DownloadOperation.Uri, out var path))
+                {
+                    args.Cancel = true;
+                    HandleDroppedPath(path);
+                }
+            };
 
             core.SetVirtualHostNameToFolderMapping(
                 VirtualHost,

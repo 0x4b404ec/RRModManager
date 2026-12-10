@@ -52,19 +52,12 @@ const updateCount = computed(
   () => Object.values(updates.value).filter((item) => item.hasUpdate).length,
 )
 
-/** 宿主把外部拖入的文件路径转成事件；页面只负责导入。 */
-const dragActive = ref(false)
-
+/** 宿主拦截 WebView2 的打开/下载，把真实路径转成这个事件；页面负责导入。 */
 function onFilesDropped(event: Event) {
-  dragActive.value = false
   const paths = (event as CustomEvent<{ paths?: string[] }>).detail?.paths ?? []
   for (const path of paths) {
     void importSourcePath(path)
   }
-}
-
-function onDragState(event: Event) {
-  dragActive.value = Boolean((event as CustomEvent<{ active?: boolean }>).detail?.active)
 }
 
 async function load() {
@@ -447,7 +440,16 @@ async function importFromFolder() {
 async function importSourcePath(path: string) {
   error.value = null
   try {
-    const scan = await rpc.call<{ candidates: FluffyCandidate[] }>('fluffy.scan', { path })
+    // 扫描可能解包/读压缩包目录，放到后台任务，避免大包卡住界面。
+    const scan = await runWithProgress<{ candidates: FluffyCandidate[] }>(
+      '扫描压缩包',
+      'fluffy.scan',
+      { path },
+    )
+
+    if (!scan) {
+      return
+    }
 
     if (scan.candidates.length === 0) {
       await runWithProgress('导入', 'mods.import', { gameKey: props.gameKey, path })
@@ -616,7 +618,6 @@ onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('scroll', closeMenu, true)
   window.addEventListener('rrm:drop', onFilesDropped)
-  window.addEventListener('rrm:drag', onDragState)
 })
 
 onBeforeUnmount(() => {
@@ -624,7 +625,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('scroll', closeMenu, true)
   window.removeEventListener('rrm:drop', onFilesDropped)
-  window.removeEventListener('rrm:drag', onDragState)
 })
 
 function formatSize(bytes: number) {
@@ -924,16 +924,6 @@ const progressFraction = computed(() => {
             <button class="toolbar-button primary" @click="confirmBundleSelection">应用选择</button>
           </div>
         </div>
-      </div>
-    </div>
-
-    <!-- 拖入压缩包/目录：松开即导入当前游戏的 mod 库 -->
-    <div
-      v-if="dragActive"
-      class="pointer-events-none absolute inset-0 z-50 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-primary/10"
-    >
-      <div class="rounded-lg bg-card px-5 py-3 text-sm font-medium text-primary shadow-xl">
-        松开以导入 mod
       </div>
     </div>
 

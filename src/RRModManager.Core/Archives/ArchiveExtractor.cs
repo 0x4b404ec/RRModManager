@@ -81,18 +81,19 @@ public static class ArchiveExtractor
         }
     }
 
-    /// <summary>不解包，只判断压缩包里有没有某个文件名（大小写不敏感）。用于 Fluffy 预检。</summary>
-    public static bool ContainsFile(string archivePath, string fileName)
+    /// <summary>列出压缩包里的文件相对路径（不解包）。</summary>
+    public static IReadOnlyList<string> ListFileNames(string archivePath)
     {
         using var archive = ArchiveFactory.Open(archivePath, new ReaderOptions());
-        return archive.Entries.Any(entry =>
-            !entry.IsDirectory &&
-            entry.Key is { Length: > 0 } key &&
-            Path.GetFileName(key.Replace('\\', '/')).Equals(fileName, StringComparison.OrdinalIgnoreCase));
+        return archive.Entries
+            .Where(entry => !entry.IsDirectory && entry.Key is { Length: > 0 })
+            .Select(entry => entry.Key!.Replace('\\', '/'))
+            .ToList();
     }
 
     public static ExtractOutcome Extract(string archivePath, string destinationDirectory)
-    {        Fs.EnsureDirectory(destinationDirectory);
+    {
+        Fs.EnsureDirectory(destinationDirectory);
 
         var extracted = new List<string>();
         var skipped = new List<string>();
