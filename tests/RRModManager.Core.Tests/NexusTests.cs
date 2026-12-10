@@ -143,6 +143,35 @@ public class NexusClientTests
         Assert.Equal("payload", File.ReadAllText(path));
     }
 
+    [Fact]
+    public async Task ResolvesSiteModIdBeforeListingFiles()
+    {
+        // nxm:// 链接里的 218 是站点号；全局 id 是 24146306138330。
+        var handler = new StubHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            return path switch
+            {
+                "/v3/games/tekken8/mods/218" => Json("""
+                    {"data":{"id":"24146306138330","game_scoped_id":"218","name":"MaskBikini","version":"1.0",
+                     "author":"Nobrandburger","category":{"id":"2","name":"Miscellaneous"},
+                     "primary_image":{"url":"https://x/img.jpeg"}}}
+                    """),
+                "/v3/mods/24146306138330/files" => Json("""{"data":{"mod_files":[{"id":"9","name":"Main","is_active":true}]}}"""),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            };
+        });
+
+        var client = Client(handler);
+        var mod = await client.TryGetModAsync("tekken8", "218");
+        var files = await client.GetFilesAsync(mod!.Id);
+
+        Assert.Equal("24146306138330", mod.Id);
+        Assert.Equal("MaskBikini", mod.Name);
+        Assert.Equal("Nobrandburger", mod.Author);
+        Assert.Single(files);
+    }
+
     private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(body, Encoding.UTF8, "application/json"),

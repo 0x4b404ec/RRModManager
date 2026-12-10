@@ -102,8 +102,49 @@ public sealed class NexusClient
             .ToList();
     }
 
-    public async Task<IReadOnlyList<NexusModFile>> GetFilesAsync(string modId, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// nxm:// 链接里的 mod id 是**站点上的号**（game_scoped_id），和搜索接口返回的全局 id 不同。
+    /// 这里按游戏域名先换成全局 id；找不到返回 null（交给上层回退或报错）。
+    /// </summary>
+    public async Task<NexusModSummary?> TryGetModAsync(
+        string gameDomain,
+        string gameScopedId,
+        CancellationToken cancellationToken = default)
     {
+        using var request = CreateRequest(HttpMethod.Get, $"{BaseUrl}/games/{gameDomain}/mods/{gameScopedId}");
+
+        using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        var body = await SafeBodyAsync(response, cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw MapError(response.StatusCode, body);
+        }
+
+        var envelope = JsonSerializer.Deserialize<ModEnvelope>(body, JsonIo.Compact);
+        var mod = envelope?.Data;
+        if (mod is null || string.IsNullOrWhiteSpace(mod.Id))
+        {
+            return null;
+        }
+
+        return new NexusModSummary(
+            mod.Id!,
+            mod.GameScopedId ?? gameScopedId,
+            gameDomain,
+            mod.Name ?? mod.Id!,
+            Summary: null,
+            mod.Version ?? string.Empty,
+            mod.Author,
+            mod.Category?.Name,
+            mod.PrimaryImage?.Url);
+    }
+
+    public async Task<IReadOnlyList<NexusModFile>> GetFilesAsync(string modId, CancellationToken cancellationToken = default)    {
         using var request = CreateRequest(HttpMethod.Get, $"{BaseUrl}/mods/{modId}/files");
         var response = await SendAsync<FilesEnvelope>(request, cancellationToken).ConfigureAwait(false);
 
@@ -300,6 +341,29 @@ public sealed class NexusClient
     {
         [JsonPropertyName("data")]
         public SearchData? Data { get; set; }
+    }
+
+    private sealed class ModEnvelope
+    {
+        [JsonPropertyName("data")]
+        public ModDto? Data { get; set; }
+    }
+
+    /// <summary>单条 mod 的字段形状和搜索结果不同：author 是字符串、没有 summary。</summary>
+    private sealed class ModDto
+    {
+        [JsonPropertyName("id")] public string? Id { get; set; }
+        [JsonPropertyName("game_scoped_id")] public string? GameScopedId { get; set; }
+        [JsonPropertyName("name")] public string? Name { get; set; }
+        [JsonPropertyName("version")] public string? Version { get; set; }
+        [JsonPropertyName("author")] public string? Author { get; set; }
+        [JsonPropertyName("category")] public NamedDto? Category { get; set; }
+        [JsonPropertyName("primary_image")] public PrimaryImageDto? PrimaryImage { get; set; }
+    }
+
+    private sealed class PrimaryImageDto
+    {
+        [JsonPropertyName("url")] public string? Url { get; set; }
     }
 
     private sealed class SearchData

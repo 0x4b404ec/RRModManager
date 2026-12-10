@@ -35,7 +35,7 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
                 "或 rrm game add ... --nexus-domain <domain>");
         }
 
-        var files = await client.GetFilesAsync(modId, cancellationToken).ConfigureAwait(false);
+        var files = await client.GetFilesAsync(await ResolveGlobalModIdAsync(client, domain, modId, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
         if (files.Count == 0)
         {
             throw new RrmException($"Nexus mod {modId} 没有可下载的文件");
@@ -82,6 +82,20 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
             // 临时下载包导入完就没用了；留着只会让数据目录越滚越大。
             Fs.DeleteFile(downloadPath);
         }
+    }
+
+    /// <summary>
+    /// nxm:// 里的 id 是站点号（game_scoped_id）；先换成全局 id 再查文件。
+    /// 换不到就按原样试（兼容直接传全局 id 的调用）。
+    /// </summary>
+    private static async Task<string> ResolveGlobalModIdAsync(
+        NexusClient client,
+        string gameDomain,
+        string modId,
+        CancellationToken cancellationToken)
+    {
+        var mod = await client.TryGetModAsync(gameDomain, modId, cancellationToken).ConfigureAwait(false);
+        return mod?.Id ?? modId;
     }
 
     private static NexusModFile SelectFile(IReadOnlyList<NexusModFile> files, string? fileId)

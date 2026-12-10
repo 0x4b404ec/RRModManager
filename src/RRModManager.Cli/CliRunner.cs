@@ -771,9 +771,12 @@ public static class CliRunner
             {
                 var gameToken = rest.Skip(1).FirstOrDefault() ?? throw new UsageException("用法: rrm nexus files <game> <modId>");
                 var modId = rest.Skip(2).FirstOrDefault() ?? throw new UsageException("缺少 modId");
-                _ = ResolveNexusDomain(session, gameToken);
+                var domain = ResolveNexusDomain(session, gameToken);
+                var client = BuildClient(session, parsed);
 
-                var files = BuildClient(session, parsed).GetFilesAsync(modId).GetAwaiter().GetResult();
+                // nxm 链接/网站用的是站点号（game_scoped_id），先换成全局 id 再列文件。
+                var mod = client.TryGetModAsync(domain, modId).GetAwaiter().GetResult();
+                var files = client.GetFilesAsync(mod?.Id ?? modId).GetAwaiter().GetResult();
                 if (json)
                 {
                     stdout.WriteLine(JsonIo.Serialize(files));
