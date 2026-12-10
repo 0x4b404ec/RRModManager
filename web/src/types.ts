@@ -27,8 +27,15 @@ export interface StagedMod {
   rootPath: string
   installedAt: string
   files: StagedFile[]
+  totalBytes?: number
   warnings: string[]
-  nexus?: { version: string; modId: string } | null
+  nexus?: {
+    version: string
+    modId: string
+    gameDomain?: string
+    gameScopedId?: string | null
+    name?: string | null
+  } | null
   enabled?: boolean
   order?: number
 }
@@ -98,7 +105,7 @@ export interface DownloadItem {
   id: string
   label: string
   gameKey: string
-  status: 'queued' | 'running' | 'done' | 'failed'
+  status: 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled'
   received: number
   total?: number | null
   error?: string | null

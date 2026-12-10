@@ -113,7 +113,15 @@ class MockRpc implements RpcClient {
       rootPath: '.',
       installedAt: new Date().toISOString(),
       files: [{ path: 'natives/STM/alice.pfb.16', sha256: 'x', size: 1024 }],
+      totalBytes: 1024,
       warnings: [],
+      nexus: {
+        version: '1.2',
+        modId: '900001',
+        gameDomain: 'residentevil42023',
+        gameScopedId: '12345',
+        name: 'HD Alice Retexture',
+      },
     },
     {
       id: 'weapon-pack-77aa11bb',
@@ -232,6 +240,16 @@ class MockRpc implements RpcClient {
         }
         return { moved: false } as T
       }
+      case 'mods.rename': {
+        const modId = String(params?.modId)
+        const mod = this.mods.find((item) => item.id === modId)
+        const name = String(params?.name ?? '').trim()
+        if (!mod || !name) {
+          throw new Error('mod 名称不能为空')
+        }
+        mod.name = name
+        return { id: mod.id, name } as T
+      }
       case 'file.pickArchive':
         return 'C:\\fakepath\\demo-mod.zip' as T
       case 'file.pickFolder':
@@ -320,6 +338,7 @@ class MockRpc implements RpcClient {
       case 'shell.openModFiles':
       case 'shell.openDownloads':
       case 'shell.openGameFolder':
+      case 'shell.openModPage':
         return null as T
       case 'steam.detect':
         return { found: false, appId: null, name: null, hasIcon: false } as T

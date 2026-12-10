@@ -16,6 +16,13 @@ public sealed class NexusSource
 {
     public string GameDomain { get; set; } = string.Empty;
     public string ModId { get; set; } = string.Empty;
+
+    /// <summary>网站路径上的编号（game_scoped_id），拼 Nexus 页面链接用。</summary>
+    public string? GameScopedId { get; set; }
+
+    /// <summary>Nexus 页面上的资源名；界面里作为"资源名"展示，和用户改的显示名分开。</summary>
+    public string? Name { get; set; }
+
     public string FileId { get; set; } = string.Empty;
     public string VersionId { get; set; } = string.Empty;
     public string Version { get; set; } = string.Empty;

@@ -193,6 +193,34 @@ public sealed class RrmSession
         return mod;
     }
 
+    /// <summary>
+    /// 改显示名只动 staging 的 meta.json，不动已部署文件——名字不参与部署计划，
+    /// 因此不需要重新部署；id 与来源信息保持不变，便于以后检查更新。
+    /// </summary>
+    public StagedMod RenameMod(string modId, string name)
+    {
+        var trimmed = name.Trim();
+        if (trimmed.Length == 0)
+        {
+            throw new UsageException("mod 名称不能为空");
+        }
+
+        if (trimmed.Length > 120)
+        {
+            trimmed = trimmed[..120];
+        }
+
+        var mod = Library.Get(ResolveModId(modId)) ?? throw new UsageException($"staging 库里没有 mod '{modId}'");
+        if (mod.Name.Equals(trimmed, StringComparison.Ordinal))
+        {
+            return mod;
+        }
+
+        mod.Name = trimmed;
+        Library.Save(mod);
+        return mod;
+    }
+
     public DeployPlan Plan(string gameKey, bool allowOverwrite = false)
     {
         var game = Games.GetRequired(gameKey);

@@ -26,7 +26,7 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 ## 导航
 
 - 左栏：Home + 已注册游戏（图标取自游戏目录里最大的 exe，取不到则退回首字母色块）+ 预置未注册游戏（虚线 + `+`）；底部显示下载进度与当前版本号。
-- 二级栏：Home 下「概览 / 游戏 / 设置」，进游戏后「mod 库 / 部署状态」。
+- 二级栏：Home 下「概览 / 游戏 / 下载中心」，进游戏后「mod 库 / 部署状态」；设置固定在最左栏底部。
 - 深链接：`#/home/overview`、`#/home/games`、`#/home/settings`、`#/game/<key>/mods`、`#/game/<key>/status`；宿主 `--route /game/re4/mods` 可直接打开。
 
 ## 通道
@@ -42,7 +42,8 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 |---|---|
 | `app.info` / `games.list` / `mods.list` / `status.get` / `plan.get` | 只读 |
 | `mods.import` `{gameKey, path}` | 导入（path 来自宿主的文件对话框） |
-| `mods.enable` `{gameKey, modId, enabled}` | 勾选启用/禁用 |
+| `mods.enable` `{gameKey, modId, enabled}` | 开关启用/禁用（界面随后自动 `deploy.run`） |
+| `mods.rename` `{modId, name}` | 改 mod 显示名（只改 meta） |
 | `mods.move` `{gameKey, modId, direction}` | 调整加载顺序 |
 | `deploy.run` / `purge.run` `{gameKey}` | 部署 / 卸载 |
 | `jobs.run` `{method, params}` | 把白名单里的写方法丢到后台执行，返回 `{jobId}` |
@@ -84,6 +85,9 @@ dotnet build src/RRModManager.App
 # 首屏：桥接通、窗口按钮存在
 RRModManager.exe --self-test --root <目录>
 
+# 下载中心：左栏下载图标与角标
+RRModManager.exe --self-test-download --root <目录>
+
 # 后台任务：真实发起 deploy.run，校验进度通知与 job.done
 RRModManager.exe --self-test-job --root <目录> --route /game/re4/mods
 
@@ -102,12 +106,20 @@ RRModManager.exe --self-test-update --root <目录>
 
 ## 设置页
 
-- 入口固定在**最左侧栏底部**（齿轮图标，和下载图标、版本号在一起）。
-- 关闭按钮：最小化到托盘 / 直接退出（写 `ui.json` 的 `closeToTray`，托盘图标双击恢复）。
+- 入口固定在**最左侧栏底部**（齿轮图标，下载图标在其上方，下面是版本号）。
+- 关闭按钮：最小化到托盘 / 直接退出（写 `ui.json` 的 `closeToTray`，单击托盘图标恢复）。
 - 支持的游戏：默认收起，展开后可「选择目录」注册、或用开关控制是否预置到左栏。
 - Nexus 账号：粘贴 API key 保存并校验（本地 DPAPI 加密，只存本机），也可清除。
 - Nexus 链接：nxm:// 开关与当前注册命令。
 - 关于：应用信息、检查更新/更新/重启、文档与仓库链接、第三方组件。
+
+## mod 库
+
+- 每个 mod 一个**启用开关**；打开/关闭立即应用（内部走 `deploy.run`），不需要再点"部署"。顺序用 ↑ ↓ 调整，调整后也会立即应用。
+- 白色标题是显示名，**双击可重命名**（写 `mods.rename`，只改 `meta.json`，不重新部署）；下面灰色一行显示资源名（Nexus 标题或导入的压缩包名）。
+- 大小用服务端 `totalBytes` 汇总，避免前端累加旧数据时显示错。
+- 右键 mod 行弹出自定义菜单：打开资源网页（Nexus 页面）、重命名、打开文件夹；右键其它区域不弹菜单（宿主已关闭 WebView2 默认菜单）。
+- 「计划」仍可预览写入/删除/冲突；「卸载」按 manifest 还原并清空该游戏的部署。
 
 ## 下载中心
 
@@ -120,9 +132,11 @@ RRModManager.exe --self-test-update --root <目录>
 
 ## Steam 信息
 
-- 游戏页每张卡片有「识别 Steam」：先从 `steam_appid.txt` 读 AppID，否则扫 Steam 的 `libraryfolders.vdf` + `appmanifest_*.acf` 按安装目录匹配。
-- 命中后调 `api.steamcmd.net/v1/info/{appid}` 取名称与头图，头图缓存在 `<数据根>/cache/steam/<appid>.img`，左栏优先用它当图标。
+- 游戏页每张卡片有「识别 Steam」：先从 `steam_appid.txt` 读 AppID，否则扫 Steam 的 `libraryfolders.vdf` + `appmanifest_*.acf` 按安装目录匹配；预设里已知的 AppID 直接内置，启动时会自动补抓。
+- 命中后调 `api.steamcmd.net/v1/info/{appid}` 取名称与**方形图标**：优先 `common.icon`（jpg），失败退 `common.clienticon`（ico），都从 `media.steampowered.com/steamcommunity/public/images/apps/<appid>/` 取；**不用 header_image**（横图放进 72px 左栏会被压扁）。
+- 图标缓存在 `<数据根>/cache/steam/<appid>-icon.{jpg,png,ico}`；文件名带 `-icon`，与旧版横图缓存区分。缓存存在时 `games.icons` 优先用它，否则回退到游戏 exe 图标。
 - 数据源与 SteamSideload 相同；不抓 steamdb.info 网页（无公开 API，抓取会被 Cloudflare 拦）。
+- 托盘图标单击只负责恢复窗口（不做显示/隐藏切换）；任务栏按钮的收起/叫回是系统默认行为。
 
 ## Nexus 链接（nxm://）
 

@@ -44,6 +44,29 @@ public class ImportTests
     }
 
     [Fact]
+    public void RenameUpdatesMetaWithoutTouchingFiles()
+    {
+        using var env = new TestEnv();
+        var mod = env.ImportMod("Old Name", ("natives/a.txt", "x"));
+
+        var renamed = env.Session.RenameMod(mod.Id, "  New Name  ");
+
+        Assert.Equal("New Name", renamed.Name);
+        Assert.Equal("New Name", env.Session.Library.Get(mod.Id)!.Name);
+        Assert.True(Directory.Exists(env.Session.Library.FilesDirectory(mod.Id)));
+    }
+
+    [Fact]
+    public void RenameRejectsBlankName()
+    {
+        using var env = new TestEnv();
+        var mod = env.ImportMod("Keep", ("natives/a.txt", "x"));
+
+        Assert.Throws<UsageException>(() => env.Session.RenameMod(mod.Id, "   "));
+        Assert.Equal("Keep", env.Session.Library.Get(mod.Id)!.Name);
+    }
+
+    [Fact]
     public void ZipImportStripsSameNamedTopDirectory()
     {
         using var env = new TestEnv();

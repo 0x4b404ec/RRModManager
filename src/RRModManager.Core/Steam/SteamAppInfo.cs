@@ -4,7 +4,7 @@ using RRModManager.Core.Io;
 
 namespace RRModManager.Core.Steam;
 
-public sealed record SteamAppInfo(string AppId, string? Name, string? HeaderImageUrl, string? IconUrl);
+public sealed record SteamAppInfo(string AppId, string? Name, string? IconUrl, string? ClientIconUrl);
 
 /// <summary>
 /// 从游戏目录反查 Steam AppID：优先 <c>steam_appid.txt</c>，否则扫 Steam 库的 appmanifest。
@@ -93,14 +93,18 @@ public static partial class SteamAppLocator
 
 /// <summary>
 /// 和 SteamSideload 同一数据源：<c>api.steamcmd.net</c>（SteamCMD 的公开镜像），
-/// 不是抓 steamdb.info 网页。只取名称与图片，失败一律返回 null。
+/// 不是抓 steamdb.info 网页。只取名称与方形图标，失败一律返回 null。
+///
+/// 图标有两套：<c>common.icon</c> 是 jpg（商店/库用的方形图标），
+/// <c>common.clienticon</c> 是 ico（Steam 客户端小图标）。两者都从
+/// <c>media.steampowered.com/steamcommunity/public/images/apps/{appid}/</c> 取，
+/// 不要用 header_image——那是横版头图，放进 72px 左栏会被压扁。
 /// </summary>
 public sealed partial class SteamAppInfoClient(HttpClient http)
 {
     private const string BaseUrl = "https://api.steamcmd.net/v1/info/";
-    private const string SharedBaseUrl = "https://shared.fastly.steamstatic.com";
-    private const string StoreItemPath = "/store_item_assets/steam/apps/";
-    private const string CommunityPath = "/community_assets/images/apps/";
+    private const string MediaBaseUrl = "https://media.steampowered.com";
+    private const string CommunityImagePath = "/steamcommunity/public/images/apps/";
 
     public async Task<SteamAppInfo?> FetchAsync(string appId, CancellationToken cancellationToken = default)
     {
@@ -127,28 +131,24 @@ public sealed partial class SteamAppInfoClient(HttpClient http)
         }
 
         var name = ReadString(app, "common", "name");
-        var clientIcon = ReadString(app, "common", "clienticon");
+        var iconHash = ReadString(app, "common", "icon");
+        var clientIconHash = ReadString(app, "common", "clienticon");
 
-        string? headerUrl = null;
-        if (app.TryGetProperty("common", out var common) &&
-            common.TryGetProperty("header_image", out var header) &&
-            header.ValueKind == JsonValueKind.Object)
+        var iconUrl = BuildCommunityImageUrl(appId, iconHash, "jpg") ??
+                      BuildCommunityImageUrl(appId, clientIconHash, "ico");
+        var clientIconUrl = BuildCommunityImageUrl(appId, clientIconHash, "ico");
+
+        return new SteamAppInfo(appId, name, iconUrl, clientIconUrl);
+    }
+
+    private static string? BuildCommunityImageUrl(string appId, string? hash, string extension)
+    {
+        if (string.IsNullOrWhiteSpace(hash))
         {
-            var relative = header.TryGetProperty("schinese", out var zh)
-                ? zh.GetString()
-                : header.EnumerateObject().Select(property => property.Value.GetString()).FirstOrDefault();
-
-            if (!string.IsNullOrWhiteSpace(relative))
-            {
-                headerUrl = $"{SharedBaseUrl}{StoreItemPath}{appId}/{relative.TrimStart('/')}";
-            }
+            return null;
         }
 
-        var iconUrl = string.IsNullOrWhiteSpace(clientIcon)
-            ? null
-            : $"{SharedBaseUrl}{CommunityPath}{appId}/{clientIcon}.jpg";
-
-        return new SteamAppInfo(appId, name, headerUrl, iconUrl);
+        return $"{MediaBaseUrl}{CommunityImagePath}{appId}/{hash}.{extension}";
     }
 
     private static string? ReadString(JsonElement element, params string[] path)

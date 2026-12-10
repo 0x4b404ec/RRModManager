@@ -37,7 +37,12 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
                 "或 rrm game add ... --nexus-domain <domain>");
         }
 
-        var files = await client.GetFilesAsync(await ResolveGlobalModIdAsync(client, domain, modId, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        // nxm:// 里的 mod id 是站点号（game_scoped_id）；换成全局 id 才能查文件。
+        // 顺手保留站点号与资源名，供界面拼 Nexus 页面链接、显示"资源名"。
+        var summary = await client.TryGetModAsync(domain, modId, cancellationToken).ConfigureAwait(false);
+        var globalModId = summary?.Id ?? modId;
+
+        var files = await client.GetFilesAsync(globalModId, cancellationToken).ConfigureAwait(false);
         if (files.Count == 0)
         {
             throw new RrmException($"Nexus mod {modId} 没有可下载的文件");
@@ -83,7 +88,9 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
             var annotated = session.AnnotateNexusSource(imported.Mod.Id, new NexusSource
             {
                 GameDomain = domain,
-                ModId = modId,
+                ModId = globalModId,
+                GameScopedId = summary?.GameScopedId ?? modId,
+                Name = summary?.Name,
                 FileId = file.Id,
                 VersionId = version.GameScopedId,
                 Version = version.Version,
@@ -184,20 +191,7 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
         return renamed;
     }
 
-    /// <summary>
-    /// nxm:// 里的 id 是站点号（game_scoped_id）；先换成全局 id 再查文件。
-    /// 换不到就按原样试（兼容直接传全局 id 的调用）。
-    /// </summary>
-    private static async Task<string> ResolveGlobalModIdAsync(
-        NexusClient client,
-        string gameDomain,
-        string modId,
-        CancellationToken cancellationToken)
-    {
-        var mod = await client.TryGetModAsync(gameDomain, modId, cancellationToken).ConfigureAwait(false);
-        return mod?.Id ?? modId;
-    }
-
+    /// <summary>选中的文件 + 可选版本 + 需要提示用户的原因（多文件/指定文件不存在等）。</summary>
     private readonly record struct FileSelection(NexusModFile File, NexusFileVersion? Version, string? Warning);
 
     /// <summary>

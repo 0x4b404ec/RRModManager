@@ -28,7 +28,7 @@ function openDownloads(game: GameDefinition) {
   void rpc.call('shell.openDownloads', { gameKey: game.key })
 }
 
-/** 从游戏目录反查 Steam AppID，抓商店头图当左栏图标。 */
+/** 从游戏目录反查 Steam AppID，抓商店方形图标当左栏图标。 */
 async function detectSteam(game: GameDefinition) {
   steamBusy.value = game.key
   steamNote.value = null
@@ -45,7 +45,7 @@ async function detectSteam(game: GameDefinition) {
     steamNote.value =
       `AppID ${result.appId}` +
       (result.name ? ' · ' + result.name : '') +
-      (result.hasIcon ? ' · 已获取商店头图' : ' · 头图下载失败（可能是网络），图标仍用 exe')
+      (result.hasIcon ? ' · 已获取商店方形图标' : ' · 图标下载失败（可能是网络），暂时仍用 exe 图标')
 
     await load()
     window.dispatchEvent(new CustomEvent('rrm:changed'))

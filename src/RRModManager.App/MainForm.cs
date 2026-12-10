@@ -212,6 +212,25 @@ internal sealed class MainForm : Form
 
     private static readonly Dictionary<string, string> IconCache = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// 图标下载共用连接池：media.steampowered.com 在部分网络下握手要几秒，
+    /// 每次新建 HttpClient 会把 TLS 握手重复一遍，启动时经常等不到图。
+    /// </summary>
+    private static readonly HttpClient IconHttpClient = CreateIconHttpClient();
+
+    private static HttpClient CreateIconHttpClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("RRModManager/1.0");
+        return client;
+    }
+
+    private static readonly string[] IconHosts =
+    [
+        "media.steampowered.com",
+        "cdn.cloudflare.steamstatic.com",
+    ];
+
     /// <summary>Steam 安装根（注册表里的 SteamPath；取不到就用默认安装目录）。</summary>
     private static string? SteamRoot()
     {
@@ -233,8 +252,83 @@ internal sealed class MainForm : Form
         return Directory.Exists(fallback) ? fallback : null;
     }
 
-    private static string SteamHeaderCachePath(string dataRoot, string appId) =>
-        Path.Combine(dataRoot, "cache", "steam", appId + ".jpg");
+    private static string SteamIconCacheDirectory(string dataRoot) =>
+        Path.Combine(dataRoot, "cache", "steam");
+
+    /// <summary>
+    /// 找已缓存的商店方形图标。文件名带 <c>-icon</c>，与旧版缓存的横版头图
+    /// <c>&lt;appid&gt;.jpg</c> 区分开，避免继续把横图塞进 72px 左栏。
+    /// </summary>
+    private static string? FindSteamIcon(string dataRoot, string appId)
+    {
+        var directory = SteamIconCacheDirectory(dataRoot);
+        foreach (var extension in new[] { ".jpg", ".png", ".ico" })
+        {
+            var path = Path.Combine(directory, appId + "-icon" + extension);
+            if (Fs.FileExists(path))
+            {
+                return path;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>按 URL 的真实扩展名落盘：icon 是 jpg，clienticon 是 ico。</summary>
+    private static string SteamIconCachePath(string dataRoot, string appId, string url)
+    {
+        var extension = Path.GetExtension(new Uri(url).AbsolutePath).ToLowerInvariant();
+        if (extension is not (".jpg" or ".png" or ".ico"))
+        {
+            extension = ".jpg";
+        }
+
+        return Path.Combine(SteamIconCacheDirectory(dataRoot), appId + "-icon" + extension);
+    }
+
+    /// <summary>先取 icon（jpg），失败再退 clienticon（ico）；两者都失败就留给 exe 图标。</summary>
+    private static bool TryCacheSteamIcon(SteamAppInfo? info, string dataRoot, string appId)
+    {
+        if (info is null)
+        {
+            return false;
+        }
+
+        foreach (var url in new[] { info.IconUrl, info.ClientIconUrl })
+        {
+            foreach (var candidate in AlternateIconUrls(url))
+            {
+                if (TryCacheImage(candidate, SteamIconCachePath(dataRoot, appId, candidate)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>主 CDN 被墙/超时时换一个镜像域名，路径不变。</summary>
+    private static IEnumerable<string> AlternateIconUrls(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            yield break;
+        }
+
+        yield return url;
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            !uri.Host.Equals(IconHosts[0], StringComparison.OrdinalIgnoreCase))
+        {
+            yield break;
+        }
+
+        foreach (var host in IconHosts.Skip(1))
+        {
+            yield return $"https://{host}{uri.AbsolutePath}";
+        }
+    }
 
     /// <summary>识别 Steam AppID，抓一次商店头图缓存起来（左栏图标优先用它）。</summary>
     private void RegisterSteamHandlers(RrmSession session, JsonRpcDispatcher dispatcher)
@@ -265,17 +359,7 @@ internal sealed class MainForm : Form
                 info = null;
             }
 
-            var hasIcon = false;
-            if (info?.HeaderImageUrl is { Length: > 0 } headerUrl)
-            {
-                hasIcon = TryCacheImage(headerUrl, SteamHeaderCachePath(session.DataRoot, appId));
-            }
-
-            if (!hasIcon && info?.IconUrl is { Length: > 0 } iconUrl)
-            {
-                // 头图拿不到就退到商店小图标（也是 jpg，同一份缓存）。
-                hasIcon = TryCacheImage(iconUrl, SteamHeaderCachePath(session.DataRoot, appId));
-            }
+            var hasIcon = TryCacheSteamIcon(info, session.DataRoot, appId);
 
             return new
             {
@@ -287,7 +371,7 @@ internal sealed class MainForm : Form
         });
     }
 
-    /// <summary>启动时补全 Steam AppID 与头图（已识别的跳过，失败静默）。</summary>
+    /// <summary>启动时补全 Steam AppID 与方形图标（已识别的跳过，失败静默）。</summary>
     private async Task AutoDetectSteamAsync()
     {
         if (session is null)
@@ -296,7 +380,9 @@ internal sealed class MainForm : Form
         }
 
         var changed = false;
-        foreach (var game in session.Games.List())
+        var games = session.Games.List();
+
+        foreach (var game in games)
         {
             var appId = game.SteamAppId;
 
@@ -314,36 +400,39 @@ internal sealed class MainForm : Form
                 session.Games.Save(game);
                 changed = true;
             }
+        }
 
-            var cache = SteamHeaderCachePath(session.DataRoot, appId);
-            if (Fs.FileExists(cache))
-            {
-                continue;
-            }
+        // 各游戏并行取图：慢网络下单张就要几秒，串行会让最后一张等上十几秒。
+        var pending = games
+            .Where(game => !string.IsNullOrWhiteSpace(game.SteamAppId) &&
+                           FindSteamIcon(session.DataRoot, game.SteamAppId!) is null)
+            .Select(game => CacheSteamIconAsync(game.SteamAppId!))
+            .ToList();
 
-            try
-            {
-                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-                var info = await new SteamAppInfoClient(http).FetchAsync(appId).ConfigureAwait(false);
-
-                if (info?.HeaderImageUrl is { Length: > 0 } header)
-                {
-                    TryCacheImage(header, cache);
-                }
-                else if (info?.IconUrl is { Length: > 0 } icon)
-                {
-                    TryCacheImage(icon, cache);
-                }
-            }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-            {
-                // 网络失败就保持 exe 图标，下次启动再试。
-            }
+        if (pending.Count > 0)
+        {
+            var results = await Task.WhenAll(pending);
+            changed |= results.Any(cached => cached);
         }
 
         if (changed && webView.CoreWebView2 is not null && !IsDisposed)
         {
             BeginInvoke((Action)(() => webView.ExecuteScriptAsync("window.dispatchEvent(new CustomEvent('rrm:changed'))")));
+        }
+    }
+
+    private async Task<bool> CacheSteamIconAsync(string appId)
+    {
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+            var info = await new SteamAppInfoClient(http).FetchAsync(appId).ConfigureAwait(false);
+            return TryCacheSteamIcon(info, session!.DataRoot, appId);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            // 网络失败就保持 exe 图标，下次启动再试。
+            return false;
         }
     }
 
@@ -356,8 +445,7 @@ internal sealed class MainForm : Form
             }
 
             Fs.EnsureDirectory(Path.GetDirectoryName(destination)!);
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-            var bytes = http.GetByteArrayAsync(url).GetAwaiter().GetResult();
+            var bytes = IconHttpClient.GetByteArrayAsync(url).GetAwaiter().GetResult();
             if (bytes.Length == 0)
             {
                 return false;
@@ -384,16 +472,19 @@ internal sealed class MainForm : Form
             var icons = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var game in session.Games.List())
             {
-                // 有 Steam 头图缓存就优先用（比 exe 图标好看），否则退到 exe 图标。
+                // 有 Steam 方形图标缓存就优先用，否则退到 exe 图标。
                 if (!string.IsNullOrWhiteSpace(game.SteamAppId))
                 {
-                    var cached = SteamHeaderCachePath(session.DataRoot, game.SteamAppId);
-                    if (Fs.FileExists(cached))
+                    var cached = FindSteamIcon(session.DataRoot, game.SteamAppId);
+                    if (cached is not null)
                     {
-                        // 头图是 JPEG：data URL 的 MIME 必须配套，否则会解码失败退回字母块。
-                        var mime = Path.GetExtension(cached).Equals(".png", StringComparison.OrdinalIgnoreCase)
-                            ? "image/png"
-                            : "image/jpeg";
+                        // icon 是 JPEG、clienticon 是 ICO：data URL 的 MIME 必须配套，否则解码失败退回字母块。
+                        var mime = Path.GetExtension(cached).ToLowerInvariant() switch
+                        {
+                            ".png" => "image/png",
+                            ".ico" => "image/x-icon",
+                            _ => "image/jpeg",
+                        };
                         icons[game.Key] = $"data:{mime};base64," +
                                           Convert.ToBase64String(File.ReadAllBytes(cached));
                         continue;
@@ -677,6 +768,26 @@ internal sealed class MainForm : Form
             {
                 Reveal(session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey")).GameDirectory);
                 return null;
+            })
+            .On("shell.openModPage", parameters =>
+            {
+                var modId = session.ResolveModId(RpcParams.RequireString(parameters, "modId"));
+                var nexus = session.Library.Get(modId)?.Nexus
+                            ?? throw new UsageException("这个 mod 是手动导入的，没有 Nexus 资源页");
+
+                var scopedId = string.IsNullOrWhiteSpace(nexus.GameScopedId) ? nexus.ModId : nexus.GameScopedId;
+                var url = $"https://www.nexusmods.com/{nexus.GameDomain}/mods/{scopedId}";
+
+                // 只允许打开 Nexus 页面：来源字段是可手改的 JSON，不能让它变成任意命令/网址跳板。
+                if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+                    !uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ||
+                    !uri.Host.Equals("www.nexusmods.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new UsageException("Nexus 资源地址不合法");
+                }
+
+                Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+                return null;
             });
     }
 
@@ -878,17 +989,8 @@ internal sealed class MainForm : Form
         trayIcon.DoubleClick += (_, _) => RestoreFromTray();
         trayIcon.MouseClick += (_, args) =>
         {
-            if (args.Button != MouseButtons.Left)
-            {
-                return;
-            }
-
-            // 点击托盘图标 = 显示/隐藏切换：在前台就收起，否则叫回来。
-            if (Visible && WindowState == FormWindowState.Normal && (ContainsFocus || Form.ActiveForm == this))
-            {
-                Hide();
-            }
-            else
+            // 托盘只负责"叫回来"，不做显示/隐藏切换；切换由任务栏按钮负责。
+            if (args.Button == MouseButtons.Left)
             {
                 RestoreFromTray();
             }
@@ -914,7 +1016,7 @@ internal sealed class MainForm : Form
         {
             e.Cancel = true;
             Hide();
-            trayIcon?.ShowBalloonTip(1500, "RRModManager", "已最小化到托盘，双击图标可恢复。", ToolTipIcon.Info);
+            trayIcon?.ShowBalloonTip(1500, "RRModManager", "已最小化到托盘，单击图标可恢复。", ToolTipIcon.Info);
             return;
         }
 
@@ -1086,7 +1188,8 @@ internal sealed class MainForm : Form
             RegisterFileHandlers(dispatcher);
 
             var jobs = new JobRunner(webView, dispatcher);
-            dispatcher.On("jobs.run", jobs.Start);            RegisterGameHandlers(session, dispatcher);
+            dispatcher.On("jobs.run", jobs.Start);
+            RegisterGameHandlers(session, dispatcher);
             RegisterSteamHandlers(session, dispatcher);
             RegisterProtocolHandlers(dispatcher, session.DataRoot);
             RegisterTrayHandlers(dispatcher);
@@ -1100,6 +1203,10 @@ internal sealed class MainForm : Form
 
             await webView.EnsureCoreWebView2Async(environment);
             var core = webView.CoreWebView2;
+
+            // 默认右键菜单是浏览器的（刷新/另存为/检查），在桌面应用里既突兀又容易误导：
+            // 关掉它，由页面自己提供 mod 行的右键菜单。
+            core.Settings.AreDefaultContextMenusEnabled = false;
 
             core.SetVirtualHostNameToFolderMapping(
                 VirtualHost,

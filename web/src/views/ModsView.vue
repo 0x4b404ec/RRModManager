@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   ArrowDown,
   ArrowUp,
   ClipboardList,
+  ExternalLink,
   FileArchive,
   FolderOpen,
+  Pencil,
   RefreshCw,
   RotateCcw,
-  Upload,
   X,
 } from '@lucide/vue'
 import { rpc } from '../rpc'
@@ -24,6 +25,13 @@ const filter = ref('')
 const job = ref<(JobProgress & { label: string }) | null>(null)
 const plan = ref<DeployPlanView | null>(null)
 const planOpen = ref(false)
+
+/** 双击标题进入重命名：只改显示名，不重新部署。 */
+const editingId = ref<string | null>(null)
+const editingName = ref('')
+
+/** mod 行右键菜单（宿主已关闭 WebView2 默认菜单）。 */
+const menu = ref<{ x: number; y: number; mod: StagedMod } | null>(null)
 
 async function load() {
   if (!props.gameKey) {
@@ -48,7 +56,10 @@ const visible = computed(() => {
   const keyword = filter.value.trim().toLowerCase()
   const list = keyword
     ? mods.value.filter(
-        (mod) => mod.name.toLowerCase().includes(keyword) || mod.id.toLowerCase().includes(keyword),
+        (mod) =>
+          mod.name.toLowerCase().includes(keyword) ||
+          resourceName(mod).toLowerCase().includes(keyword) ||
+          mod.id.toLowerCase().includes(keyword),
       )
     : [...mods.value]
 
@@ -61,7 +72,19 @@ const visible = computed(() => {
 })
 
 const enabledCount = computed(() => mods.value.filter((mod) => mod.enabled).length)
-const totalBytes = computed(() => mods.value.reduce((sum, mod) => sum + mod.files.reduce((s, f) => s + f.size, 0), 0))
+const totalBytes = computed(() => mods.value.reduce((sum, mod) => sum + modBytes(mod), 0))
+
+/** 大小以服务端 totalBytes 为准；老数据没有这个字段时再退回累加。 */
+function modBytes(mod: StagedMod) {
+  return mod.totalBytes ?? mod.files.reduce((sum, file) => sum + file.size, 0)
+}
+
+/** 白色标题是用户可改的显示名；灰色一行显示来源资源名（Nexus 标题或压缩包名）。 */
+function resourceName(mod: StagedMod) {
+  if (mod.nexus?.name) return mod.nexus.name
+  const fileName = mod.sourcePath.split(/[\\/]/).filter(Boolean).pop() ?? ''
+  return fileName || mod.id
+}
 
 function notifyChanged() {
   window.dispatchEvent(new CustomEvent('rrm:changed', { detail: { gameKey: props.gameKey } }))
@@ -71,13 +94,49 @@ function openModFolder(mod: StagedMod) {
   void rpc.call('shell.openModFiles', { modId: mod.id })
 }
 
-async function toggle(mod: StagedMod) {
+function startRename(mod: StagedMod) {
+  editingId.value = mod.id
+  editingName.value = mod.name
+  void nextTick(() => {
+    const input = document.getElementById('rrm-rename-input') as HTMLInputElement | null
+    input?.focus()
+    input?.select()
+  })
+}
+
+function cancelRename() {
+  editingId.value = null
+}
+
+async function commitRename(mod: StagedMod) {
+  if (editingId.value !== mod.id) return
+
+  const name = editingName.value.trim()
+  editingId.value = null
+  if (!name || name === mod.name) return
+
   try {
-    await rpc.call('mods.enable', { gameKey: props.gameKey, modId: mod.id, enabled: !mod.enabled })
+    await rpc.call<{ id: string; name: string }>('mods.rename', { modId: mod.id, name })
     await load()
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
   }
+}
+
+async function toggle(mod: StagedMod) {
+  const next = !mod.enabled
+  error.value = null
+
+  try {
+    await rpc.call('mods.enable', { gameKey: props.gameKey, modId: mod.id, enabled: next })
+    await load()
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+    return
+  }
+
+  // 开关本身就是"应用"：不再要求用户额外点一次部署。
+  await applyChanges(next ? `启用 ${mod.name}` : `停用 ${mod.name}`)
 }
 
 async function move(mod: StagedMod, direction: 'up' | 'down') {
@@ -86,7 +145,18 @@ async function move(mod: StagedMod, direction: 'up' | 'down') {
     await load()
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
+    return
   }
+
+  await applyChanges(`调整 ${mod.name} 顺序`)
+}
+
+async function applyChanges(label: string) {
+  await runWithProgress<{ written: number; removed: number; restored: number }>(
+    label,
+    'deploy.run',
+    { gameKey: props.gameKey },
+  )
 }
 
 async function runWithProgress<T>(label: string, method: string, params: Record<string, unknown>) {
@@ -124,7 +194,7 @@ async function importFromFolder() {
 
 async function deploy() {
   const result = await runWithProgress<{ written: number; removed: number; restored: number }>(
-    '部署',
+    '应用变更',
     'deploy.run',
     { gameKey: props.gameKey },
   )
@@ -150,6 +220,58 @@ async function openPlan() {
   }
 }
 
+function openMenu(event: MouseEvent, mod: StagedMod) {
+  // 先按菜单尺寸夹住坐标，避免贴近窗口右下角时被裁掉。
+  const width = 176
+  const height = mod.nexus ? 132 : 96
+  menu.value = {
+    x: Math.min(event.clientX, window.innerWidth - width - 8),
+    y: Math.min(event.clientY, window.innerHeight - height - 8),
+    mod,
+  }
+}
+
+function closeMenu() {
+  menu.value = null
+}
+
+function menuOpenNexus() {
+  if (!menu.value) return
+  void rpc.call('shell.openModPage', { modId: menu.value.mod.id })
+  closeMenu()
+}
+
+function menuRename() {
+  if (!menu.value) return
+  const mod = menu.value.mod
+  closeMenu()
+  startRename(mod)
+}
+
+function menuOpenFolder() {
+  if (!menu.value) return
+  openModFolder(menu.value.mod)
+  closeMenu()
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    closeMenu()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('click', closeMenu)
+  window.addEventListener('keydown', onKeydown)
+  window.addEventListener('scroll', closeMenu, true)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('click', closeMenu)
+  window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('scroll', closeMenu, true)
+})
+
 function formatSize(bytes: number) {
   if (bytes >= 1 << 30) return `${(bytes / (1 << 30)).toFixed(2)} GB`
   if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`
@@ -171,12 +293,12 @@ const progressFraction = computed(() => {
 </script>
 
 <template>
-  <section class="relative flex h-full flex-col">
+  <section class="relative flex h-full flex-col" @contextmenu.prevent="closeMenu">
     <header class="flex shrink-0 items-center gap-3 border-b border-border/70 px-6 py-3 pr-40">
       <div class="min-w-0">
         <h1 class="text-base font-semibold">mod 库</h1>
         <p class="truncate text-xs text-muted-foreground">
-          {{ mods.length }} 个 mod · 启用 {{ enabledCount }} · {{ formatSize(totalBytes) }} · 靠后的覆盖靠前的
+          {{ mods.length }} 个 mod · 启用 {{ enabledCount }} · {{ formatSize(totalBytes) }} · 开关即应用，靠后的覆盖靠前的
         </p>
       </div>
 
@@ -189,9 +311,6 @@ const progressFraction = computed(() => {
         </button>
         <button class="toolbar-button" :disabled="!gameKey" @click="openPlan">
           <ClipboardList class="size-3.5" /> 计划
-        </button>
-        <button class="toolbar-button primary" :disabled="!gameKey" @click="deploy">
-          <Upload class="size-3.5" /> 部署
         </button>
         <button class="toolbar-button" :disabled="!gameKey" @click="purge">
           <RotateCcw class="size-3.5" /> 卸载
@@ -222,10 +341,12 @@ const progressFraction = computed(() => {
     <div class="flex items-center gap-2 border-b border-border/70 px-6 py-2">
       <input
         v-model="filter"
-        placeholder="筛选名称或 id…"
+        placeholder="筛选名称或资源名…"
         class="w-64 rounded-md border border-border bg-background px-3 py-1.5 text-xs outline-none focus:ring-1 focus:ring-ring"
       />
-      <span class="text-[11px] text-muted-foreground">勾选后按顺序部署，顺序用 ↑ ↓ 调整</span>
+      <span class="text-[11px] text-muted-foreground">
+        打开开关即写入游戏；顺序用 ↑ ↓ 调整
+      </span>
     </div>
 
     <div v-if="loading" class="px-6 py-10 text-sm text-muted-foreground">加载中…</div>
@@ -253,24 +374,51 @@ const progressFraction = computed(() => {
             :key="mod.id"
             class="border-t border-border/60 hover:bg-accent/40"
             :class="mod.enabled ? '' : 'opacity-70'"
+            @contextmenu.prevent.stop="openMenu($event, mod)"
           >
             <td class="px-6 py-2">
-              <input
-                type="checkbox"
-                class="size-4 accent-[var(--primary)]"
-                :checked="mod.enabled"
-                @change="toggle(mod)"
-              />
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="mod.enabled ? 'true' : 'false'"
+                :disabled="job !== null"
+                class="relative inline-flex h-5 w-9 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                :class="mod.enabled ? 'bg-primary' : 'bg-border'"
+                :title="mod.enabled ? '已启用，关闭即从游戏移除' : '未启用，打开即写入游戏'"
+                @click="toggle(mod)"
+              >
+                <span
+                  class="inline-block size-4 rounded-full bg-white shadow transition-transform"
+                  :class="mod.enabled ? 'translate-x-[18px]' : 'translate-x-0.5'"
+                />
+              </button>
             </td>
             <td class="px-3 py-2">
-              <div class="font-medium">{{ mod.name }}</div>
-              <div class="font-mono text-[11px] text-muted-foreground">{{ mod.id }}</div>
+              <input
+                v-if="editingId === mod.id"
+                id="rrm-rename-input"
+                v-model="editingName"
+                class="w-56 rounded border border-ring bg-background px-2 py-0.5 text-sm font-medium outline-none"
+                maxlength="120"
+                @keydown.enter.prevent="commitRename(mod)"
+                @keydown.esc.prevent="cancelRename"
+                @blur="commitRename(mod)"
+              />
+              <div
+                v-else
+                class="cursor-text font-medium"
+                title="双击重命名（只改显示名）"
+                @dblclick="startRename(mod)"
+              >
+                {{ mod.name }}
+              </div>
+              <div class="truncate text-[11px] text-muted-foreground" :title="resourceName(mod)">
+                {{ resourceName(mod) }}
+              </div>
             </td>
             <td class="px-3 py-2 text-muted-foreground">{{ mod.version ?? '—' }}</td>
             <td class="px-3 py-2 text-muted-foreground">{{ mod.files.length }}</td>
-            <td class="px-3 py-2 text-muted-foreground">
-              {{ formatSize(mod.files.reduce((s, f) => s + f.size, 0)) }}
-            </td>
+            <td class="px-3 py-2 text-muted-foreground">{{ formatSize(modBytes(mod)) }}</td>
             <td class="px-3 py-2">
               <div v-if="mod.enabled" class="flex items-center gap-1">
                 <span class="w-5 text-center text-xs text-muted-foreground">{{ (mod.order ?? 0) + 1 }}</span>
@@ -290,6 +438,24 @@ const progressFraction = computed(() => {
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- mod 行右键菜单：只提供资源页/重命名/文件夹，不再弹浏览器默认菜单 -->
+    <div
+      v-if="menu"
+      class="fixed z-50 w-44 overflow-hidden rounded-md border border-border bg-card py-1 text-xs shadow-2xl"
+      :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
+      @click.stop
+    >
+      <button v-if="menu.mod.nexus" class="menu-item" @click="menuOpenNexus">
+        <ExternalLink class="size-3.5" /> 打开资源网页
+      </button>
+      <button class="menu-item" @click="menuRename">
+        <Pencil class="size-3.5" /> 重命名
+      </button>
+      <button class="menu-item" @click="menuOpenFolder">
+        <FolderOpen class="size-3.5" /> 打开文件夹
+      </button>
     </div>
 
     <!-- 计划预览：部署前看清楚改哪些文件、有没有冲突/阻塞 -->
@@ -353,7 +519,7 @@ const progressFraction = computed(() => {
 
         <div class="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
           <button class="toolbar-button" @click="planOpen = false">关闭</button>
-          <button class="toolbar-button primary" :disabled="plan.hasBlockers" @click="deploy">执行部署</button>
+          <button class="toolbar-button primary" :disabled="plan.hasBlockers" @click="deploy">应用变更</button>
         </div>
       </div>
     </div>
@@ -408,5 +574,19 @@ const progressFraction = computed(() => {
 .icon-button:hover {
   background: var(--accent);
   color: var(--foreground);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.4rem 0.65rem;
+  text-align: left;
+  color: var(--foreground);
+}
+
+.menu-item:hover {
+  background: var(--accent);
 }
 </style>

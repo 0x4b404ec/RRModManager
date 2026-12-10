@@ -123,6 +123,7 @@ public sealed class RrmRpcService
                 mod.RootPath,
                 mod.InstalledAt,
                 Files = mod.Files,
+                TotalBytes = mod.TotalBytes,
                 Warnings = mod.Warnings,
                 Nexus = mod.Nexus,
                 Enabled = enabled.ContainsKey(mod.Id),
@@ -202,6 +203,15 @@ public sealed class RrmRpcService
             var offset = direction.Equals("down", StringComparison.OrdinalIgnoreCase) ? 1 : -1;
 
             return new { moved = session.Selections.Move(gameKey, modId, offset) };
+        });
+
+        dispatcher.On("mods.rename", parameters =>
+        {
+            var mod = session.RenameMod(
+                RpcParams.RequireString(parameters, "modId"),
+                RpcParams.RequireString(parameters, "name"));
+
+            return new { mod.Id, mod.Name };
         });
 
         dispatcher.On("deploy.run", parameters =>

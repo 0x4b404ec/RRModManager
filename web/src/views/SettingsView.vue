@@ -311,7 +311,7 @@ async function togglePinned(preset: PresetInfo) {
               :checked="closeToTray"
               @change="setCloseBehavior(true)"
             />
-            最小化到托盘（任务栏图标消失，可从托盘图标恢复）
+            最小化到托盘（任务栏按钮消失，单击托盘图标恢复）
           </label>
           <label class="flex items-center gap-2">
             <input
