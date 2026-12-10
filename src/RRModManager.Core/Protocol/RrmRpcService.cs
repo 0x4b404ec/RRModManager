@@ -6,7 +6,7 @@ using RRModManager.Core.Updates;
 
 namespace RRModManager.Core.Protocol;
 
-public sealed record AppIdentity(string Version, string Distribution);
+public sealed record AppIdentity(string Version, string Distribution, string? Commit = null);
 
 /// <summary>
 /// UI 能调的方法集合。读方法直接返回；写方法通过 <see cref="UseProgress"/> 取当前作用域的进度出口，
@@ -46,6 +46,7 @@ public sealed class RrmRpcService
         {
             identity.Version,
             identity.Distribution,
+            identity.Commit,
             session.DataRoot,
             Presets = GamePresets.All.Select(p => new
             {

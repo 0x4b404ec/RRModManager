@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Settings, FolderTree, Info, Gamepad2, Plus, RefreshCw, Download, RotateCw } from '@lucide/vue'
-import { rpc, windowApi } from '../rpc'
+import { rpc, windowApi, openExternal } from '../rpc'
 import { runJob, type JobProgress } from '../jobs'
 import type { AppInfo, GameDefinition, PresetInfo } from '../types'
 
@@ -12,6 +12,28 @@ const emit = defineEmits<{
 }>()
 
 const pinnedCount = computed(() => props.presets.filter((preset) => preset.pinned && !preset.registered).length)
+
+const repository = 'https://github.com/0x4b404ec/RRModManager'
+const links = [
+  { label: '帮助文档', action: '打开 docs', url: `${repository}/tree/main/docs` },
+  { label: '源代码', action: 'GitHub 仓库', url: repository },
+  { label: '问题反馈', action: '提交 Issue', url: `${repository}/issues` },
+  { label: '更新日志', action: 'CHANGELOG', url: `${repository}/blob/main/CHANGELOG.md` },
+]
+
+const thirdParty = [
+  'REFramework（praydog，MIT）— 松散文件/pak_mods 加载',
+  'SharpCompress（MIT）— zip/7z/rar 解包',
+  'Vue 3 / Vite / Tailwind CSS / shadcn-vue 约定（MIT）— 界面',
+  'Microsoft Edge WebView2 — 界面渲染宿主',
+]
+
+const versionLine = computed(() => {
+  const version = props.info?.version ?? '—'
+  const distribution = props.info?.distribution ?? '—'
+  const commit = props.info?.commit ? ` · ${props.info.commit.slice(0, 7)}` : ''
+  return `版本 v${version}（${distribution}）${commit}`
+})
 
 interface UpdateCheck {
   current: string
@@ -202,16 +224,37 @@ async function togglePinned(preset: PresetInfo) {
       <div class="rounded-xl border border-border/70 bg-card/50 p-5">
         <div class="mb-3 flex items-center gap-2 text-sm font-medium">
           <Info class="size-4 text-muted-foreground" />
-          运行时
+          关于
         </div>
-        <dl class="grid grid-cols-[8rem_1fr] gap-y-2 text-sm">
-          <dt class="text-muted-foreground">版本</dt>
-          <dd class="font-mono text-xs">{{ info?.version ?? '—' }}</dd>
-          <dt class="text-muted-foreground">分发形态</dt>
-          <dd class="font-mono text-xs">{{ info?.distribution ?? '—' }}</dd>
-          <dt class="text-muted-foreground">更新源</dt>
-          <dd class="font-mono text-xs">0x4b404ec/RRModManager</dd>
-        </dl>
+
+        <div class="flex items-center gap-3">
+          <div class="flex size-11 items-center justify-center rounded-xl bg-primary text-sm font-bold text-primary-foreground">
+            RR
+          </div>
+          <div class="min-w-0">
+            <div class="text-sm font-semibold">RRModManager</div>
+            <div class="truncate font-mono text-xs text-muted-foreground">{{ versionLine }}</div>
+            <div class="text-xs text-muted-foreground">© 2026 RRModManager</div>
+          </div>
+        </div>
+
+        <div class="my-4 h-px bg-border/70" />
+
+        <div class="space-y-1">
+          <div v-for="link in links" :key="link.label" class="flex items-center justify-between">
+            <span class="text-xs text-muted-foreground">{{ link.label }}</span>
+            <button class="text-xs text-primary hover:underline" @click="openExternal(link.url)">
+              {{ link.action }} ↗
+            </button>
+          </div>
+        </div>
+
+        <div class="my-4 h-px bg-border/70" />
+
+        <div class="text-xs font-medium text-muted-foreground">第三方组件</div>
+        <ul class="mt-1.5 list-disc space-y-0.5 pl-4 text-[11px] text-muted-foreground/90">
+          <li v-for="item in thirdParty" :key="item">{{ item }}</li>
+        </ul>
       </div>
 
       <div class="rounded-xl border border-border/70 bg-card/50 p-5">
@@ -226,10 +269,10 @@ async function togglePinned(preset: PresetInfo) {
       </div>
 
       <div class="rounded-xl border border-dashed border-border/70 p-5">
-        <div class="text-sm font-medium">未接入（后续阶段）</div>
+        <div class="text-sm font-medium">下一步</div>
         <ul class="mt-2 list-disc space-y-1 pl-5 text-xs text-muted-foreground">
-          <li>P3：Nexus 搜索与安装、设置项可写、更新检查</li>
-          <li>P4：GUI 发布包与自更新</li>
+          <li>Nexus 搜索与安装页（P3）</li>
+          <li>profile（多套启用集合）与拖拽导入</li>
         </ul>
       </div>
     </div>

@@ -79,6 +79,7 @@ export interface StatusReport {
 export interface AppInfo {
   version: string
   distribution: string
+  commit?: string | null
   dataRoot: string
   presets: Array<{ id: string; displayName: string; mode: string; nexusDomain?: string | null }>
 }

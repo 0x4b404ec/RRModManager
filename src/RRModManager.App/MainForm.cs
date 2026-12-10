@@ -150,6 +150,18 @@ internal sealed class MainForm : Form
                 };
 
                 return dialog.ShowDialog(this) == DialogResult.OK ? dialog.SelectedPath : null;
+            })
+            .On("shell.openUrl", parameters =>
+            {
+                var url = RpcParams.RequireString(parameters, "url");
+                if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+                    uri.Scheme is not ("http" or "https"))
+                {
+                    throw new UsageException("只允许打开 http/https 链接");
+                }
+
+                Process.Start(new ProcessStartInfo(uri.ToString()) { UseShellExecute = true });
+                return null;
             });
     }
 
@@ -167,7 +179,8 @@ internal sealed class MainForm : Form
             var session = new RrmSession(dataRoot);
             var service = new RrmRpcService(session, new AppIdentity(
                 ReadVersion(),
-                ReadMetadata("Distribution") ?? "ui-dev"));
+                ReadMetadata("Distribution") ?? "ui-dev",
+                ReadCommit()));
 
             var dispatcher = service.Dispatcher;
             RegisterWindowHandlers(dispatcher);
@@ -424,7 +437,21 @@ internal sealed class MainForm : Form
         return trimmed.StartsWith('#') ? trimmed : "#" + (trimmed.StartsWith('/') ? trimmed : "/" + trimmed);
     }
 
-    private static string ReadVersion() =>        typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+    private static string ReadVersion() =>
+        typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+
+    private static string? ReadCommit()
+    {
+        var informational = typeof(MainForm).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (informational is null)
+        {
+            return null;
+        }
+
+        var plus = informational.IndexOf('+');
+        return plus >= 0 && plus + 1 < informational.Length ? informational[(plus + 1)..] : null;
+    }
 
     private static string? ReadMetadata(string key) =>
         typeof(MainForm).Assembly

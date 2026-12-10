@@ -277,6 +277,8 @@ class MockRpc implements RpcClient {
         return { maximized: false } as T
       case 'window.restart':
         return null as T
+      case 'shell.openUrl':
+        return null as T
       case 'update.check':
         return {
           current: '0.2.0',
@@ -309,4 +311,9 @@ export const windowApi = {
   drag: () => rpc.call<null>('window.drag'),
   state: () => rpc.call<{ maximized: boolean }>('window.state'),
   restart: () => rpc.call<null>('window.restart'),
+}
+
+/** 外链一律交给宿主用系统浏览器打开（只允许 http/https）。 */
+export function openExternal(url: string) {
+  void rpc.call<null>('shell.openUrl', { url })
 }
