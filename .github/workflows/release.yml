@@ -20,6 +20,16 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
       - name: Resolve version
         shell: pwsh
         run: |
@@ -49,6 +59,30 @@ jobs:
             -p:Version=$env:VERSION -p:DebugType=none -o out/frameworkdependent
           Compress-Archive -Path out/frameworkdependent/* -DestinationPath "out/RRModManager-$env:VERSION-win-x64-frameworkdependent.zip"
 
+      - name: Publish desktop (self-contained)
+        shell: pwsh
+        run: |
+          dotnet publish src/RRModManager.App -c Release -r win-x64 --self-contained true `
+            -p:Distribution=ui -p:Version=$env:VERSION -p:DebugType=none `
+            -o out/ui-selfcontained
+          Compress-Archive -Path out/ui-selfcontained/* -DestinationPath "out/RRModManager-$env:VERSION-win-x64-ui-selfcontained.zip"
+
+      - name: Publish desktop (framework-dependent)
+        shell: pwsh
+        run: |
+          dotnet publish src/RRModManager.App -c Release -r win-x64 --self-contained false `
+            -p:Distribution=ui -p:Version=$env:VERSION -p:DebugType=none `
+            -o out/ui-frameworkdependent
+          Compress-Archive -Path out/ui-frameworkdependent/* -DestinationPath "out/RRModManager-$env:VERSION-win-x64-ui-frameworkdependent.zip"
+
+      - name: Verify desktop payload
+        shell: pwsh
+        run: |
+          foreach ($dir in 'out/ui-selfcontained', 'out/ui-frameworkdependent') {
+            if (-not (Test-Path "$dir/wwwroot/index.html")) { throw "$dir 缺少 wwwroot/index.html" }
+            if (-not (Test-Path "$dir/RRModManager.exe")) { throw "$dir 缺少 RRModManager.exe" }
+          }
+
       - name: Checksums
         shell: pwsh
         run: |
@@ -68,6 +102,8 @@ jobs:
           files: |
             out/RRModManager-${{ env.VERSION }}-win-x64-selfcontained.zip
             out/RRModManager-${{ env.VERSION }}-win-x64-frameworkdependent.zip
+            out/RRModManager-${{ env.VERSION }}-win-x64-ui-selfcontained.zip
+            out/RRModManager-${{ env.VERSION }}-win-x64-ui-frameworkdependent.zip
             out/SHA256SUMS.txt
 
       - name: Smoke test published exe

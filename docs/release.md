@@ -16,9 +16,13 @@ Release 工作流只在 **推 `v*` tag** 时触发：`test → 两次 publish �
 
 | 资产 | 内容 |
 |---|---|
-| `RRModManager-<ver>-win-x64-selfcontained.zip` | 单文件，自带 .NET 运行时，解压即用 |
-| `RRModManager-<ver>-win-x64-frameworkdependent.zip` | 单文件，体积小，需装 .NET 8 运行时 |
+| `RRModManager-<ver>-win-x64-selfcontained.zip` | CLI（单文件，自带 .NET 运行时） |
+| `RRModManager-<ver>-win-x64-frameworkdependent.zip` | CLI（单文件，需 .NET 8 运行时） |
+| `RRModManager-<ver>-win-x64-ui-selfcontained.zip` | **桌面界面**（`RRModManager.exe` + `wwwroot` + .NET 运行时，~60MB） |
+| `RRModManager-<ver>-win-x64-ui-frameworkdependent.zip` | 桌面界面（需 .NET 8 **Desktop** 运行时，~1.5MB） |
 | `SHA256SUMS.txt` | 每行 `<sha256>  <文件名>`（sha256sum 格式） |
+
+两个 UI 包解压后直接运行 `RRModManager.exe`；数据仍落在 exe 旁边的 `data/`。当前 GUI 不支持自更新，升级请下载新包覆盖（保留 `data/`）。
 
 `<ver>` 由 tag 去掉 `v` 得到，必须 `major.minor.patch`。压缩包内只有 `rrm.exe`。
 

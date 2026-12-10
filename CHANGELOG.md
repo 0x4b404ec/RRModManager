@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.2.1
+
+- Release 现在同时提供桌面界面：`...-ui-selfcontained.zip`（自带运行时）与 `...-ui-frameworkdependent.zip`（需 .NET 8 Desktop 运行时）。
+- 打包流程会先 `npm ci` 构建前端，并校验两个 UI 包里都有 `RRModManager.exe` 与 `wwwroot/index.html`。
+
 ## 0.2.0
 
 桌面界面（WebView2 + Vue）进入可用状态：
