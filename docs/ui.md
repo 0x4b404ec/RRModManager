@@ -1,75 +1,92 @@
-# 桌面界面（P1）
+# 桌面界面
 
-薄宿主 + WebView2 + Vue。宿主不写任何业务逻辑，界面不碰 manifest。
+薄宿主 + WebView2 + Vue。宿主不写业务，界面不碰 manifest。
 
 ## 结构
 
 ```
 src/RRModManager.App/        WinForms 无边框窗口 + WebView2 + 消息转发（无业务）
-  WindowChrome.cs            DWM 圆角/深色、四边缩放命中测试、标题栏拖拽
+  WindowChrome.cs            DWM 圆角/深色、四边缩放命中、拖动标题栏
+  JobRunner.cs               写操作丢线程池执行，进度/结果用 JSON-RPC 通知推回页面
 web/                         Vue 3 + Vite + TS + Tailwind 4 + shadcn-vue 约定
-  src/components/TitleBar.vue  自绘标题栏（拖拽/双击最大化/最小化/关闭）
-  src/components/Rail.vue      最左侧 72px 游戏栏
-  src/components/Sidebar.vue   随上下文切换的二级导航
-  src/rpc.ts                   RpcClient：WebView2 实现 + 浏览器 Mock
+  components/Rail.vue        最左 72px 游戏栏
+  components/Sidebar.vue     随上下文切换的二级导航
+  components/WindowControls.vue  右上角浮动窗口按钮
+  jobs.ts                    runJob：发起后台任务并消费进度/结果通知
+  rpc.ts                     RpcClient：WebView2 实现 + 浏览器 Mock（含假进度）
 Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 ```
 
 ## 窗口
 
-- 没有标题栏：顶部留出约 64px 的空白带（拖动窗口 + 浮动按钮），内容面板从这条带下方开始。
-- 内容放在一个内缩的圆角面板里（右侧/底部各留约 8px 空隙），页面 header 与正文都在面板内；窗口按钮位于面板上方，不进入面板。
-- 顶部 56px 的拖动带（`data-rrm-drag-strip`，位于内容列上方）：按下拖动窗口，双击最大化；移动/缩放仍由宿主的 `WS_THICKFRAME` + `WM_NCHITTEST` 负责。
-- 标题栏不是必需品，所以当前页面名靠内容区自己的标题（概览 / mod 库 / 部署状态）表达。
-- 宿主提供的窗口方法：`window.minimize` / `window.toggleMaximize` / `window.close` / `window.drag` / `window.state`。
+- 没有标题栏：顶部约 64px 空白带（拖动 + 浮动按钮），内容面板从带下方开始，四周留 8px 空隙。
+- 窗口按钮（最小化/最大化/关闭）在空白带里，不进入内容面板。
+- 拖动由 `window.drag` 走 `WM_NCLBUTTONDOWN`；四边缩放由 `WS_THICKFRAME` + `WM_NCHITTEST` 负责。
 
-## 导航模型
+## 导航
 
-- 最左侧栏：Home + 已注册游戏（首字母色块，选中显示左侧强调条）+ 添加按钮（P2）。
-- 二级栏随上下文变：Home 下是「概览 / 游戏 / 设置」，进入游戏后是「mod 库 / 部署状态」。
-- 深链接：`#/home/overview`、`#/home/games`、`#/home/settings`、`#/game/<key>/mods`、`#/game/<key>/status`；宿主可用 `--route /game/re4/mods` 直接打开，便于自动化截图与将来的托盘跳转。
+- 左栏：Home + 已注册游戏（首字母色块，选中显示左侧强调条）。
+- 二级栏：Home 下「概览 / 游戏 / 设置」，进游戏后「mod 库 / 部署状态」。
+- 深链接：`#/home/overview`、`#/home/games`、`#/home/settings`、`#/game/<key>/mods`、`#/game/<key>/status`；宿主 `--route /game/re4/mods` 可直接打开。
 
 ## 通道
 
-- 前端 `window.chrome.webview.postMessage({jsonrpc, id, method, params})`；
-- 宿主 `WebMessageReceived` → `JsonRpcDispatcher` → `PostWebMessageAsJson(reply)`；
-- 没有本地端口、没有 CORS、没有 token；静态资源通过 `SetVirtualHostNameToFolderMapping("app.local", "wwwroot")` 提供，页面地址是 `http://app.local/index.html`。
+- 请求：`window.chrome.webview.postMessage({jsonrpc, id, method, params})`。
+- 响应：宿主 `PostWebMessageAsJson(reply)`。
+- 通知：同一通道免 id 消息，`method` 为 `job.progress` / `job.done`。
+- 静态资源走 `SetVirtualHostNameToFolderMapping("app.local", "wwwroot")`，无本地端口。
 
-已注册方法（P1）：`app.info`、`games.list`、`mods.list`、`status.get`、`plan.get`。写操作在 P2 接，会复用 `OperationProgress` 做进度通知。
+### 方法
+
+| 方法 | 说明 |
+|---|---|
+| `app.info` / `games.list` / `mods.list` / `status.get` / `plan.get` | 只读 |
+| `mods.import` `{gameKey, path}` | 导入（path 来自宿主的文件对话框） |
+| `mods.enable` `{gameKey, modId, enabled}` | 勾选启用/禁用 |
+| `mods.move` `{gameKey, modId, direction}` | 调整加载顺序 |
+| `deploy.run` / `purge.run` `{gameKey}` | 部署 / 卸载 |
+| `jobs.run` `{method, params}` | 把白名单里的写方法丢到后台执行，返回 `{jobId}` |
+| `file.pickArchive` / `file.pickFolder` | 宿主弹系统对话框（WebView2 拿不到本地路径） |
+| `window.*` | 窗口控制 |
+
+写操作在后台线程执行，进度通过 `job.progress`（operation/stage/current/total/message）推送，完成后 `job.done` 带 `result` 或 `error`。前端 `runJob()` 负责把两者接到 Promise 与进度条。
 
 ## 开发
 
 ```powershell
 cd web
 npm install
-npm run dev          # 浏览器里用 MockRpc，不启动宿主
-npm run build        # 产出 dist/，dotnet build 会自动拷到 wwwroot
+npm run dev          # 浏览器 + MockRpc，可看假进度
+npm run build        # 产出 dist/，dotnet build 自动拷到 wwwroot
 ```
 
 ```powershell
 dotnet build src/RRModManager.App
-src/RRModManager.App/bin/Debug/net8.0-windows/RRModManager.exe
 ```
 
-`dotnet build` 会在 `web/node_modules` 存在时自动跑 `npm run build` 并复制到输出目录；不存在只警告，不阻塞后端开发。CI 里先 `npm ci` 再构建。
+`node_modules` 不存在时只警告，不阻塞后端开发；CI 先 `npm ci`。
 
 ## 数据与便携
 
-- 数据根与 CLI 相同：默认 `<程序目录>/data`，`--root` / `RRM_ROOT` 可覆盖。
-- WebView2 的用户数据（缓存、Cookie）也放在 `<数据根>/webview2`，不写 `%LOCALAPPDATA%`。
-- 宿主启动即持有数据目录写锁；此时 CLI 的写命令会返回退出码 3，只读命令照常。
+- 数据根同 CLI：默认 `<程序目录>/data`，`--root` / `RRM_ROOT` 可覆盖。
+- WebView2 用户数据放在 `<数据根>/webview2`，不写 `%LOCALAPPDATA%`。
+- 宿主启动即持有写锁；此时 CLI 写命令返回退出码 3，只读命令正常。
 
 ## 自检（无人工点击）
 
 ```powershell
-RRModManager.exe --self-test --root <临时目录>
+# 首屏：桥接通、窗口按钮存在
+RRModManager.exe --self-test --root <目录>
+
+# 后台任务：真实发起 deploy.run，校验进度通知与 job.done
+RRModManager.exe --self-test-job --root <目录> --route /game/re4/mods
 ```
 
-宿主加载页面，等前端把 `window.__rrmReady` 置为 true（此时 `app.info` 与 `games.list` 已成功返回），结果写入 `<数据根>/ui-self-test.log`，退出码 0/1。本机已验证通过。
+结果写入 `<数据根>/ui-self-test.log`，退出码 0/1。`--self-test-job` 会真的往游戏目录写文件，请用测试数据根。
 
 ## 已知限制
 
-- 窗口是系统标题栏；自定义标题栏/无边框留到后续。
-- 只读：还不能在界面里导入/部署/Nexus 下载（P2/P3）。
-- 前端没有类型检查脚本（`vue-tsc` 版本与 TS 存在兼容窗口，先靠 `vite build` 兜底）。
-- WebView2 运行时缺失时只给错误提示，不自动安装；打包仍只有 CLI 两个资产，GUI 资产在 P4。
+- 计划预览目前只能看，不能勾选单条写入；冲突处理仍是"后者胜出 + 阻塞项阻止整单"。
+- 还没有 profile、Nexus 下载页、拖拽导入（需等 WebView2 的文件路径方案）。
+- 前端没有 `vue-tsc` 类型检查脚本，靠 `vite build` 兜底。
+- 打包仍只有 CLI 两个资产，GUI 资产在 P4。

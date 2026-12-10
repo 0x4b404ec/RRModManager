@@ -11,6 +11,7 @@ internal static class Program
         ApplicationConfiguration.Initialize();
 
         var selfTest = args.Any(arg => arg.Equals("--self-test", StringComparison.OrdinalIgnoreCase));
+        var selfTestJob = args.Any(arg => arg.Equals("--self-test-job", StringComparison.OrdinalIgnoreCase));
         var route = ReadOption(args, "--route");
         var dataRoot = ResolveDataRoot(args);
 
@@ -20,7 +21,7 @@ internal static class Program
             // GUI 全程持有写锁：CLI 的写命令会明确提示"被占用"，而不是和界面抢 state。
             writeLock = DataRootLock.Acquire(dataRoot);
 
-            using var form = new MainForm(dataRoot, selfTest, route);
+            using var form = new MainForm(dataRoot, selfTest || selfTestJob, route, selfTestJob);
             Application.Run(form);
             return form.ExitCode;
         }

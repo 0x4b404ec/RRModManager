@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { rpc } from '../rpc'
 import type { StatusReport } from '../types'
 
@@ -27,6 +27,11 @@ async function load() {
 }
 
 watch(() => props.gameKey, load, { immediate: true })
+
+// 导入/部署/卸载完成后自动刷新，不需要手动点。
+const onChanged = () => void load()
+onMounted(() => window.addEventListener('rrm:changed', onChanged))
+onUnmounted(() => window.removeEventListener('rrm:changed', onChanged))
 
 function stateLabel(state: string) {
   return state === 'ok' ? '正常' : state === 'missing' ? '缺失' : '被改动'

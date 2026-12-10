@@ -18,16 +18,20 @@ internal sealed class MainForm : Form
 
     private readonly string dataRoot;
     private readonly bool selfTest;
+    private readonly bool selfTestJob;
     private readonly string? route;
+    private readonly string? selfTestGame;
     private readonly WebView2 webView;
     private readonly string? selfTestLogPath;
 
-    public MainForm(string dataRoot, bool selfTest, string? route = null)
+    public MainForm(string dataRoot, bool selfTest, string? route = null, bool selfTestJob = false)
     {
         this.dataRoot = dataRoot;
         this.selfTest = selfTest;
+        this.selfTestJob = selfTestJob;
         this.route = route;
-        selfTestLogPath = selfTest ? Path.Combine(dataRoot, "ui-self-test.log") : null;
+        selfTestGame = ParseGameKey(route);
+        selfTestLogPath = selfTest || selfTestJob ? Path.Combine(dataRoot, "ui-self-test.log") : null;
 
         Text = "RRModManager";
         FormBorderStyle = FormBorderStyle.None;
@@ -106,6 +110,33 @@ internal sealed class MainForm : Form
             .On("window.state", _ => new { maximized = WindowState == FormWindowState.Maximized });
     }
 
+    /// <summary>WebView2 拿不到本地文件路径，导入必须由宿主弹系统对话框。</summary>
+    private void RegisterFileHandlers(JsonRpcDispatcher dispatcher)
+    {
+        dispatcher
+            .On("file.pickArchive", _ =>
+            {
+                using var dialog = new OpenFileDialog
+                {
+                    Title = "选择 mod 压缩包",
+                    Filter = "mod 压缩包|*.zip;*.7z;*.rar;*.tar;*.gz;*.tgz;*.bz2;*.xz|所有文件|*.*",
+                    CheckFileExists = true,
+                };
+
+                return dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileName : null;
+            })
+            .On("file.pickFolder", _ =>
+            {
+                using var dialog = new FolderBrowserDialog
+                {
+                    Description = "选择已解包的 mod 目录",
+                    UseDescriptionForTitle = true,
+                };
+
+                return dialog.ShowDialog(this) == DialogResult.OK ? dialog.SelectedPath : null;
+            });
+    }
+
     private async Task OnLoadedAsync()
     {
         try
@@ -118,10 +149,16 @@ internal sealed class MainForm : Form
             }
 
             var session = new RrmSession(dataRoot);
-            var dispatcher = RrmRpcService.Create(session, new AppIdentity(
+            var service = new RrmRpcService(session, new AppIdentity(
                 ReadVersion(),
                 ReadMetadata("Distribution") ?? "ui-dev"));
+
+            var dispatcher = service.Dispatcher;
             RegisterWindowHandlers(dispatcher);
+            RegisterFileHandlers(dispatcher);
+
+            var jobs = new JobRunner(webView, dispatcher);
+            dispatcher.On("jobs.run", jobs.Start);
 
             // WebView2 的用户数据（缓存/Cookie）也放在数据目录里，保持便携、不写用户目录。
             var environment = await CoreWebView2Environment.CreateAsync(
@@ -164,7 +201,7 @@ internal sealed class MainForm : Form
     /// </summary>
     private async Task CompleteSelfTestAsync()
     {
-        if (!selfTest)
+        if (!selfTest && !selfTestJob)
         {
             return;
         }
@@ -175,19 +212,24 @@ internal sealed class MainForm : Form
             if (ready == "true")
             {
                 var error = await webView.ExecuteScriptAsync("window.__rrmError || ''");
-                var titlebar = await webView.ExecuteScriptAsync(
-                    "document.querySelector('[data-rrm-window-controls]') !== null");
-                if (titlebar != "true")
+                if (error is not "\"\"")
                 {
-                    Log("window-controls-missing");
+                    Log("page-error: " + error);
                     ExitCode = 1;
                     Close();
                     return;
                 }
 
-                var failed = error is not "\"\"";
-                Log(failed ? "page-error: " + error : "ready");
-                ExitCode = failed ? 1 : 0;
+                if (selfTestJob)
+                {
+                    await RunJobSelfTestAsync();
+                    return;
+                }
+
+                var controls = await webView.ExecuteScriptAsync(
+                    "document.querySelector('[data-rrm-window-controls]') !== null");
+                Log(controls == "true" ? "ready" : "window-controls-missing");
+                ExitCode = controls == "true" ? 0 : 1;
                 Close();
                 return;
             }
@@ -198,6 +240,76 @@ internal sealed class MainForm : Form
         Log("timeout");
         ExitCode = 1;
         Close();
+    }
+
+    /// <summary>
+    /// 端到端验证后台任务：通过真实桥发起 deploy.run，确认进度通知与 job.done 都回来了。
+    /// 需要页面已加载、且 --route 指向某个游戏。
+    /// </summary>
+    private async Task RunJobSelfTestAsync()
+    {
+        if (string.IsNullOrWhiteSpace(selfTestGame))
+        {
+            Log("job-missing-game");
+            ExitCode = 1;
+            Close();
+            return;
+        }
+
+        var script = $$"""
+            (() => {
+              window.__rrmJobResult = 'running';
+              window.__rrmJobProgress = null;
+              window.chrome.webview.addEventListener('message', (e) => {
+                const m = e.data || {};
+                if (m.method === 'job.progress') window.__rrmJobProgress = m.params;
+                if (m.method === 'job.done') window.__rrmJobResult = m.params;
+              });
+              window.chrome.webview.postMessage({
+                jsonrpc: '2.0', id: 901, method: 'jobs.run',
+                params: { method: 'deploy.run', params: { gameKey: '{{selfTestGame}}' } }
+              });
+            })();
+            """;
+
+        await webView.ExecuteScriptAsync(script);
+
+        for (var attempt = 0; attempt < 80; attempt++)
+        {
+            var state = await webView.ExecuteScriptAsync(
+                "window.__rrmJobResult === 'running' ? 'running' : JSON.stringify(window.__rrmJobResult)");
+            var progress = await webView.ExecuteScriptAsync("JSON.stringify(window.__rrmJobProgress)");
+
+            if (state is not "\"running\"")
+            {
+                var ok = state.Contains("written", StringComparison.Ordinal) &&
+                         state.Contains("jobId", StringComparison.Ordinal) &&
+                         progress is not null and not "null";
+                Log($"job-done result={state} progress={progress}");
+                ExitCode = ok ? 0 : 1;
+                Close();
+                return;
+            }
+
+            await Task.Delay(250);
+        }
+
+        Log($"job-timeout progress={await webView.ExecuteScriptAsync("JSON.stringify(window.__rrmJobProgress)")}");
+        ExitCode = 1;
+        Close();
+    }
+
+    private static string? ParseGameKey(string? route)
+    {
+        if (string.IsNullOrWhiteSpace(route))
+        {
+            return null;
+        }
+
+        var parts = route.TrimStart('#', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length >= 2 && parts[0].Equals("game", StringComparison.OrdinalIgnoreCase)
+            ? parts[1]
+            : null;
     }
 
     private void ShowFatal(string message)

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RRModManager.Core.Activities;
 using RRModManager.Core.Protocol;
 
 namespace RRModManager.Core.Tests;
@@ -83,7 +84,7 @@ public class RrmRpcServiceTests
     }
 
     private static JsonRpcDispatcher Create(TestEnv env) =>
-        RrmRpcService.Create(env.Session, new AppIdentity("0.2.0", "ui-dev"));
+        new RrmRpcService(env.Session, new AppIdentity("0.2.0", "ui-dev")).Dispatcher;
 
     [Fact]
     public void AppInfoExposesVersionRootAndPresets()
@@ -147,5 +148,94 @@ public class RrmRpcServiceTests
 
         using var plan = Call(Create(env), "plan.get", """{"gameKey":"test"}""");
         Assert.True(plan.RootElement.GetProperty("result").GetProperty("isNoOp").GetBoolean());
+    }
+
+    [Fact]
+    public void ModsListCarriesSelectionOrder()
+    {
+        using var env = new TestEnv();
+        var first = env.ImportMod("First", ("natives/a.txt", "a"));
+        var second = env.ImportMod("Second", ("natives/b.txt", "b"));
+        env.Session.Selections.Enable("test", second.Id);
+        env.Session.Selections.Enable("test", first.Id);
+
+        using var document = Call(Create(env), "mods.list", """{"gameKey":"test"}""");
+        var mods = document.RootElement.GetProperty("result").EnumerateArray().ToList();
+
+        Assert.Equal(1, mods.Single(m => m.GetProperty("id").GetString() == first.Id).GetProperty("order").GetInt32());
+        Assert.Equal(0, mods.Single(m => m.GetProperty("id").GetString() == second.Id).GetProperty("order").GetInt32());
+    }
+
+    [Fact]
+    public void EnableAndMoveUpdateSelection()
+    {
+        using var env = new TestEnv();
+        var first = env.ImportMod("First", ("natives/a.txt", "a"));
+        var second = env.ImportMod("Second", ("natives/b.txt", "b"));
+        var dispatcher = Create(env);
+
+        using (Call(dispatcher, "mods.enable", $$"""{"gameKey":"test","modId":"{{first.Id}}","enabled":true}"""))
+        {
+        }
+
+        using (Call(dispatcher, "mods.enable", $$"""{"gameKey":"test","modId":"{{second.Id}}","enabled":true}"""))
+        {
+        }
+
+        Assert.Equal([first.Id, second.Id], env.Session.Selections.Get("test").ModIds);
+
+        Call(dispatcher, "mods.move", $$"""{"gameKey":"test","modId":"{{second.Id}}","direction":"up"}""").Dispose();
+        Assert.Equal([second.Id, first.Id], env.Session.Selections.Get("test").ModIds);
+
+        Call(dispatcher, "mods.enable", $$"""{"gameKey":"test","modId":"{{first.Id}}","enabled":false}""").Dispose();
+        Assert.Equal([second.Id], env.Session.Selections.Get("test").ModIds);
+    }
+
+    [Fact]
+    public void ImportDeployAndPurgeThroughRpc()
+    {
+        using var env = new TestEnv();
+        var source = env.CreateModSource("Mod", ("natives/a.txt", "hello"));
+        var dispatcher = Create(env);
+
+        using var import = Call(dispatcher, "mods.import", $$"""{"gameKey":"test","path":{{System.Text.Json.JsonSerializer.Serialize(source)}}}""");
+        var modId = import.RootElement.GetProperty("result").GetProperty("id").GetString()!;
+        Assert.False(string.IsNullOrEmpty(modId));
+
+        Call(dispatcher, "mods.enable", $$"""{"gameKey":"test","modId":"{{modId}}","enabled":true}""").Dispose();
+
+        var progress = new List<OperationProgress>();
+        using (RrmRpcService.UseProgress(new CollectingProgress(progress)))
+        {
+            using var deploy = Call(dispatcher, "deploy.run", """{"gameKey":"test"}""");
+            Assert.Equal(1, deploy.RootElement.GetProperty("result").GetProperty("written").GetInt32());
+        }
+
+        Assert.Equal("hello", env.ReadGameFile("natives/a.txt"));
+        Assert.Contains(progress, p => p is { Operation: ActivityNames.Deploy, Stage: "write", Current: 1, Total: 1 });
+
+        using var purge = Call(dispatcher, "purge.run", """{"gameKey":"test"}""");
+        Assert.Equal(1, purge.RootElement.GetProperty("result").GetProperty("removed").GetInt32());
+        Assert.False(File.Exists(env.GamePath("natives/a.txt")));
+    }
+
+    [Fact]
+    public void DeployRunSurfacesBlockersAsError()
+    {
+        using var env = new TestEnv();
+        env.WriteGameFile("natives/shared.txt", "original");
+        var mod = env.ImportMod("Mod", ("natives/shared.txt", "modded"));
+        env.Session.Selections.Enable("test", mod.Id);
+
+        using var document = Call(Create(env), "deploy.run", """{"gameKey":"test"}""");
+
+        var error = document.RootElement.GetProperty("error");
+        Assert.Equal(-32000, error.GetProperty("code").GetInt32());
+        Assert.Equal(3, error.GetProperty("data").GetProperty("exitCode").GetInt32());
+    }
+
+    private sealed class CollectingProgress(List<OperationProgress> sink) : IProgress<OperationProgress>
+    {
+        public void Report(OperationProgress value) => sink.Add(value);
     }
 }

@@ -49,4 +49,25 @@ public sealed class SelectionStore(string dataRoot)
         selection.ModIds.Clear();
         Save(selection);
     }
+
+    /// <summary>调整加载顺序（靠后的覆盖靠前的），越界时不动。</summary>
+    public bool Move(string gameKey, string modId, int offset)
+    {
+        var selection = Get(gameKey);
+        var index = selection.ModIds.FindIndex(id => id.Equals(modId, StringComparison.OrdinalIgnoreCase));
+        if (index < 0)
+        {
+            return false;
+        }
+
+        var target = index + offset;
+        if (target < 0 || target >= selection.ModIds.Count)
+        {
+            return false;
+        }
+
+        (selection.ModIds[index], selection.ModIds[target]) = (selection.ModIds[target], selection.ModIds[index]);
+        Save(selection);
+        return true;
+    }
 }

@@ -28,6 +28,33 @@ export interface StagedMod {
   files: StagedFile[]
   warnings: string[]
   nexus?: { version: string; modId: string } | null
+  enabled?: boolean
+  order?: number
+}
+
+export interface PlanProblem {
+  kind: string
+  path: string
+  modId: string
+  message: string
+}
+
+export interface PlanConflict {
+  path: string
+  winnerModId: string
+  loserModIds: string[]
+}
+
+export interface DeployPlanView {
+  writes: Array<{ path: string; modId: string; kind: string }>
+  removes: string[]
+  restores: string[]
+  conflicts: PlanConflict[]
+  problems: PlanProblem[]
+  notes: string[]
+  isNoOp: boolean
+  hasBlockers: boolean
+  manifestChanged: boolean
 }
 
 export type TrackedFileState = 'ok' | 'missing' | 'modified'

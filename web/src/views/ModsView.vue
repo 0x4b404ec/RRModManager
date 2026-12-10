@@ -1,7 +1,19 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import {
+  ArrowDown,
+  ArrowUp,
+  ClipboardList,
+  FileArchive,
+  FolderOpen,
+  RefreshCw,
+  RotateCcw,
+  Upload,
+  X,
+} from '@lucide/vue'
 import { rpc } from '../rpc'
-import type { StagedMod } from '../types'
+import { runJob, type JobProgress } from '../jobs'
+import type { DeployPlanView, StagedMod } from '../types'
 
 const props = defineProps<{ gameKey: string | null }>()
 
@@ -9,8 +21,16 @@ const mods = ref<StagedMod[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
 const filter = ref('')
+const job = ref<(JobProgress & { label: string }) | null>(null)
+const plan = ref<DeployPlanView | null>(null)
+const planOpen = ref(false)
 
 async function load() {
+  if (!props.gameKey) {
+    mods.value = []
+    return
+  }
+
   loading.value = true
   error.value = null
   try {
@@ -26,16 +46,105 @@ void load()
 
 const visible = computed(() => {
   const keyword = filter.value.trim().toLowerCase()
-  if (!keyword) {
-    return mods.value
-  }
+  const list = keyword
+    ? mods.value.filter(
+        (mod) => mod.name.toLowerCase().includes(keyword) || mod.id.toLowerCase().includes(keyword),
+      )
+    : [...mods.value]
 
-  return mods.value.filter(
-    (mod) => mod.name.toLowerCase().includes(keyword) || mod.id.toLowerCase().includes(keyword),
-  )
+  // 已启用的按加载顺序排在前面，未启用的按名称
+  return list.sort((a, b) => {
+    const aOrder = a.enabled ? (a.order ?? 0) : Number.MAX_SAFE_INTEGER
+    const bOrder = b.enabled ? (b.order ?? 0) : Number.MAX_SAFE_INTEGER
+    return aOrder - bOrder || a.name.localeCompare(b.name)
+  })
 })
 
+const enabledCount = computed(() => mods.value.filter((mod) => mod.enabled).length)
 const totalBytes = computed(() => mods.value.reduce((sum, mod) => sum + mod.files.reduce((s, f) => s + f.size, 0), 0))
+
+function notifyChanged() {
+  window.dispatchEvent(new CustomEvent('rrm:changed', { detail: { gameKey: props.gameKey } }))
+}
+
+async function toggle(mod: StagedMod) {
+  try {
+    await rpc.call('mods.enable', { gameKey: props.gameKey, modId: mod.id, enabled: !mod.enabled })
+    await load()
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
+async function move(mod: StagedMod, direction: 'up' | 'down') {
+  try {
+    await rpc.call('mods.move', { gameKey: props.gameKey, modId: mod.id, direction })
+    await load()
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
+async function runWithProgress<T>(label: string, method: string, params: Record<string, unknown>) {
+  job.value = { label, operation: method, stage: '准备', current: null, total: null }
+  error.value = null
+
+  try {
+    const result = await runJob<T>(method, params, (progress) => {
+      job.value = { ...progress, label }
+    })
+    notifyChanged()
+    await load()
+    return result
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+    return null
+  } finally {
+    job.value = null
+  }
+}
+
+async function importFromFile() {
+  const path = await rpc.call<string | null>('file.pickArchive')
+  if (path) {
+    await runWithProgress('导入压缩包', 'mods.import', { gameKey: props.gameKey, path })
+  }
+}
+
+async function importFromFolder() {
+  const path = await rpc.call<string | null>('file.pickFolder')
+  if (path) {
+    await runWithProgress('导入目录', 'mods.import', { gameKey: props.gameKey, path })
+  }
+}
+
+async function deploy() {
+  const result = await runWithProgress<{ written: number; removed: number; restored: number }>(
+    '部署',
+    'deploy.run',
+    { gameKey: props.gameKey },
+  )
+  if (result) {
+    planOpen.value = false
+  }
+}
+
+async function purge() {
+  if (!window.confirm('确定卸载该游戏的全部受管文件？原始文件会从备份还原。')) {
+    return
+  }
+
+  await runWithProgress('卸载', 'purge.run', { gameKey: props.gameKey })
+}
+
+async function openPlan() {
+  try {
+    plan.value = await rpc.call<DeployPlanView>('plan.get', { gameKey: props.gameKey })
+    planOpen.value = true
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
 
 function formatSize(bytes: number) {
   if (bytes >= 1 << 30) return `${(bytes / (1 << 30)).toFixed(2)} GB`
@@ -43,57 +152,251 @@ function formatSize(bytes: number) {
   if (bytes >= 1 << 10) return `${(bytes / (1 << 10)).toFixed(1)} KB`
   return `${bytes} B`
 }
+
+const progressText = computed(() => {
+  if (!job.value) return ''
+  const counter = job.value.total ? ` ${job.value.current}/${job.value.total}` : ''
+  return `${job.value.stage}${counter}${job.value.message ? ' · ' + job.value.message : ''}`
+})
+
+const progressFraction = computed(() => {
+  const current = job.value?.current
+  const total = job.value?.total
+  return current && total ? Math.min(1, current / total) : null
+})
 </script>
 
 <template>
-  <section class="flex h-full flex-col">
-    <header class="flex items-center gap-3 border-b border-border px-6 py-4 pr-40">
-      <div>
-        <h1 class="text-lg font-semibold">mod 库</h1>
-        <p class="text-xs text-muted-foreground">
-          {{ mods.length }} 个 mod · {{ formatSize(totalBytes) }} · 库是全局的，启用状态按游戏区分
+  <section class="relative flex h-full flex-col">
+    <header class="flex shrink-0 items-center gap-3 border-b border-border/70 px-6 py-3 pr-40">
+      <div class="min-w-0">
+        <h1 class="text-base font-semibold">mod 库</h1>
+        <p class="truncate text-xs text-muted-foreground">
+          {{ mods.length }} 个 mod · 启用 {{ enabledCount }} · {{ formatSize(totalBytes) }} · 靠后的覆盖靠前的
         </p>
       </div>
+
+      <div class="ml-auto flex items-center gap-1.5">
+        <button class="toolbar-button" :disabled="!gameKey" @click="importFromFile">
+          <FileArchive class="size-3.5" /> 导入压缩包
+        </button>
+        <button class="toolbar-button" :disabled="!gameKey" @click="importFromFolder">
+          <FolderOpen class="size-3.5" /> 导入目录
+        </button>
+        <button class="toolbar-button" :disabled="!gameKey" @click="openPlan">
+          <ClipboardList class="size-3.5" /> 计划
+        </button>
+        <button class="toolbar-button primary" :disabled="!gameKey" @click="deploy">
+          <Upload class="size-3.5" /> 部署
+        </button>
+        <button class="toolbar-button" :disabled="!gameKey" @click="purge">
+          <RotateCcw class="size-3.5" /> 卸载
+        </button>
+        <button class="toolbar-button" :disabled="!gameKey" @click="load">
+          <RefreshCw class="size-3.5" />
+        </button>
+      </div>
+    </header>
+
+    <div v-if="job" class="border-b border-border/70 bg-accent/20 px-6 py-2" data-rrm-job-progress>
+      <div class="flex items-center gap-2 text-xs text-muted-foreground">
+        <span class="font-medium text-foreground">{{ job.label }}</span>
+        <span>{{ progressText }}</span>
+      </div>
+      <div class="mt-1.5 h-1 overflow-hidden rounded-full bg-border">
+        <div
+          class="h-full rounded-full bg-primary transition-all"
+          :style="{ width: progressFraction === null ? '35%' : `${progressFraction * 100}%` }"
+        />
+      </div>
+    </div>
+
+    <div v-if="error" class="border-b border-destructive/40 bg-destructive/10 px-6 py-2 text-xs text-destructive">
+      {{ error }}
+    </div>
+
+    <div class="flex items-center gap-2 border-b border-border/70 px-6 py-2">
       <input
         v-model="filter"
         placeholder="筛选名称或 id…"
-        class="ml-auto w-64 rounded-md border border-border bg-background px-3 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
+        class="w-64 rounded-md border border-border bg-background px-3 py-1.5 text-xs outline-none focus:ring-1 focus:ring-ring"
       />
-      <button class="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent" @click="load">刷新</button>
-    </header>
+      <span class="text-[11px] text-muted-foreground">勾选后按顺序部署，顺序用 ↑ ↓ 调整</span>
+    </div>
 
     <div v-if="loading" class="px-6 py-10 text-sm text-muted-foreground">加载中…</div>
-    <div v-else-if="error" class="px-6 py-10 text-sm text-destructive">{{ error }}</div>
     <div v-else-if="visible.length === 0" class="px-6 py-10 text-sm text-muted-foreground">
-      还没有导入 mod。用 <code class="rounded bg-muted px-1.5 py-0.5">rrm import &lt;压缩包&gt; --game {{ gameKey ?? '&lt;key&gt;' }}</code> 导入。
+      还没有导入 mod。用「导入压缩包 / 导入目录」，或命令行
+      <code class="rounded bg-muted px-1.5 py-0.5">rrm import &lt;压缩包&gt; --game {{ gameKey ?? '&lt;key&gt;' }}</code>。
     </div>
 
     <div v-else class="flex-1 overflow-auto">
       <table class="w-full border-collapse text-sm">
         <thead class="sticky top-0 bg-card text-left text-xs text-muted-foreground">
           <tr>
-            <th class="px-6 py-2 font-medium">名称</th>
+            <th class="whitespace-nowrap px-6 py-2 font-medium">启用</th>
+            <th class="px-3 py-2 font-medium">名称</th>
             <th class="px-3 py-2 font-medium">版本</th>
             <th class="px-3 py-2 font-medium">文件</th>
             <th class="px-3 py-2 font-medium">大小</th>
-            <th class="px-3 py-2 font-medium">来源</th>
+            <th class="w-24 px-3 py-2 font-medium">顺序</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="mod in visible" :key="mod.id" class="border-t border-border/60 hover:bg-accent/40">
+          <tr
+            v-for="mod in visible"
+            :key="mod.id"
+            class="border-t border-border/60 hover:bg-accent/40"
+            :class="mod.enabled ? '' : 'opacity-70'"
+          >
             <td class="px-6 py-2">
+              <input
+                type="checkbox"
+                class="size-4 accent-[var(--primary)]"
+                :checked="mod.enabled"
+                @change="toggle(mod)"
+              />
+            </td>
+            <td class="px-3 py-2">
               <div class="font-medium">{{ mod.name }}</div>
-              <div class="font-mono text-xs text-muted-foreground">{{ mod.id }}</div>
+              <div class="font-mono text-[11px] text-muted-foreground">{{ mod.id }}</div>
             </td>
             <td class="px-3 py-2 text-muted-foreground">{{ mod.version ?? '—' }}</td>
             <td class="px-3 py-2 text-muted-foreground">{{ mod.files.length }}</td>
-            <td class="px-3 py-2 text-muted-foreground">{{ formatSize(mod.files.reduce((s, f) => s + f.size, 0)) }}</td>
-            <td class="px-3 py-2 text-xs text-muted-foreground">
-              {{ mod.nexus ? 'Nexus' : '本地导入' }}
+            <td class="px-3 py-2 text-muted-foreground">
+              {{ formatSize(mod.files.reduce((s, f) => s + f.size, 0)) }}
+            </td>
+            <td class="px-3 py-2">
+              <div v-if="mod.enabled" class="flex items-center gap-1">
+                <span class="w-5 text-center text-xs text-muted-foreground">{{ (mod.order ?? 0) + 1 }}</span>
+                <button class="icon-button" title="上移（更早加载）" @click="move(mod, 'up')">
+                  <ArrowUp class="size-3.5" />
+                </button>
+                <button class="icon-button" title="下移（更晚加载，覆盖前者）" @click="move(mod, 'down')">
+                  <ArrowDown class="size-3.5" />
+                </button>
+              </div>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
+
+    <!-- 计划预览：部署前看清楚改哪些文件、有没有冲突/阻塞 -->
+    <div
+      v-if="planOpen && plan"
+      class="absolute inset-0 z-40 flex items-center justify-center bg-black/60 p-6"
+      @click.self="planOpen = false"
+    >
+      <div class="flex max-h-full w-[720px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
+        <div class="flex items-center gap-2 border-b border-border px-5 py-3">
+          <h2 class="text-sm font-semibold">部署计划</h2>
+          <span class="text-xs text-muted-foreground">
+            写入 {{ plan.writes.length }} · 删除 {{ plan.removes.length }} · 还原 {{ plan.restores.length }}
+          </span>
+          <button class="icon-button ml-auto" @click="planOpen = false"><X class="size-4" /></button>
+        </div>
+
+        <div class="flex-1 space-y-3 overflow-auto px-5 py-4 text-xs">
+          <p v-if="plan.isNoOp" class="text-muted-foreground">已经是目标状态，无需变更。</p>
+
+          <div v-if="plan.problems.length" class="rounded-md border border-destructive/40 bg-destructive/10 p-3">
+            <div class="mb-1 font-medium text-destructive">阻塞 {{ plan.problems.length }} 项</div>
+            <ul class="space-y-1">
+              <li v-for="problem in plan.problems.slice(0, 20)" :key="problem.path + problem.kind" class="text-destructive/90">
+                [{{ problem.kind }}] {{ problem.path }} {{ problem.message }}
+              </li>
+            </ul>
+          </div>
+
+          <div v-if="plan.conflicts.length" class="rounded-md border border-primary/30 bg-primary/10 p-3">
+            <div class="mb-1 font-medium text-primary">冲突 {{ plan.conflicts.length }} 处（靠后启用的胜出）</div>
+            <ul class="space-y-1">
+              <li v-for="conflict in plan.conflicts.slice(0, 20)" :key="conflict.path">
+                {{ conflict.path }} ← {{ conflict.winnerModId }}
+              </li>
+            </ul>
+          </div>
+
+          <div v-if="plan.writes.length">
+            <div class="mb-1 font-medium">写入/更新</div>
+            <ul class="space-y-0.5 font-mono text-muted-foreground">
+              <li v-for="write in plan.writes.slice(0, 100)" :key="write.path">{{ write.kind }} {{ write.path }}</li>
+            </ul>
+            <p v-if="plan.writes.length > 100" class="mt-1 text-muted-foreground">… 另有 {{ plan.writes.length - 100 }} 项</p>
+          </div>
+
+          <div v-if="plan.removes.length">
+            <div class="mb-1 font-medium">删除</div>
+            <ul class="space-y-0.5 font-mono text-muted-foreground">
+              <li v-for="path in plan.removes.slice(0, 50)" :key="path">{{ path }}</li>
+            </ul>
+          </div>
+
+          <div v-if="plan.restores.length">
+            <div class="mb-1 font-medium">还原原文件</div>
+            <ul class="space-y-0.5 font-mono text-muted-foreground">
+              <li v-for="path in plan.restores.slice(0, 50)" :key="path">{{ path }}</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
+          <button class="toolbar-button" @click="planOpen = false">关闭</button>
+          <button class="toolbar-button primary" :disabled="plan.hasBlockers" @click="deploy">执行部署</button>
+        </div>
+      </div>
+    </div>
   </section>
 </template>
+
+<style scoped>
+.toolbar-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding: 0.3rem 0.55rem;
+  font-size: 0.75rem;
+  line-height: 1.1;
+  white-space: nowrap;
+  color: var(--foreground);
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.toolbar-button:hover:not(:disabled) {
+  background: var(--accent);
+}
+
+.toolbar-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.toolbar-button.primary {
+  border-color: transparent;
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.toolbar-button.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 0.25rem;
+  color: var(--muted-foreground);
+}
+
+.icon-button:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+</style>

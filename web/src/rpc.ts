@@ -1,13 +1,19 @@
 import type { AppInfo, GameDefinition, StagedMod, StatusReport } from './types'
 
+export interface RpcNotification {
+  method: string
+  params: Record<string, unknown>
+}
+
 /**
  * 前端只依赖这个接口：
- * - 在 WebView2 里用宿主桥（postMessage JSON-RPC）
+ * - 在 WebView2 里用宿主桥（postMessage JSON-RPC，含服务端推送的通知）
  * - 在浏览器里用 Mock（npm run dev 时不需要宿主）
  * 这样 UI 开发和宿主解耦，也方便以后接远程面板。
  */
 export interface RpcClient {
   call<T>(method: string, params?: unknown): Promise<T>
+  onNotification(listener: (notification: RpcNotification) => void): () => void
 }
 
 interface WebViewMessageEvent extends MessageEvent {
@@ -30,10 +36,25 @@ declare global {
 class WebViewRpc implements RpcClient {
   private nextId = 1
   private readonly pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
+  private readonly listeners = new Set<(notification: RpcNotification) => void>()
 
   constructor(private readonly host: WebViewHost) {
     host.addEventListener('message', (event) => {
-      const message = event.data as { id?: number; result?: unknown; error?: { message: string } }
+      const message = event.data as {
+        id?: number
+        method?: string
+        params?: Record<string, unknown>
+        result?: unknown
+        error?: { message: string }
+      }
+
+      if (typeof message?.method === 'string') {
+        for (const listener of this.listeners) {
+          listener({ method: message.method, params: message.params ?? {} })
+        }
+        return
+      }
+
       if (typeof message?.id !== 'number') {
         return
       }
@@ -59,10 +80,18 @@ class WebViewRpc implements RpcClient {
       this.host.postMessage({ jsonrpc: '2.0', id, method, params })
     })
   }
+
+  onNotification(listener: (notification: RpcNotification) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
 }
 
-/** 浏览器里开发用：数据是假的，但形状与真实响应一致。 */
+/** 浏览器里开发用：数据是假的，但形状与真实响应一致，写操作会有假的进度推送。 */
 class MockRpc implements RpcClient {
+  private readonly listeners = new Set<(notification: RpcNotification) => void>()
+  private selection: string[] = ['hd-alice-317de5f0']
+
   private readonly game: GameDefinition = {
     key: 're4',
     displayName: 'Resident Evil 4 Remake（示例）',
@@ -102,8 +131,53 @@ class MockRpc implements RpcClient {
     },
   ]
 
-  async call<T>(method: string): Promise<T> {
-    await new Promise((resolve) => setTimeout(resolve, 120))
+  onNotification(listener: (notification: RpcNotification) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private emit(method: string, params: Record<string, unknown>) {
+    for (const listener of this.listeners) {
+      listener({ method, params })
+    }
+  }
+
+  private delay(ms: number) {
+    return new Promise((resolve) => setTimeout(resolve, ms))
+  }
+
+  private async simulateJob(jobId: string, method: string) {
+    const stages =
+      method === 'mods.import'
+        ? [['extract', '解包'], ['analyze', '判定根目录'], ['commit', '写入库']]
+        : method === 'purge.run'
+          ? [['remove', '删除'], ['commit', '更新 manifest']]
+          : [['write', '写入'], ['write', '写入'], ['write', '写入'], ['commit', '写入 manifest']]
+
+    for (const [stage, label] of stages) {
+      await this.delay(350)
+      this.emit('job.progress', {
+        jobId,
+        operation: method.startsWith('purge') ? 'purge' : method.startsWith('deploy') ? 'deploy' : 'import',
+        stage,
+        current: 1,
+        total: stages.length,
+        message: label,
+      })
+    }
+
+    const result =
+      method === 'mods.import'
+        ? { id: 'mock-imported-0001', name: 'Mock Imported', files: 3 }
+        : method === 'purge.run'
+          ? { removed: 3, restored: 0, preserved: [] }
+          : { written: 3, removed: 0, restored: 0 }
+
+    this.emit('job.done', { jobId, result })
+  }
+
+  async call<T>(method: string, params?: Record<string, unknown>): Promise<T> {
+    await this.delay(80)
 
     switch (method) {
       case 'app.info':
@@ -119,11 +193,60 @@ class MockRpc implements RpcClient {
       case 'games.list':
         return [this.game] as T
       case 'mods.list':
-        return this.mods as T
+        return this.mods.map((mod) => ({
+          ...mod,
+          enabled: this.selection.includes(mod.id),
+          order: this.selection.indexOf(mod.id),
+        })) as T
+      case 'selection.get':
+        return { gameKey: 're4', modIds: this.selection } as T
+      case 'mods.enable': {
+        const modId = String(params?.modId)
+        if (params?.enabled === false) {
+          this.selection = this.selection.filter((id) => id !== modId)
+        } else if (!this.selection.includes(modId)) {
+          this.selection = [...this.selection, modId]
+        }
+        return { modId, enabled: params?.enabled !== false } as T
+      }
+      case 'mods.move': {
+        const modId = String(params?.modId)
+        const index = this.selection.indexOf(modId)
+        const target = index + (params?.direction === 'down' ? 1 : -1)
+        if (index >= 0 && target >= 0 && target < this.selection.length) {
+          const next = [...this.selection]
+          ;[next[index], next[target]] = [next[target], next[index]]
+          this.selection = next
+          return { moved: true } as T
+        }
+        return { moved: false } as T
+      }
+      case 'file.pickArchive':
+        return 'C:\\fakepath\\demo-mod.zip' as T
+      case 'file.pickFolder':
+        return 'C:\\fakepath\\demo-mod' as T
+      case 'jobs.run': {
+        const jobId = `mock-${Date.now()}`
+        void this.simulateJob(jobId, String(params?.method))
+        return { jobId } as T
+      }
+      case 'plan.get':
+        return {
+          writes: this.selection.length
+            ? [{ path: 'natives/STM/alice.pfb.16', modId: this.selection[0], kind: 'Update' }]
+            : [],
+          removes: [],
+          restores: [],
+          conflicts: [],
+          problems: [],
+          notes: [],
+          isNoOp: false,
+          hasBlockers: false,
+        } as T
       case 'status.get':
         return {
           game: this.game,
-          enabledMods: 1,
+          enabledMods: this.selection.length,
           totalTracked: 3,
           missing: 0,
           modified: 1,

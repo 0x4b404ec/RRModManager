@@ -1,3 +1,4 @@
+using RRModManager.Core.Activities;
 using RRModManager.Core.Application;
 using RRModManager.Core.Games;
 using RRModManager.Core.Protocol;
@@ -7,12 +8,36 @@ namespace RRModManager.Core.Protocol;
 public sealed record AppIdentity(string Version, string Distribution);
 
 /// <summary>
-/// UI 能调的方法集合。目前只有只读方法；写操作会在 P2 加进来，
-/// 走同一套 dispatcher，并在宿主侧持有 DataRootLock。
+/// UI 能调的方法集合。读方法直接返回；写方法通过 <see cref="UseProgress"/> 取当前作用域的进度出口，
+/// 由宿主在执行时把 <see cref="ActivityNames"/> 事件转成通知。
 /// </summary>
-public static class RrmRpcService
+public sealed class RrmRpcService
 {
-    public static JsonRpcDispatcher Create(RrmSession session, AppIdentity identity)
+    private static readonly AsyncLocal<IProgress<OperationProgress>?> AmbientProgress = new();
+
+    private readonly RrmSession session;
+    private readonly AppIdentity identity;
+
+    public RrmRpcService(RrmSession session, AppIdentity identity)
+    {
+        this.session = session;
+        this.identity = identity;
+        Dispatcher = Build();
+    }
+
+    public JsonRpcDispatcher Dispatcher { get; }
+
+    /// <summary>在写操作执行期间设置进度出口；离开作用域自动还原（任务内独立）。</summary>
+    public static IDisposable UseProgress(IProgress<OperationProgress>? progress)
+    {
+        var previous = AmbientProgress.Value;
+        AmbientProgress.Value = progress;
+        return new ProgressScope(() => AmbientProgress.Value = previous);
+    }
+
+    private static IProgress<OperationProgress>? Progress => AmbientProgress.Value;
+
+    private JsonRpcDispatcher Build()
     {
         var dispatcher = new JsonRpcDispatcher();
 
@@ -35,9 +60,12 @@ public static class RrmRpcService
         dispatcher.On("mods.list", parameters =>
         {
             var gameKey = RpcParams.GetString(parameters, "gameKey");
-            var enabled = gameKey is null
-                ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                : new HashSet<string>(session.Selections.Get(gameKey).ModIds, StringComparer.OrdinalIgnoreCase);
+            var selection = gameKey is null ? new List<string>() : session.Selections.Get(gameKey).ModIds;
+            var enabled = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (var index = 0; index < selection.Count; index++)
+            {
+                enabled[selection[index]] = index;
+            }
 
             return session.Library.List().Select(mod => new
             {
@@ -51,8 +79,15 @@ public static class RrmRpcService
                 Files = mod.Files,
                 Warnings = mod.Warnings,
                 Nexus = mod.Nexus,
-                Enabled = enabled.Contains(mod.Id),
+                Enabled = enabled.ContainsKey(mod.Id),
+                Order = enabled.TryGetValue(mod.Id, out var order) ? order : -1,
             });
+        });
+
+        dispatcher.On("selection.get", parameters => new
+        {
+            GameKey = RpcParams.RequireString(parameters, "gameKey"),
+            ModIds = session.Selections.Get(RpcParams.RequireString(parameters, "gameKey")).ModIds,
         });
 
         dispatcher.On("status.get", parameters =>
@@ -60,7 +95,10 @@ public static class RrmRpcService
 
         dispatcher.On("plan.get", parameters =>
         {
-            var plan = session.Plan(RpcParams.RequireString(parameters, "gameKey"));
+            var plan = session.Plan(
+                RpcParams.RequireString(parameters, "gameKey"),
+                RpcParams.GetBool(parameters, "allowOverwrite") ?? false);
+
             return new
             {
                 Writes = plan.Writes.Select(w => new { w.Path, w.ModId, Kind = w.Kind.ToString() }),
@@ -71,9 +109,97 @@ public static class RrmRpcService
                 plan.Notes,
                 plan.IsNoOp,
                 plan.HasBlockers,
+                plan.ManifestChanged,
+            };
+        });
+
+        dispatcher.On("mods.import", parameters =>
+        {
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
+            var path = RpcParams.RequireString(parameters, "path");
+            var result = session.Import(path, gameKey, progress: Progress);
+
+            return new
+            {
+                result.Mod.Id,
+                result.Mod.Name,
+                result.Mod.Version,
+                Files = result.Mod.Files.Count,
+                result.AlreadyStaged,
+                Warnings = result.Mod.Warnings,
+            };
+        });
+
+        dispatcher.On("mods.enable", parameters =>
+        {
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
+            var modId = session.ResolveModId(RpcParams.RequireString(parameters, "modId"));
+            var enabled = RpcParams.GetBool(parameters, "enabled") ?? true;
+
+            if (enabled)
+            {
+                session.Selections.Enable(gameKey, modId);
+            }
+            else
+            {
+                session.Selections.Disable(gameKey, modId);
+            }
+
+            return new { modId, enabled };
+        });
+
+        dispatcher.On("mods.move", parameters =>
+        {
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
+            var modId = session.ResolveModId(RpcParams.RequireString(parameters, "modId"));
+            var direction = RpcParams.GetString(parameters, "direction") ?? "up";
+            var offset = direction.Equals("down", StringComparison.OrdinalIgnoreCase) ? 1 : -1;
+
+            return new { moved = session.Selections.Move(gameKey, modId, offset) };
+        });
+
+        dispatcher.On("deploy.run", parameters =>
+        {
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
+            var allowOverwrite = RpcParams.GetBool(parameters, "allowOverwrite") ?? false;
+            var result = session.Deploy(gameKey, allowOverwrite, Progress);
+
+            return new
+            {
+                result.TransactionId,
+                result.Written,
+                result.Removed,
+                result.Restored,
+                result.BackedUp,
+                result.Preserved,
+            };
+        });
+
+        dispatcher.On("purge.run", parameters =>
+        {
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
+            var result = session.Purge(gameKey, Progress);
+
+            return new
+            {
+                result.TransactionId,
+                result.Removed,
+                result.Restored,
+                result.Preserved,
             };
         });
 
         return dispatcher;
+    }
+
+    private sealed class ProgressScope(Action dispose) : IDisposable
+    {
+        private Action? dispose = dispose;
+
+        public void Dispose()
+        {
+            dispose?.Invoke();
+            dispose = null;
+        }
     }
 }
