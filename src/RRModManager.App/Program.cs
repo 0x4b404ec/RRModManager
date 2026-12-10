@@ -52,6 +52,7 @@ internal static class Program
         var selfTest = args.Any(arg => arg.Equals("--self-test", StringComparison.OrdinalIgnoreCase));
         var selfTestJob = args.Any(arg => arg.Equals("--self-test-job", StringComparison.OrdinalIgnoreCase));
         var selfTestUpdate = args.Any(arg => arg.Equals("--self-test-update", StringComparison.OrdinalIgnoreCase));
+        var selfTestDownload = args.Any(arg => arg.Equals("--self-test-download", StringComparison.OrdinalIgnoreCase));
         var route = ReadOption(args, "--route");
 
         DataRootLock? writeLock = null;
@@ -62,11 +63,12 @@ internal static class Program
 
             using var form = new MainForm(
                 dataRoot,
-                selfTest || selfTestJob || selfTestUpdate,
+                selfTest || selfTestJob || selfTestUpdate || selfTestDownload,
                 route,
                 selfTestJob,
                 selfTestUpdate,
-                nxmLink);
+                nxmLink,
+                selfTestDownload);
 
             singleInstance.MessageReceived += link => form.BeginInvoke(() => form.HandleNexusLink(link));
 

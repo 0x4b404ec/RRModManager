@@ -72,7 +72,18 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
         try
         {
             progress?.Report(new OperationProgress(ActivityNames.Download, "download", null, null, fileName));
-            await client.DownloadAsync(url, downloadPath, cancellationToken).ConfigureAwait(false);
+
+            // 把下载字节数折成同一套 OperationProgress，界面/CLI 都能显示百分比。
+            var byteProgress = progress is null
+                ? null
+                : new Progress<(long Received, long? Total)>(value => progress.Report(new OperationProgress(
+                    ActivityNames.Download,
+                    "download",
+                    (int)Math.Min(value.Received, int.MaxValue),
+                    value.Total is { } total ? (int)Math.Min(total, int.MaxValue) : null,
+                    fileName)));
+
+            await client.DownloadAsync(url, downloadPath, byteProgress, cancellationToken).ConfigureAwait(false);
 
             var imported = session.Import(downloadPath, gameKey, progress: progress);
             var annotated = session.AnnotateNexusSource(imported.Mod.Id, new NexusSource

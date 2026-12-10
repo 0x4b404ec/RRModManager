@@ -7,8 +7,23 @@ const props = defineProps<{
   games: GameDefinition[]
   presets: PresetInfo[]
   icons: Record<string, string>
+  download: { label: string; received: number; total: number | null } | null
+  version: string | null
   context: string
 }>()
+
+const percent = computed(() => {
+  const item = props.download
+  if (!item) {
+    return 0
+  }
+
+  if (!item.total) {
+    return 0
+  }
+
+  return Math.min(100, Math.round((item.received / item.total) * 100))
+})
 const emit = defineEmits<{
   (event: 'select', value: string): void
   (event: 'registerPreset', presetId: string): void
@@ -88,12 +103,21 @@ function hue(key: string) {
       </span>
     </button>
 
-    <button
-      class="mt-1 flex size-11 items-center justify-center rounded-lg text-muted-foreground/50"
-      title="添加其它游戏（用命令行 --preset）"
-      disabled
-    >
-      <Plus class="size-5" />
-    </button>
+    <!-- 底部：下载进度 + 版本号 -->
+    <div class="mt-auto w-full px-1.5 pb-1">
+      <div v-if="download" data-rrm-download class="mb-2 rounded-md border border-border/60 bg-card/70 p-1.5">
+        <div class="mb-1 truncate text-[10px] text-muted-foreground" :title="download.label">
+          {{ download.label }}
+        </div>
+        <div class="h-1 overflow-hidden rounded-full bg-border">
+          <div class="h-full rounded-full bg-primary transition-all" :style="{ width: `${percent}%` }" />
+        </div>
+        <div class="mt-0.5 text-right text-[10px] text-muted-foreground">
+          {{ download.total ? `${percent}%` : '连接中…' }}
+        </div>
+      </div>
+
+      <div data-rrm-rail-version class="text-center text-[10px] text-muted-foreground/70">{{ version ? `v${version}` : '' }}</div>
+    </div>
   </nav>
 </template>

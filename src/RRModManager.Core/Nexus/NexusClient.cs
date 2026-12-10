@@ -196,7 +196,11 @@ public sealed class NexusClient
     }
 
     /// <summary>签名地址是 CDN，不带 apikey 头，避免把凭据发给第三方域。</summary>
-    public async Task<string> DownloadAsync(string url, string destination, CancellationToken cancellationToken = default)
+    public async Task<string> DownloadAsync(
+        string url,
+        string destination,
+        IProgress<(long Received, long? Total)>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.ParseAdd($"{ApplicationName}/{applicationVersion}");
@@ -210,16 +214,33 @@ public sealed class NexusClient
             throw MapError(response.StatusCode, await SafeBodyAsync(response, cancellationToken).ConfigureAwait(false));
         }
 
+        var total = response.Content.Headers.ContentLength;
         Io.Fs.EnsureDirectory(Path.GetDirectoryName(destination)!);
         var temp = destination + ".tmp";
+        long received = 0;
+        long lastReported = 0;
 
         await using (var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
         await using (var output = new FileStream(
             Io.Fs.Long(temp), FileMode.Create, FileAccess.Write, FileShare.None, 128 * 1024))
         {
-            await input.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
+            var buffer = new byte[128 * 1024];
+            int read;
+            while ((read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                received += read;
+
+                // 每 256KB 推一次，避免每 128KB 一条消息把 UI 刷爆。
+                if (progress is not null && received - lastReported >= 256 * 1024)
+                {
+                    lastReported = received;
+                    progress.Report((received, total));
+                }
+            }
         }
 
+        progress?.Report((received, total));
         Io.Fs.Move(temp, destination, overwrite: true);
         return destination;
     }

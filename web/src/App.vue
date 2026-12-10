@@ -16,10 +16,23 @@ const page = ref('overview')
 const games = ref<GameDefinition[]>([])
 const presets = ref<PresetInfo[]>([])
 const icons = ref<Record<string, string>>({})
+const download = ref<{ label: string; received: number; total: number | null } | null>(null)
 const info = ref<AppInfo | null>(null)
 const error = ref<string | null>(null)
 
 onMounted(async () => {
+  rpc.onNotification((notification) => {
+    if (notification.method === 'download.progress') {
+      download.value = {
+        label: String(notification.params.label ?? '下载'),
+        received: Number(notification.params.received ?? 0),
+        total: notification.params.total == null ? null : Number(notification.params.total),
+      }
+    } else if (notification.method === 'download.done') {
+      download.value = null
+    }
+  })
+
   try {
     info.value = await rpc.call<AppInfo>('app.info')
     await reloadGames()
@@ -109,6 +122,8 @@ function onDragStrip(event: MouseEvent) {
         :games="games"
         :presets="presets"
         :icons="icons"
+        :download="download"
+        :version="info?.version ?? null"
         :context="context"
         @select="selectContext"
         @register-preset="registerPreset"

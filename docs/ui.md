@@ -25,7 +25,7 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 
 ## 导航
 
-- 左栏：Home + 已注册游戏（图标取自游戏目录里最大的 exe，取不到则退回首字母色块）+ 预置未注册游戏（虚线 + `+`）。
+- 左栏：Home + 已注册游戏（图标取自游戏目录里最大的 exe，取不到则退回首字母色块）+ 预置未注册游戏（虚线 + `+`）；底部显示下载进度与当前版本号。
 - 二级栏：Home 下「概览 / 游戏 / 设置」，进游戏后「mod 库 / 部署状态」。
 - 深链接：`#/home/overview`、`#/home/games`、`#/home/settings`、`#/game/<key>/mods`、`#/game/<key>/status`；宿主 `--route /game/re4/mods` 可直接打开。
 

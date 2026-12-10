@@ -1,12 +1,15 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using RRModManager.Core;
+using RRModManager.Core.Activities;
 using RRModManager.Core.Application;
 using RRModManager.Core.Games;
 using RRModManager.Core.Nexus;
 using RRModManager.Core.Protocol;
+using RRModManager.Core.Serialization;
 
 namespace RRModManager.App;
 
@@ -22,6 +25,7 @@ internal sealed class MainForm : Form
     private readonly bool selfTest;
     private readonly bool selfTestJob;
     private readonly bool selfTestUpdate;
+    private readonly bool selfTestDownload;
     private readonly string? route;
     private readonly string? selfTestGame;
     private readonly string? pendingLink;
@@ -36,12 +40,14 @@ internal sealed class MainForm : Form
         string? route = null,
         bool selfTestJob = false,
         bool selfTestUpdate = false,
-        string? pendingLink = null)
+        string? pendingLink = null,
+        bool selfTestDownload = false)
     {
         this.dataRoot = dataRoot;
         this.selfTest = selfTest;
         this.selfTestJob = selfTestJob;
         this.selfTestUpdate = selfTestUpdate;
+        this.selfTestDownload = selfTestDownload;
         this.route = route;
         this.pendingLink = pendingLink;
         selfTestGame = ParseGameKey(route);
@@ -214,8 +220,81 @@ internal sealed class MainForm : Form
         }
     }
 
-    private void HandlePendingLink()
+    /// <summary>验证"左栏下载进度"链路：宿主推一条假进度，页面上必须出现进度条。</summary>
+    private async Task RunDownloadNotificationSelfTestAsync()
     {
+        PostDownloadProgress("selftest.zip", new OperationProgress(
+            ActivityNames.Download, "download", 2 * 1024 * 1024, 4 * 1024 * 1024, "selftest.zip"));
+
+        await Task.Delay(600);
+
+        var present = await webView.ExecuteScriptAsync(
+            "document.querySelector('[data-rrm-download]') !== null");
+        var text = await webView.ExecuteScriptAsync(
+            "(document.querySelector('[data-rrm-download]')?.textContent || '').trim()");
+
+        PostDownloadFinished("selftest.zip", ok: true);
+        Log($"download-ui present={present} text={text}");
+        ExitCode = present == "true" && text.Contains("50", StringComparison.Ordinal) ? 0 : 1;
+        Close();
+    }
+
+    /// <summary>把后台下载进度推给页面：左栏底部显示进度条与文件名。</summary>
+    private void PostDownloadProgress(string label, OperationProgress progress)
+    {
+        var core = webView.CoreWebView2;
+        if (core is null)
+        {
+            return;
+        }
+
+        var message = JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0",
+            method = "download.progress",
+            @params = new
+            {
+                label = progress.Message is { Length: > 0 } name ? name : label,
+                received = progress.Current ?? 0,
+                total = progress.Total,
+            },
+        }, JsonIo.Compact);
+
+        try
+        {
+            core.PostWebMessageAsJson(message);
+        }
+        catch (InvalidOperationException)
+        {
+            // 窗口正在关闭。
+        }
+    }
+
+    private void PostDownloadFinished(string label, bool ok)
+    {
+        var core = webView.CoreWebView2;
+        if (core is null)
+        {
+            return;
+        }
+
+        var message = JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0",
+            method = "download.done",
+            @params = new { label, ok },
+        }, JsonIo.Compact);
+
+        try
+        {
+            core.PostWebMessageAsJson(message);
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    private void HandlePendingLink()    {
         if (pendingLink is null || linkHandled)
         {
             return;
@@ -256,7 +335,13 @@ internal sealed class MainForm : Form
                 link.Expires);
 
             var installer = new NexusInstaller(client, session!, Path.Combine(dataRoot, "tmp", "nexus"));
-            var result = await installer.InstallAsync(game.Key, link.ModId, link.FileId, enable: true);
+            var result = await installer.InstallAsync(
+                game.Key,
+                link.ModId,
+                link.FileId,
+                enable: true,
+                progress: new PageProgress(this, $"Mod {link.ModId}"));
+            PostDownloadFinished($"Mod {link.ModId}", true);
 
             if (webView.CoreWebView2 is not null)
             {
@@ -276,11 +361,23 @@ internal sealed class MainForm : Form
         }
         catch (Exception ex)
         {
+            PostDownloadFinished($"Mod {link.ModId}", false);
             MessageBox.Show(this, "下载失败：" + ex.Message, "Nexus 下载", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
             UseWaitCursor = false;
+        }
+    }
+
+    private sealed class PageProgress(MainForm form, string label) : IProgress<OperationProgress>
+    {
+        public void Report(OperationProgress value)
+        {
+            if (value.Operation == ActivityNames.Download && value.Stage == "download")
+            {
+                form.PostDownloadProgress(label, value);
+            }
         }
     }
 
@@ -480,7 +577,7 @@ internal sealed class MainForm : Form
     /// </summary>
     private async Task CompleteSelfTestAsync()
     {
-        if (!selfTest && !selfTestJob && !selfTestUpdate)
+        if (!selfTest && !selfTestJob && !selfTestUpdate && !selfTestDownload)
         {
             return;
         }
@@ -505,6 +602,12 @@ internal sealed class MainForm : Form
                     return;
                 }
 
+                if (selfTestDownload)
+                {
+                    await RunDownloadNotificationSelfTestAsync();
+                    return;
+                }
+
                 if (selfTestJob)
                 {
                     await RunJobSelfTestAsync();
@@ -515,7 +618,9 @@ internal sealed class MainForm : Form
                     "document.querySelector('[data-rrm-window-controls]') !== null");
                 var icons = await webView.ExecuteScriptAsync(
                     "document.querySelectorAll('img[data-rrm-game-icon]').length");
-                Log((controls == "true" ? "ready" : "window-controls-missing") + $" icons={icons}");
+                var version = await webView.ExecuteScriptAsync(
+                    "(document.querySelector('[data-rrm-rail-version]')?.textContent || '').trim()");
+                Log((controls == "true" ? "ready" : "window-controls-missing") + $" icons={icons} version={version}");
                 ExitCode = controls == "true" ? 0 : 1;
                 Close();
                 return;
