@@ -100,6 +100,14 @@ RRModManager.exe --self-test-update --root <目录>
 - 替换完成后页面显示「重启生效」，`window.restart` 起新进程并关闭当前窗口；新进程用 `--post-update-cleanup <安装目录>` 删掉 `*.old`。
 - 本地构建（`Distribution=ui-dev`）不能自更新，只会提示手动下载。
 
+## Nexus 链接（nxm://）
+
+- Nexus 的「Mod manager download」走 `nxm://<game>/mods/<modId>/files/<fileId>?key=…&expires=…`。
+- 设置页「Nexus 链接」开关写入 `HKCU\Software\Classes\nxm`（不需要管理员），命令是 `"<exe>" --nxm "%1"`；用 `--register-nxm` / `--unregister-nxm` 也能直接注册/注销。
+- 程序已在运行时：第二个进程只把链接通过命名管道转给现有窗口，自己退出，不会开第二个实例。
+- 收到链接：解析 → 找到 `NexusDomain` 匹配的已注册游戏 → 确认框 → 用链接里的 `key`/`expires`（免费账号）或已保存的 API key 下载 → 导入并加入启用集合 → 刷新 mod 库。
+- 没有 API key、没有对应域名、解析失败都会弹明确提示，不会静默失败。
+
 ## 已知限制
 
 - 计划预览目前只能看，不能勾选单条写入；冲突处理仍是"后者胜出 + 阻塞项阻止整单"。

@@ -1,8 +1,11 @@
 using System.Diagnostics;
-using System.Reflection;using Microsoft.Web.WebView2.Core;
+using System.Reflection;
+using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using RRModManager.Core;
 using RRModManager.Core.Application;
+using RRModManager.Core.Games;
+using RRModManager.Core.Nexus;
 using RRModManager.Core.Protocol;
 
 namespace RRModManager.App;
@@ -21,16 +24,26 @@ internal sealed class MainForm : Form
     private readonly bool selfTestUpdate;
     private readonly string? route;
     private readonly string? selfTestGame;
+    private readonly string? pendingLink;
+    private bool linkHandled;
     private readonly WebView2 webView;
     private readonly string? selfTestLogPath;
+    private RrmSession? session;
 
-    public MainForm(string dataRoot, bool selfTest, string? route = null, bool selfTestJob = false, bool selfTestUpdate = false)
+    public MainForm(
+        string dataRoot,
+        bool selfTest,
+        string? route = null,
+        bool selfTestJob = false,
+        bool selfTestUpdate = false,
+        string? pendingLink = null)
     {
         this.dataRoot = dataRoot;
         this.selfTest = selfTest;
         this.selfTestJob = selfTestJob;
         this.selfTestUpdate = selfTestUpdate;
         this.route = route;
+        this.pendingLink = pendingLink;
         selfTestGame = ParseGameKey(route);
         selfTestLogPath = selfTest || selfTestJob || selfTestUpdate ? Path.Combine(dataRoot, "ui-self-test.log") : null;
 
@@ -127,7 +140,6 @@ internal sealed class MainForm : Form
     }
 
     private static readonly Dictionary<string, string> IconCache = new(StringComparer.OrdinalIgnoreCase);
-
     /// <summary>
     /// 左栏图标：直接取游戏目录里最大那个 exe 的关联图标（RE 系与 UE 都适用）。
     /// 没有 exe 或取不到图标时返回空，页面会退回首字母色块。
@@ -148,6 +160,143 @@ internal sealed class MainForm : Form
 
             return icons;
         });
+    }
+
+    /// <summary>nxm:// 链接入口：解析 → 找已注册游戏 → 确认 → 下载导入并启用。</summary>
+    internal void HandleNexusLink(string url)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        if (!NexusLink.TryParse(url, out var link, out var error))
+        {
+            MessageBox.Show(this, error ?? "无法解析链接", "Nexus 链接", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        var game = session.Games.List().FirstOrDefault(game =>
+            !string.IsNullOrWhiteSpace(game.NexusDomain) &&
+            game.NexusDomain.Equals(link.GameDomain, StringComparison.OrdinalIgnoreCase));
+
+        if (game is null)
+        {
+            MessageBox.Show(
+                this,
+                $"还没有注册 Nexus 域名 '{link.GameDomain}' 的游戏。\r\n先用对应预设注册游戏目录。",
+                "Nexus 链接",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+
+        var filePart = link.FileId is null ? string.Empty : $"\r\n文件 id: {link.FileId}";
+        var confirm = MessageBox.Show(
+            this,
+            $"从 Nexus 下载 mod {link.ModId} 到「{game.DisplayName}」？{filePart}\r\n\r\n" +
+            "下载后会自动导入并加入启用集合；部署仍需在界面里确认。",
+            "Nexus 下载",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+
+        if (confirm == DialogResult.Yes)
+        {
+            _ = InstallFromLinkAsync(game, link);
+        }
+    }
+
+    private void HandlePendingLink()
+    {
+        if (pendingLink is null || linkHandled)
+        {
+            return;
+        }
+
+        linkHandled = true;
+        HandleNexusLink(pendingLink);
+    }
+
+    private async Task InstallFromLinkAsync(GameDefinition game, NexusLink link)
+    {
+        UseWaitCursor = true;
+        try
+        {
+            var apiKey = new NexusCredentialStore(dataRoot).Load();
+            if (string.IsNullOrWhiteSpace(apiKey))
+            {
+                MessageBox.Show(
+                    this,
+                    "还没有保存 Nexus API key。\r\n命令行执行：rrm nexus key <api-key>",
+                    "Nexus 下载",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            var client = new NexusClient(
+                new HttpClient { Timeout = TimeSpan.FromMinutes(10) },
+                apiKey,
+                ReadVersion(),
+                link.Key,
+                link.Expires);
+
+            var installer = new NexusInstaller(client, session!, Path.Combine(dataRoot, "tmp", "nexus"));
+            var result = await installer.InstallAsync(game.Key, link.ModId, link.FileId, enable: true);
+
+            if (webView.CoreWebView2 is not null)
+            {
+                await webView.ExecuteScriptAsync("window.dispatchEvent(new CustomEvent('rrm:changed'))");
+            }
+
+            MessageBox.Show(
+                this,
+                $"已导入 {result.Mod.Name}（{result.Mod.Files.Count} 个文件），并加入启用集合。\r\n到 mod 库确认后点部署。",
+                "Nexus 下载",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "下载失败：" + ex.Message, "Nexus 下载", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            UseWaitCursor = false;
+        }
+    }
+
+    /// <summary>nxm:// 的注册状态与开关（HKCU，随时可撤销）。</summary>
+    private static void RegisterProtocolHandlers(JsonRpcDispatcher dispatcher)
+    {
+        dispatcher
+            .On("protocol.status", _ => ProtocolStatus())
+            .On("protocol.set", parameters =>
+            {
+                var enabled = RpcParams.GetBool(parameters, "enabled") ?? false;
+                var executable = Environment.ProcessPath ?? Application.ExecutablePath;
+
+                if (enabled)
+                {
+                    ProtocolRegistration.Register(executable);
+                }
+                else
+                {
+                    ProtocolRegistration.Unregister();
+                }
+
+                return ProtocolStatus();
+            });
+    }
+
+    private static object ProtocolStatus()
+    {
+        var executable = Environment.ProcessPath ?? Application.ExecutablePath;
+        return new
+        {
+            registered = ProtocolRegistration.IsRegistered(),
+            command = ProtocolRegistration.CommandFor(executable),
+        };
     }
 
     private static string? TryReadGameIcon(string gameDirectory)
@@ -240,7 +389,7 @@ internal sealed class MainForm : Form
                 return;
             }
 
-            var session = new RrmSession(dataRoot);
+            var session = this.session = new RrmSession(dataRoot);
             var service = new RrmRpcService(session, new AppIdentity(
                 ReadVersion(),
                 ReadMetadata("Distribution") ?? "ui-dev",
@@ -253,6 +402,7 @@ internal sealed class MainForm : Form
             var jobs = new JobRunner(webView, dispatcher);
             dispatcher.On("jobs.run", jobs.Start);
             RegisterGameHandlers(session, dispatcher);
+            RegisterProtocolHandlers(dispatcher);
 
             // WebView2 的用户数据（缓存/Cookie）也放在数据目录里，保持便携、不写用户目录。
             var environment = await CoreWebView2Environment.CreateAsync(
@@ -276,7 +426,11 @@ internal sealed class MainForm : Form
                 }
             };
 
-            core.NavigationCompleted += async (_, _) => await CompleteSelfTestAsync();
+            core.NavigationCompleted += async (_, _) =>
+            {
+                await CompleteSelfTestAsync();
+                HandlePendingLink();
+            };
 
             core.Navigate($"http://{VirtualHost}/index.html{RouteHash()}");
             Log("navigating");

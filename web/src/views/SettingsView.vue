@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Settings, FolderTree, Info, Gamepad2, Plus, RefreshCw, Download, RotateCw } from '@lucide/vue'
+import { computed, onMounted, ref } from 'vue'
+import { Settings, FolderTree, Info, Gamepad2, Plus, RefreshCw, Download, RotateCw, Link2 } from '@lucide/vue'
 import { rpc, windowApi, openExternal } from '../rpc'
 import { runJob, type JobProgress } from '../jobs'
 import type { AppInfo, GameDefinition, PresetInfo } from '../types'
@@ -51,6 +51,35 @@ const updateError = ref<string | null>(null)
 const checking = ref(false)
 const updateJob = ref<JobProgress | null>(null)
 const appliedVersion = ref<string | null>(null)
+
+interface ProtocolStatus {
+  registered: boolean
+  command: string
+}
+
+const protocol = ref<ProtocolStatus | null>(null)
+const protocolBusy = ref(false)
+const protocolError = ref<string | null>(null)
+
+onMounted(async () => {
+  try {
+    protocol.value = await rpc.call<ProtocolStatus>('protocol.status')
+  } catch {
+    // 浏览器 Mock 或宿主未实现时保持空状态。
+  }
+})
+
+async function toggleProtocol() {
+  protocolBusy.value = true
+  protocolError.value = null
+  try {
+    protocol.value = await rpc.call<ProtocolStatus>('protocol.set', { enabled: !protocol.value?.registered })
+  } catch (caught) {
+    protocolError.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    protocolBusy.value = false
+  }
+}
 
 async function checkUpdate() {
   checking.value = true
@@ -219,6 +248,36 @@ async function togglePinned(preset: PresetInfo) {
           {{ updateJob.stage }}{{ updateJob.message ? ' · ' + updateJob.message : '' }}
         </p>
         <p v-if="updateError" class="mt-2 text-xs text-destructive">{{ updateError }}</p>
+      </div>
+
+      <div class="rounded-xl border border-border/70 bg-card/50 p-5">
+        <div class="mb-3 flex items-center gap-2 text-sm font-medium">
+          <Link2 class="size-4 text-muted-foreground" />
+          Nexus 链接
+          <span class="ml-auto text-xs" :class="protocol?.registered ? 'text-primary' : 'text-muted-foreground'">
+            {{ protocol?.registered ? '已注册 nxm://' : '未注册' }}
+          </span>
+        </div>
+
+        <p class="text-xs text-muted-foreground">
+          注册后，Nexus 的「Mod manager download」会直接拉起本程序；已经在运行时复用当前窗口，不会开第二个。
+        </p>
+
+        <div class="mt-3 flex items-center gap-3">
+          <input
+            type="checkbox"
+            class="size-4 accent-[var(--primary)]"
+            :checked="!!protocol?.registered"
+            :disabled="protocolBusy"
+            @change="toggleProtocol"
+          />
+          <span class="text-xs">接管 nxm://（写入当前用户注册表，可随时取消）</span>
+        </div>
+
+        <p v-if="protocol?.command" class="mt-2 break-all font-mono text-[11px] text-muted-foreground/80">
+          {{ protocol.command }}
+        </p>
+        <p v-if="protocolError" class="mt-2 text-xs text-destructive">{{ protocolError }}</p>
       </div>
 
       <div class="rounded-xl border border-border/70 bg-card/50 p-5">

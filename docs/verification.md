@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 141 个用例应通过，耗时约 3 秒。
+全部 151 个用例应通过，耗时约 3 秒。
 
 ## 覆盖范围
 
@@ -19,7 +19,7 @@ dotnet test
 | 计划 | `PlannerTests`：冲突裁决、外来文件阻塞/允许覆盖、收编、越界阻塞、缺失游戏目录 |
 | 预设 | `GamePresetsTests`：id/别名唯一、模式与受管路径合法、REFramework 环境提示、SF6 根目录 pak 与 Tekken 8 三件套端到端部署/卸载 |
 | 更新 | `UpdatesTests` / `UiUpdateTests`：semver 比较、CLI/UI 资产名映射、SHA256SUMS 解析、下载哈希校验、单文件替换与回滚、UI 整包解出（跳过 `data/`）、整目录替换与 `.old` 备份/清理、替换失败回滚 |
-| Nexus | `NexusTests`：DPAPI 凭据往返与篡改拒绝、搜索/文件/版本响应解析、免费下载键透传、401/403/429/404 映射、下载落盘、下载→导入→启用全链路 |
+| Nexus | `NexusTests` / `NexusLinkTests`：DPAPI 凭据往返与篡改拒绝、搜索/文件/版本响应解析、免费下载键透传、401/403/429/404 映射、下载落盘、下载→导入→启用全链路；nxm:// 链接解析（key/expires、无 key、缺 file 段、非法输入） |
 | 桌面桥 | `ProtocolTests`：JSON-RPC 成功/未知方法/应用错误带退出码/通知无响应/坏 JSON/参数透传；`app.info`、`games.list`、`mods.list` 启用标记与顺序、`mods.enable`/`mods.move`、`mods.import`→`deploy.run`→`purge.run` 全链路（含进度作用域）、阻塞项以错误返回 |
 | 并发与进度 | `ActivityAndLockTests`：同一数据根二次加锁被拒、不同根互不影响、持锁时写命令退出 3 而只读命令仍可用、部署/导入/卸载的进度事件与 stderr 输出 |
 | 执行 | `DeployTests`：**部署→卸载后目录树哈希逐字节复原**、覆盖后还原、幂等部署、第三方改动保护、崩溃回滚、哈希单调性 |

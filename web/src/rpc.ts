@@ -294,6 +294,12 @@ class MockRpc implements RpcClient {
         } as T
       case 'update.apply':
         return { updated: false, version: '0.2.0', filesWritten: 0, cleanupTarget: '' } as T
+      case 'protocol.status':
+      case 'protocol.set':
+        return {
+          registered: false,
+          command: '"C:\\Tools\\RRModManager\\RRModManager.exe" --nxm "%1"',
+        } as T
       default:
         throw new Error(`Mock 未实现方法: ${method}`)
     }
