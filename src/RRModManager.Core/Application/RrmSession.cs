@@ -101,7 +101,8 @@ public sealed class RrmSession
         IReadOnlyList<string>? managedPaths = null,
         string? presetId = null,
         bool? requiresReframework = null,
-        string? nexusDomain = null)
+        string? nexusDomain = null,
+        string? steamAppId = null)
     {
         if (!GameDefaults.IsValidKey(key))
         {
@@ -140,6 +141,7 @@ public sealed class RrmSession
             PresetId = presetId,
             RequiresReframework = requiresReframework ?? GameDefaults.RequiresReframework(mode),
             NexusDomain = nexusDomain,
+            SteamAppId = steamAppId,
         };
 
         Games.Save(definition);
@@ -160,7 +162,8 @@ public sealed class RrmSession
             preset.ManagedPaths,
             preset.Id,
             preset.RequiresReframework,
-            preset.NexusDomain);
+            preset.NexusDomain,
+            preset.SteamAppId);
     }
 
     public ImportResult Import(

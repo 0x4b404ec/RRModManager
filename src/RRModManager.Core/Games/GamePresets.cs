@@ -19,7 +19,10 @@ public sealed record GamePreset(
     IReadOnlyList<string> Aliases,
 
     /// <summary>Nexus Mods 的游戏域名（如 residentevil42023），用于 nexus 下载命令。</summary>
-    string? NexusDomain = null);
+    string? NexusDomain = null,
+
+    /// <summary>Steam AppID（已知游戏直接写死，省去扫描本地库；用于取商店头图当图标）。</summary>
+    string? SteamAppId = null);
 
 public static class GamePresets
 {
@@ -39,7 +42,7 @@ public static class GamePresets
             RequiresReframework: false,
             "pak 直接放游戏根目录；Fluffy 会自动改写 patch 序号，本工具按原名复制，遇到同名文件会阻塞。",
             ["streetfighter6", "street-fighter-6"],
-            NexusDomain: "streetfighter6"),
+            NexusDomain: "streetfighter6", SteamAppId: "1364780"),
 
         new GamePreset(
             "tekken8",
@@ -49,7 +52,7 @@ public static class GamePresets
             RequiresReframework: false,
             "UE5：.pak/.ucas/.utoc 三件套必须同目录；有的 mod 用 ~mods，两个位置都已放开。",
             ["tk8", "tekken-8"],
-            NexusDomain: "tekken8"),
+            NexusDomain: "tekken8", SteamAppId: "1778820"),
 
         new GamePreset(
             "re2",
@@ -59,7 +62,7 @@ public static class GamePresets
             RequiresReframework: true,
             "需要 REFramework 的 LooseFileLoader，否则 natives/ 里的文件不会被引擎读取。",
             ["re2r", "re2remake"],
-            NexusDomain: "residentevil22019"),
+            NexusDomain: "residentevil22019", SteamAppId: "883710"),
 
         new GamePreset(
             "re3",
@@ -69,7 +72,7 @@ public static class GamePresets
             RequiresReframework: true,
             "需要 REFramework 的 LooseFileLoader。",
             ["re3r", "re3remake"],
-            NexusDomain: "residentevil32020"),
+            NexusDomain: "residentevil32020", SteamAppId: "952060"),
 
         new GamePreset(
             "re4",
@@ -79,7 +82,7 @@ public static class GamePresets
             RequiresReframework: true,
             "需要 REFramework；改模通常同时带 reframework/ 下的插件目录。",
             ["re4r", "re4remake"],
-            NexusDomain: "residentevil42023"),
+            NexusDomain: "residentevil42023", SteamAppId: "2050650"),
 
         new GamePreset(
             "re8",
@@ -89,7 +92,7 @@ public static class GamePresets
             RequiresReframework: true,
             "需要 REFramework 的 LooseFileLoader。",
             ["village", "re8village"],
-            NexusDomain: "residentevilvillage"),
+            NexusDomain: "residentevilvillage", SteamAppId: "1196590"),
 
         new GamePreset(
             "re9",

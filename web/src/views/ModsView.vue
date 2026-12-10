@@ -67,6 +67,10 @@ function notifyChanged() {
   window.dispatchEvent(new CustomEvent('rrm:changed', { detail: { gameKey: props.gameKey } }))
 }
 
+function openModFolder(mod: StagedMod) {
+  void rpc.call('shell.openModFiles', { modId: mod.id })
+}
+
 async function toggle(mod: StagedMod) {
   try {
     await rpc.call('mods.enable', { gameKey: props.gameKey, modId: mod.id, enabled: !mod.enabled })
@@ -240,6 +244,7 @@ const progressFraction = computed(() => {
             <th class="px-3 py-2 font-medium">文件</th>
             <th class="px-3 py-2 font-medium">大小</th>
             <th class="w-24 px-3 py-2 font-medium">顺序</th>
+            <th class="w-16 px-3 py-2 font-medium">目录</th>
           </tr>
         </thead>
         <tbody>
@@ -276,6 +281,11 @@ const progressFraction = computed(() => {
                   <ArrowDown class="size-3.5" />
                 </button>
               </div>
+            </td>
+            <td class="px-3 py-2">
+              <button class="icon-button" title="打开 mod 文件所在文件夹" @click="openModFolder(mod)">
+                <FolderOpen class="size-3.5" />
+              </button>
             </td>
           </tr>
         </tbody>

@@ -104,4 +104,5 @@ export interface DownloadItem {
   error?: string | null
   note?: string | null
   version?: string | null
+  savedArchive?: string | null
 }

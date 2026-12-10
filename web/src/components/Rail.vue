@@ -95,16 +95,8 @@ function hue(key: string) {
       </span>
     </button>
 
-    <!-- 底部：设置 / 下载图标 / 版本号 -->
+    <!-- 底部：下载 / 设置 / 版本号 -->
     <div class="mt-auto flex w-full flex-col items-center px-1.5 pb-1">
-      <button
-        class="mb-1 flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        title="设置"
-        @click="emit('openSettings')"
-      >
-        <Settings class="size-5" />
-      </button>
-
       <button
         v-if="downloadActive"
         data-rrm-download-icon
@@ -124,6 +116,14 @@ function hue(key: string) {
       <div v-if="downloadActive && downloadPercent !== null" class="mb-1 text-center text-[10px] text-primary">
         {{ downloadPercent }}%
       </div>
+
+      <button
+        class="mb-1 flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        title="设置"
+        @click="emit('openSettings')"
+      >
+        <Settings class="size-5" />
+      </button>
 
       <div data-rrm-rail-version class="text-center text-[10px] text-muted-foreground/70">{{ version ? `v${version}` : '' }}</div>
     </div>

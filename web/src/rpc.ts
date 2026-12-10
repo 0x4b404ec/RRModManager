@@ -313,7 +313,14 @@ class MockRpc implements RpcClient {
       case 'downloads.list':
       case 'downloads.clear':
       case 'downloads.cancel':
+      case 'downloads.pause':
+      case 'downloads.resume':
         return { items: [] } as T
+      case 'shell.openPath':
+      case 'shell.openModFiles':
+      case 'shell.openDownloads':
+      case 'shell.openGameFolder':
+        return null as T
       case 'steam.detect':
         return { found: false, appId: null, name: null, hasIcon: false } as T
       default:

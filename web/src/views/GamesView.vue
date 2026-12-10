@@ -20,6 +20,14 @@ onMounted(async () => {
   }
 })
 
+function openGameFolder(game: GameDefinition) {
+  void rpc.call('shell.openGameFolder', { gameKey: game.key })
+}
+
+function openDownloads(game: GameDefinition) {
+  void rpc.call('shell.openDownloads', { gameKey: game.key })
+}
+
 /** 从游戏目录反查 Steam AppID，抓商店头图当左栏图标。 */
 async function detectSteam(game: GameDefinition) {
   steamBusy.value = game.key
@@ -29,7 +37,6 @@ async function detectSteam(game: GameDefinition) {
       'steam.detect',
       { gameKey: game.key },
     )
-
     if (!result.found) {
       steamNote.value = `没找到 ${game.displayName} 的 AppID（目录里没有 steam_appid.txt，Steam 库清单也没匹配到）`
       return
@@ -39,6 +46,7 @@ async function detectSteam(game: GameDefinition) {
       `AppID ${result.appId}` +
       (result.name ? ' · ' + result.name : '') +
       (result.hasIcon ? ' · 已获取商店头图' : ' · 头图下载失败（可能是网络），图标仍用 exe')
+
     await load()
     window.dispatchEvent(new CustomEvent('rrm:changed'))
   } catch (caught) {
@@ -88,6 +96,13 @@ async function detectSteam(game: GameDefinition) {
             @click="detectSteam(game)"
           >
             {{ steamBusy === game.key ? '识别中…' : '识别 Steam' }}
+          </button>
+
+          <button class="rounded border border-border px-2 py-0.5 text-xs hover:bg-accent" @click="openGameFolder(game)">
+            游戏目录
+          </button>
+          <button class="rounded border border-border px-2 py-0.5 text-xs hover:bg-accent" @click="openDownloads(game)">
+            下载目录
           </button>
         </div>
 

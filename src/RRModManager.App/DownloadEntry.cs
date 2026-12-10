@@ -11,6 +11,8 @@ internal sealed class DownloadEntry
     public string? Key { get; init; }
     public long? Expires { get; init; }
     public string Status { get; set; } = "queued";
+    public bool PauseRequested { get; set; }
+    public string? SavedArchive { get; set; }
     public long Received { get; set; }
     public long? Total { get; set; }
     public string? Error { get; set; }

@@ -11,7 +11,8 @@ public sealed record NexusInstallResult(
     bool Enabled,
     NexusModFile File,
     NexusFileVersion Version,
-    string? Warning = null);
+    string? Warning = null,
+    string? SavedArchivePath = null);
 
 /// <summary>
 /// Nexus 下载 → 本地 staging 的编排层。
@@ -93,7 +94,11 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
                 session.Selections.Enable(gameKey, annotated.Id);
             }
 
-            return new NexusInstallResult(annotated, imported.AlreadyStaged, enable, file, version, warning);
+            // 下载包按游戏归档，方便在界面里"打开文件夹"；失败路径仍由 finally 清掉。
+            var savedArchive = SaveArchive(archivePath, gameKey);
+
+            return new NexusInstallResult(
+                annotated, imported.AlreadyStaged, enable, file, version, warning, savedArchive);
         }
         finally
         {
@@ -116,6 +121,27 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
             (int)Math.Min(value.Received, int.MaxValue),
             value.Total is { } total ? (int)Math.Min(total, int.MaxValue) : null,
             fileName));
+    }
+
+    /// <summary>下载包按游戏归档到 &lt;数据根&gt;/downloads/&lt;gameKey&gt;/，重名自动加序号。</summary>
+    private string SaveArchive(string archivePath, string gameKey)
+    {
+        var directory = Path.Combine(session.DataRoot, "downloads", gameKey);
+        Fs.EnsureDirectory(directory);
+
+        var name = Path.GetFileName(archivePath);
+        var target = Path.Combine(directory, name);
+        var index = 1;
+
+        while (Fs.FileExists(target))
+        {
+            target = Path.Combine(
+                directory,
+                $"{Path.GetFileNameWithoutExtension(name)}-{index++}{Path.GetExtension(name)}");
+        }
+
+        Fs.Move(archivePath, target, overwrite: false);
+        return target;
     }
 
     /// <summary>

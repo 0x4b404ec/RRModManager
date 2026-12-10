@@ -72,9 +72,66 @@ internal sealed class MainForm : Form
         DoubleBuffered = true;
 
         webView = new WebView2 { Dock = DockStyle.Fill };
+        splash = BuildSplash();
         Controls.Add(webView);
+        Controls.Add(splash);
+        splash.BringToFront();
         Load += async (_, _) => await OnLoadedAsync();
         HandleCreated += (_, _) => WindowChrome.Apply(this);
+    }
+
+    private readonly Panel splash;
+
+    /// <summary>启动时 WebView2 要几百毫秒到几秒才出画，先盖一层带进度条的启动页，避免白屏。</summary>
+    private static Panel BuildSplash()
+    {
+        var panel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(17, 17, 19) };
+
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 5,
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
+
+        var title = new Label
+        {
+            Text = "RRModManager",
+            ForeColor = Color.FromArgb(235, 235, 240),
+            Font = new Font("Segoe UI", 18f, FontStyle.Bold),
+            Anchor = AnchorStyles.None,
+            AutoSize = true,
+        };
+
+        var tip = new Label
+        {
+            Text = "正在启动…",
+            ForeColor = Color.FromArgb(150, 150, 160),
+            Font = new Font("Segoe UI", 9f),
+            Anchor = AnchorStyles.None,
+            AutoSize = true,
+            Margin = new Padding(3, 6, 3, 10),
+        };
+
+        var bar = new ProgressBar
+        {
+            Style = ProgressBarStyle.Marquee,
+            MarqueeAnimationSpeed = 25,
+            Width = 220,
+            Height = 6,
+            Anchor = AnchorStyles.None,
+        };
+
+        layout.Controls.Add(title, 0, 1);
+        layout.Controls.Add(tip, 0, 2);
+        layout.Controls.Add(bar, 0, 3);
+        panel.Controls.Add(layout);
+        return panel;
     }
 
     public int ExitCode { get; private set; }
@@ -185,7 +242,9 @@ internal sealed class MainForm : Form
         dispatcher.On("steam.detect", parameters =>
         {
             var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
-            var appId = SteamAppLocator.DetectAppId(game.GameDirectory, SteamRoot());
+            var appId = SteamAppLocator.DetectAppId(game.GameDirectory, SteamRoot())
+                        ?? game.SteamAppId
+                        ?? GamePresets.Find(game.PresetId ?? string.Empty)?.SteamAppId;
 
             if (string.IsNullOrWhiteSpace(appId))
             {
@@ -237,23 +296,35 @@ internal sealed class MainForm : Form
         }
 
         var changed = false;
-        foreach (var game in session.Games.List().Where(game => string.IsNullOrWhiteSpace(game.SteamAppId)))
+        foreach (var game in session.Games.List())
         {
-            var appId = SteamAppLocator.DetectAppId(game.GameDirectory, SteamRoot());
+            var appId = game.SteamAppId;
+
             if (string.IsNullOrWhiteSpace(appId))
+            {
+                appId = SteamAppLocator.DetectAppId(game.GameDirectory, SteamRoot())
+                        ?? GamePresets.Find(game.PresetId ?? string.Empty)?.SteamAppId;
+
+                if (string.IsNullOrWhiteSpace(appId))
+                {
+                    continue;
+                }
+
+                game.SteamAppId = appId;
+                session.Games.Save(game);
+                changed = true;
+            }
+
+            var cache = SteamHeaderCachePath(session.DataRoot, appId);
+            if (Fs.FileExists(cache))
             {
                 continue;
             }
-
-            game.SteamAppId = appId;
-            session.Games.Save(game);
-            changed = true;
 
             try
             {
                 using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
                 var info = await new SteamAppInfoClient(http).FetchAsync(appId).ConfigureAwait(false);
-                var cache = SteamHeaderCachePath(session.DataRoot, appId);
 
                 if (info?.HeaderImageUrl is { Length: > 0 } header)
                 {
@@ -460,6 +531,7 @@ internal sealed class MainForm : Form
                     entry.Version = result.Version.Version;
                     entry.Note = result.Warning;
                     entry.Received = entry.Total ?? entry.Received;
+                    entry.SavedArchive = result.SavedArchivePath;
 
                     if (webView.CoreWebView2 is not null)
                     {
@@ -468,9 +540,17 @@ internal sealed class MainForm : Form
                 }
                 catch (OperationCanceledException)
                 {
-                    entry.Status = "cancelled";
-                    entry.Error = "已取消并清理未完成的文件";
-                    CleanupPartialDownloads();
+                    if (entry.PauseRequested)
+                    {
+                        entry.Status = "paused";
+                        entry.Error = null;
+                    }
+                    else
+                    {
+                        entry.Status = "cancelled";
+                        entry.Error = "已取消并清理未完成的文件";
+                        CleanupPartialDownloads();
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -481,6 +561,7 @@ internal sealed class MainForm : Form
                 {
                     downloadTokens.Remove(entry.Id);
                     cancellation.Dispose();
+                    entry.PauseRequested = false;
                 }
 
                 PostDownloadsState();
@@ -540,12 +621,111 @@ internal sealed class MainForm : Form
         entry.Error,
         entry.Note,
         entry.Version,
+        entry.SavedArchive,
     }).ToArray();
+
+    /// <summary>在资源管理器里打开数据目录/游戏目录下的路径（只允许这两个范围）。</summary>
+    private void RegisterShellHandlers(RrmSession session, JsonRpcDispatcher dispatcher)
+    {
+        bool Allowed(string fullPath) =>
+            fullPath.StartsWith(Path.GetFullPath(session.DataRoot), StringComparison.OrdinalIgnoreCase) ||
+            session.Games.List().Any(game =>
+                fullPath.StartsWith(Path.GetFullPath(game.GameDirectory), StringComparison.OrdinalIgnoreCase));
+
+        void Reveal(string path)
+        {
+            var full = Path.GetFullPath(path);
+            if (!Allowed(full))
+            {
+                throw new UsageException("只允许打开数据目录或游戏目录下的路径");
+            }
+
+            if (Fs.DirectoryExists(full))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{full}\"") { UseShellExecute = false });
+            }
+            else if (Fs.FileExists(full))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{full}\"") { UseShellExecute = false });
+            }
+        }
+
+        dispatcher
+            .On("shell.openPath", parameters =>
+            {
+                Reveal(RpcParams.RequireString(parameters, "path"));
+                return null;
+            })
+            .On("shell.openModFiles", parameters =>
+            {
+                var modId = session.ResolveModId(RpcParams.RequireString(parameters, "modId"));
+                Reveal(session.Library.FilesDirectory(modId));
+                return null;
+            })
+            .On("shell.openDownloads", parameters =>
+            {
+                var gameKey = RpcParams.GetString(parameters, "gameKey");
+                var path = string.IsNullOrWhiteSpace(gameKey)
+                    ? Path.Combine(session.DataRoot, "downloads")
+                    : Path.Combine(session.DataRoot, "downloads", gameKey);
+
+                Dir2Create(path);
+                Reveal(path);
+                return null;
+            })
+            .On("shell.openGameFolder", parameters =>
+            {
+                Reveal(session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey")).GameDirectory);
+                return null;
+            });
+    }
+
+    private static void Dir2Create(string path)
+    {
+        if (!Fs.DirectoryExists(path))
+        {
+            Fs.EnsureDirectory(path);
+        }
+    }
 
     private void RegisterDownloadHandlers(JsonRpcDispatcher dispatcher)
     {
         dispatcher
             .On("downloads.list", _ => new { items = DownloadsDto() })
+            .On("downloads.pause", parameters =>
+            {
+                var id = RpcParams.RequireString(parameters, "id");
+                var entry = downloads.FirstOrDefault(item => item.Id == id);
+                if (entry is not null)
+                {
+                    entry.PauseRequested = true;
+                    if (entry.Status == "running" && downloadTokens.TryGetValue(id, out var token))
+                    {
+                        token.Cancel();
+                    }
+                    else if (entry.Status == "queued")
+                    {
+                        entry.Status = "paused";
+                    }
+                }
+
+                PostDownloadsState();
+                return new { items = DownloadsDto() };
+            })
+            .On("downloads.resume", parameters =>
+            {
+                var id = RpcParams.RequireString(parameters, "id");
+                var entry = downloads.FirstOrDefault(item => item.Id == id);
+                if (entry is not null && entry.Status is "paused" or "cancelled" or "failed")
+                {
+                    entry.Status = "queued";
+                    entry.Error = null;
+                    PostDownloadsState();
+                    _ = PumpDownloadsAsync();
+                }
+
+                return new { items = DownloadsDto() };
+            })
             .On("downloads.cancel", parameters =>
             {
                 var id = RpcParams.RequireString(parameters, "id");
@@ -696,6 +876,23 @@ internal sealed class MainForm : Form
         };
 
         trayIcon.DoubleClick += (_, _) => RestoreFromTray();
+        trayIcon.MouseClick += (_, args) =>
+        {
+            if (args.Button != MouseButtons.Left)
+            {
+                return;
+            }
+
+            // 点击托盘图标 = 显示/隐藏切换：在前台就收起，否则叫回来。
+            if (Visible && WindowState == FormWindowState.Normal && (ContainsFocus || Form.ActiveForm == this))
+            {
+                Hide();
+            }
+            else
+            {
+                RestoreFromTray();
+            }
+        };
     }
 
     private void RestoreFromTray()
@@ -894,6 +1091,7 @@ internal sealed class MainForm : Form
             RegisterProtocolHandlers(dispatcher, session.DataRoot);
             RegisterTrayHandlers(dispatcher);
             RegisterDownloadHandlers(dispatcher);
+            RegisterShellHandlers(session, dispatcher);
 
             // WebView2 的用户数据（缓存/Cookie）也放在数据目录里，保持便携、不写用户目录。
             var environment = await CoreWebView2Environment.CreateAsync(
@@ -919,6 +1117,7 @@ internal sealed class MainForm : Form
 
             core.NavigationCompleted += async (_, _) =>
             {
+                splash.Visible = false;
                 await CompleteSelfTestAsync();
                 HandlePendingLink();
             };

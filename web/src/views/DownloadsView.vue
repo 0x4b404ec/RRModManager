@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ListChecks, Trash2, Loader2, CheckCircle2, AlertCircle, Clock } from '@lucide/vue'
+import { ListChecks, Trash2, Loader2, CheckCircle2, AlertCircle, Clock, Pause, Play, X, FolderOpen } from '@lucide/vue'
 import { rpc } from '../rpc'
 import type { DownloadItem } from '../types'
 
@@ -39,14 +39,33 @@ function statusText(item: DownloadItem) {
       return item.version ? `已完成 v${item.version}` : '已完成'
     case 'cancelled':
       return '已取消'
+    case 'paused':
+      return '已暂停'
     default:
       return '失败'
   }
 }
 
+async function pause(item: DownloadItem) {
+  await rpc.call('downloads.pause', { id: item.id })
+  emit('changed')
+}
+
+async function resume(item: DownloadItem) {
+  await rpc.call('downloads.resume', { id: item.id })
+  emit('changed')
+}
+
 async function cancel(item: DownloadItem) {
   await rpc.call('downloads.cancel', { id: item.id })
   emit('changed')
+}
+
+function openFolder(item: DownloadItem) {
+  if (!item.savedArchive) return
+  const index = Math.max(item.savedArchive.lastIndexOf('\\'), item.savedArchive.lastIndexOf('/'))
+  const directory = index > 0 ? item.savedArchive.slice(0, index) : item.savedArchive
+  void rpc.call('shell.openPath', { path: directory })
 }
 
 async function clearFinished() {
@@ -90,14 +109,41 @@ async function clearFinished() {
 
           <span class="truncate text-sm font-medium">{{ item.label }}</span>
           <span class="ml-auto text-xs text-muted-foreground">{{ statusText(item) }}</span>
-          <button
-            v-if="item.status === 'running' || item.status === 'queued'"
-            class="rounded border border-border px-2 py-0.5 text-[11px] hover:bg-accent"
-            title="停止并清理未完成的文件"
-            @click="cancel(item)"
-          >
-            取消
-          </button>
+
+          <div class="ml-2 flex items-center gap-1">
+            <button
+              v-if="item.status === 'running'"
+              class="icon-action"
+              title="暂停（保留已下载部分，可续传）"
+              @click="pause(item)"
+            >
+              <Pause class="size-3.5" />
+            </button>
+            <button
+              v-if="item.status === 'paused' || item.status === 'failed' || item.status === 'cancelled'"
+              class="icon-action"
+              title="继续 / 重试"
+              @click="resume(item)"
+            >
+              <Play class="size-3.5" />
+            </button>
+            <button
+              v-if="item.status === 'done' && item.savedArchive"
+              class="icon-action"
+              title="打开下载所在文件夹"
+              @click="openFolder(item)"
+            >
+              <FolderOpen class="size-3.5" />
+            </button>
+            <button
+              v-if="item.status === 'running' || item.status === 'queued'"
+              class="icon-action text-destructive"
+              title="取消并清理未完成的文件"
+              @click="cancel(item)"
+            >
+              <X class="size-3.5" />
+            </button>
+          </div>
         </div>
 
         <div v-if="item.status === 'running'" class="mt-2">
@@ -119,3 +165,20 @@ async function clearFinished() {
     </div>
   </section>
 </template>
+
+<style scoped>
+.icon-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 0.25rem;
+  color: var(--muted-foreground);
+}
+
+.icon-action:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+</style>

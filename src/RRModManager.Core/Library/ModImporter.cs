@@ -173,6 +173,16 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
             return;
         }
 
+        if (ignored.Count == files.Count)
+        {
+            // 受管路径完全没命中（例如 pak 被放在子目录里）：不要直接判死，
+            // 保留全部文件并在部署计划里暴露越界问题，让用户决定是改路径还是放弃。
+            warnings.Add(
+                "压缩包内的文件都不在受管路径内，已保留全部文件；" +
+                "部署前请确认目标路径，或用 rrm game add 扩大 --managed");
+            return;
+        }
+
         // mod 里常带 README / 截图 / 说明文件：落在受管路径外的不入库，避免部署时整单被阻塞。
         warnings.Add(
             $"忽略 {ignored.Count} 个受管路径之外的文件（首个：{ignored[0].Path}）；" +
