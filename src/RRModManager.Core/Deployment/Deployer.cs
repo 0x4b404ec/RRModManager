@@ -1,3 +1,4 @@
+using RRModManager.Core.Activities;
 using RRModManager.Core.Games;
 using RRModManager.Core.Io;
 using RRModManager.Core.Planning;
@@ -27,7 +28,11 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
 {
     public bool HasPendingTransaction(string gameKey) => journals.Exists(gameKey);
 
-    public DeployResult Execute(GameDefinition game, DeployPlan plan)
+    public DeployResult Execute(
+        GameDefinition game,
+        DeployPlan plan,
+        IProgress<OperationProgress>? progress = null,
+        string operation = ActivityNames.Deploy)
     {
         var gameKey = game.Key;
 
@@ -52,8 +57,11 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
 
         try
         {
-            foreach (var backup in plan.Backups)
+            for (var index = 0; index < plan.Backups.Count; index++)
             {
+                var backup = plan.Backups[index];
+                progress?.Report(new OperationProgress(operation, "backup", index + 1, plan.Backups.Count, backup.Path));
+
                 journals.Append(gameKey, new JournalRecord
                 {
                     Tx = tx,
@@ -70,8 +78,11 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
                 }
             }
 
-            foreach (var write in plan.Writes)
+            for (var index = 0; index < plan.Writes.Count; index++)
             {
+                var write = plan.Writes[index];
+                progress?.Report(new OperationProgress(operation, "write", index + 1, plan.Writes.Count, write.Path));
+
                 journals.Append(gameKey, new JournalRecord
                 {
                     Tx = tx,
@@ -97,8 +108,11 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
                 written++;
             }
 
-            foreach (var remove in plan.Removes)
+            for (var index = 0; index < plan.Removes.Count; index++)
             {
+                var remove = plan.Removes[index];
+                progress?.Report(new OperationProgress(operation, "remove", index + 1, plan.Removes.Count, remove.Path));
+
                 if (!Fs.FileExists(remove.TargetFullPath))
                 {
                     continue;
@@ -127,8 +141,11 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
                 removed++;
             }
 
-            foreach (var restore in plan.Restores)
+            for (var index = 0; index < plan.Restores.Count; index++)
             {
+                var restore = plan.Restores[index];
+                progress?.Report(new OperationProgress(operation, "restore", index + 1, plan.Restores.Count, restore.Path));
+
                 var previousSha = Fs.FileExists(restore.TargetFullPath)
                     ? Hashing.Sha256File(restore.TargetFullPath)
                     : null;
@@ -146,6 +163,7 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
                 restored++;
             }
 
+            progress?.Report(new OperationProgress(operation, "commit", 1, 1, "写入 manifest"));
             CommitManifest(game, tx, plan);
 
             journals.Clear(gameKey);

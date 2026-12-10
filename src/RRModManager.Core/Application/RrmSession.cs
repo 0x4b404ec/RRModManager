@@ -1,3 +1,4 @@
+using RRModManager.Core.Activities;
 using RRModManager.Core.Deployment;
 using RRModManager.Core.Games;
 using RRModManager.Core.Io;
@@ -143,7 +144,11 @@ public sealed class RrmSession
         return definition;
     }
 
-    public ImportResult Import(string sourcePath, string gameKey, string? displayName = null)
+    public ImportResult Import(
+        string sourcePath,
+        string gameKey,
+        string? displayName = null,
+        IProgress<OperationProgress>? progress = null)
     {
         var game = Games.GetRequired(gameKey);
         var protectedRoots = game.ManagedPaths
@@ -151,8 +156,11 @@ public sealed class RrmSession
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        return Importer.Import(new ImportRequest(sourcePath, displayName), protectedRoots, game.ManagedPaths);
+        return Importer.Import(new ImportRequest(sourcePath, displayName), protectedRoots, game.ManagedPaths, progress);
     }
+
+    /// <summary>写操作的独占锁；GUI 会持有整个进程生命周期，CLI 只在单条命令期间持有。</summary>
+    public State.DataRootLock AcquireWriteLock(TimeSpan? timeout = null) => State.DataRootLock.Acquire(DataRoot, timeout);
 
     /// <summary>把 Nexus 来源信息补到已导入的 mod 元数据上（导入本身不关心来源）。</summary>
     public StagedMod AnnotateNexusSource(string modId, NexusSource source)
@@ -170,7 +178,10 @@ public sealed class RrmSession
         return planner.Build(Selections.Get(gameKey).ModIds, Manifests.Read(gameKey), allowOverwrite);
     }
 
-    public DeployResult Deploy(string gameKey, bool allowOverwrite = false)
+    public DeployResult Deploy(
+        string gameKey,
+        bool allowOverwrite = false,
+        IProgress<OperationProgress>? progress = null)
     {
         var game = Games.GetRequired(gameKey);
         var plan = Plan(gameKey, allowOverwrite);
@@ -186,10 +197,10 @@ public sealed class RrmSession
             return new DeployResult("(no-op)", 0, 0, 0, 0, [], plan);
         }
 
-        return Deployer.Execute(game, plan);
+        return Deployer.Execute(game, plan, progress, ActivityNames.Deploy);
     }
 
-    public DeployResult Purge(string gameKey)
+    public DeployResult Purge(string gameKey, IProgress<OperationProgress>? progress = null)
     {
         var game = Games.GetRequired(gameKey);
         var manifest = Manifests.Read(gameKey)
@@ -197,7 +208,7 @@ public sealed class RrmSession
 
         var planner = new DeployPlanner(Library, game);
         var plan = planner.BuildPurge(manifest);
-        return Deployer.Execute(game, plan);
+        return Deployer.Execute(game, plan, progress, ActivityNames.Purge);
     }
 
     public RecoverResult Recover(string gameKey)

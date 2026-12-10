@@ -1,3 +1,4 @@
+using RRModManager.Core.Activities;
 using RRModManager.Core.Archives;
 using RRModManager.Core.Io;
 using RRModManager.Core.Library;
@@ -22,6 +23,7 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
         string modId,
         string? fileId = null,
         bool enable = true,
+        IProgress<OperationProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         var game = session.Games.GetRequired(gameKey);
@@ -40,6 +42,8 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
         }
 
         var file = SelectFile(files, fileId);
+        progress?.Report(new OperationProgress(ActivityNames.Download, "resolve", null, null, file.Name));
+
         var versions = await client.GetVersionsAsync(file.Id, cancellationToken).ConfigureAwait(false);
         var version = SelectVersion(versions)
             ?? throw new RrmException($"Nexus mod {modId} 的文件 '{file.Name}' 没有可用版本");
@@ -53,9 +57,10 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
 
         try
         {
+            progress?.Report(new OperationProgress(ActivityNames.Download, "download", null, null, fileName));
             await client.DownloadAsync(url, downloadPath, cancellationToken).ConfigureAwait(false);
 
-            var imported = session.Import(downloadPath, gameKey);
+            var imported = session.Import(downloadPath, gameKey, progress: progress);
             var annotated = session.AnnotateNexusSource(imported.Mod.Id, new NexusSource
             {
                 GameDomain = domain,

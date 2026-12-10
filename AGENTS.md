@@ -38,12 +38,13 @@ Cli/           参数解析 + 输出 + 退出码，不含业务判断
 6. **staging 不可变**：`library/<modId>/files/` 只读语义，重新导入生成新 id。
 7. **受管路径两种形态**：目录前缀（`natives`）与单层通配（`*.pak`，不跨 `/`）。新增受管路径必须能被 `PathNormalizer.TryNormalizeManagedPattern` 通过，否则注册时就报错。
 8. **凭据不进日志**：Nexus API key 只经 `NexusCredentialStore`（DPAPI）读写，任何命令都不得打印 key、写到异常消息或落进 manifest。
+9. **写命令持锁**：任何会改 `manifest/journal/selection/library` 的命令必须先 `DataRootLock.Acquire`；只读命令不加锁。长操作通过 `IProgress<OperationProgress>` 上报，CLI 写 stderr、GUI 走 JSON-RPC，不另造一套进度类型。
 
 ## 命令
 
 ```powershell
 dotnet build
-dotnet test          # 全部 111 个用例必须通过
+dotnet test          # 全部 118 个用例必须通过
 dotnet run --project src/RRModManager.Cli -- --root .\local-data --help
 ```
 

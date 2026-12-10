@@ -70,6 +70,8 @@ rrm game add sf6 --dir "D:\Steam\steamapps\common\Street Fighter 6" --preset sf6
 - **不改过的文件不删**：卸载时磁盘内容与 manifest 记录不符（用户或其它工具改过），该文件保留并报告。
 - **空目录**：卸载后空目录保留，无害。
 - **崩溃**：任何中断都会留下 `state/<game>/journal.jsonl`，`status` 会提示，`recover` 按日志逆序回滚并恢复旧 manifest。
+- **并发**：写命令（注册/导入/启用/部署/卸载/回滚/Nexus 安装/更新）会独占数据目录；另一个进程正在写时，写命令返回退出码 `3` 并提示关闭对方，只读命令（`list`/`plan`/`status`/`nexus search`）不受影响。
+- **进度**：导入、部署、卸载、Nexus 下载会往 **stderr** 打 `[deploy/write] 12/34 path` 这样的进度行；stdout 只放结果与 `--json`。
 
 ## 数据目录
 

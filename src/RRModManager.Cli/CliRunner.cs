@@ -1,4 +1,5 @@
 using RRModManager.Core;
+using RRModManager.Core.Activities;
 using RRModManager.Core.Application;
 using RRModManager.Core.Archives;
 using RRModManager.Core.Deployment;
@@ -50,7 +51,13 @@ public static class CliRunner
         {
             var root = parsed.Value("root");
             var session = new RrmSession(root);
-            return Dispatch(session, parsed, stdout, json);
+
+            // 写命令独占数据目录；GUI 常驻时会一直持锁，CLI 写命令会明确报"被占用"。
+            using var writeLock = IsMutatingCommand(parsed)
+                ? session.AcquireWriteLock(TimeSpan.FromSeconds(2))
+                : null;
+
+            return Dispatch(session, parsed, stdout, json, new StderrProgress(stderr));
         }
         catch (RrmException ex)
         {
@@ -65,7 +72,12 @@ public static class CliRunner
         }
     }
 
-    private static int Dispatch(RrmSession session, ParsedArgs parsed, TextWriter stdout, bool json)
+    private static int Dispatch(
+        RrmSession session,
+        ParsedArgs parsed,
+        TextWriter stdout,
+        bool json,
+        IProgress<OperationProgress> progress)
     {
         var command = parsed.Positionals[0];
         var rest = parsed.Positionals.Skip(1).ToList();
@@ -75,7 +87,7 @@ public static class CliRunner
             case "game":
                 return GameCommand(session, rest, parsed, stdout, json);
             case "import":
-                return ImportCommand(session, rest, parsed, stdout, json);
+                return ImportCommand(session, rest, parsed, stdout, json, progress);
             case "list":
                 return ListCommand(session, parsed, stdout, json);
             case "enable":
@@ -85,9 +97,9 @@ public static class CliRunner
             case "plan":
                 return PlanCommand(session, parsed, stdout, json);
             case "deploy":
-                return DeployCommand(session, parsed, stdout, json);
+                return DeployCommand(session, parsed, stdout, json, progress);
             case "purge":
-                return PurgeCommand(session, parsed, stdout, json);
+                return PurgeCommand(session, parsed, stdout, json, progress);
             case "status":
                 return StatusCommand(session, parsed, stdout, json);
             case "recover":
@@ -97,10 +109,27 @@ public static class CliRunner
             case "update":
                 return UpdateCommand(session, parsed, stdout, json);
             case "nexus":
-                return NexusCommand(session, rest, parsed, stdout, json);
+                return NexusCommand(session, rest, parsed, stdout, json, progress);
             default:
                 throw new UsageException($"未知命令: {command}\n\n{HelpText}");
         }
+    }
+
+    /// <summary>写操作才需要独占锁；读操作（list/plan/status/search）不阻塞。</summary>
+    private static bool IsMutatingCommand(ParsedArgs parsed)
+    {
+        var command = parsed.Positionals[0];
+        var sub = parsed.Positionals.Count > 1 ? parsed.Positionals[1] : null;
+
+        return command switch
+        {
+            "game" => sub == "add",
+            "import" or "enable" or "disable" or "purge" or "recover" => true,
+            "deploy" => !parsed.Has("dry-run"),
+            "nexus" => sub is "key" or "install",
+            "update" => !parsed.Has("check"),
+            _ => false,
+        };
     }
 
     private static int GameCommand(RrmSession session, List<string> rest, ParsedArgs parsed, TextWriter stdout, bool json)
@@ -219,11 +248,17 @@ public static class CliRunner
         return 0;
     }
 
-    private static int ImportCommand(RrmSession session, List<string> rest, ParsedArgs parsed, TextWriter stdout, bool json)
+    private static int ImportCommand(
+        RrmSession session,
+        List<string> rest,
+        ParsedArgs parsed,
+        TextWriter stdout,
+        bool json,
+        IProgress<OperationProgress> progress)
     {
         var source = rest.FirstOrDefault() ?? throw new UsageException("用法: rrm import <压缩包|目录> --game <key>");
         var gameKey = parsed.Require("game");
-        var result = session.Import(source, gameKey, parsed.Value("name"));
+        var result = session.Import(source, gameKey, parsed.Value("name"), progress);
 
         if (json)
         {
@@ -348,7 +383,12 @@ public static class CliRunner
         return plan.HasBlockers ? 3 : 0;
     }
 
-    private static int DeployCommand(RrmSession session, ParsedArgs parsed, TextWriter stdout, bool json)
+    private static int DeployCommand(
+        RrmSession session,
+        ParsedArgs parsed,
+        TextWriter stdout,
+        bool json,
+        IProgress<OperationProgress> progress)
     {
         var gameKey = parsed.Require("game");
 
@@ -360,7 +400,7 @@ public static class CliRunner
             return preview.HasBlockers ? 3 : 0;
         }
 
-        var result = session.Deploy(gameKey, parsed.Has("allow-overwrite"));
+        var result = session.Deploy(gameKey, parsed.Has("allow-overwrite"), progress);
 
         if (result.TransactionId == "(no-op)")
         {
@@ -402,9 +442,14 @@ public static class CliRunner
         return 0;
     }
 
-    private static int PurgeCommand(RrmSession session, ParsedArgs parsed, TextWriter stdout, bool json)
+    private static int PurgeCommand(
+        RrmSession session,
+        ParsedArgs parsed,
+        TextWriter stdout,
+        bool json,
+        IProgress<OperationProgress> progress)
     {
-        var result = session.Purge(parsed.Require("game"));
+        var result = session.Purge(parsed.Require("game"), progress);
 
         if (json)
         {
@@ -615,7 +660,13 @@ public static class CliRunner
         }
     }
 
-    private static int NexusCommand(RrmSession session, List<string> rest, ParsedArgs parsed, TextWriter stdout, bool json)
+    private static int NexusCommand(
+        RrmSession session,
+        List<string> rest,
+        ParsedArgs parsed,
+        TextWriter stdout,
+        bool json,
+        IProgress<OperationProgress> progress)
     {
         var sub = rest.FirstOrDefault()?.ToLowerInvariant()
                   ?? throw new UsageException("用法: rrm nexus key|status|search|files|versions|install");
@@ -767,7 +818,7 @@ public static class CliRunner
                     Path.Combine(session.DataRoot, "tmp", "nexus"));
 
                 var result = installer
-                    .InstallAsync(gameKey, modId, parsed.Value("file"), enable: !parsed.Has("no-enable"))
+                    .InstallAsync(gameKey, modId, parsed.Value("file"), enable: !parsed.Has("no-enable"), progress: progress)
                     .GetAwaiter().GetResult();
 
                 if (json)

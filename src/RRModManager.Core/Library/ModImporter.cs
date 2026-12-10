@@ -1,3 +1,4 @@
+using RRModManager.Core.Activities;
 using RRModManager.Core.Archives;
 using RRModManager.Core.Io;
 using RRModManager.Core.Metadata;
@@ -20,7 +21,8 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
     public ImportResult Import(
         ImportRequest request,
         IReadOnlyCollection<string> protectedRootNames,
-        IReadOnlyCollection<string>? allowedPaths = null)
+        IReadOnlyCollection<string>? allowedPaths = null,
+        IProgress<OperationProgress>? progress = null)
     {
         var sourcePath = Path.GetFullPath(request.SourcePath);
 
@@ -50,6 +52,8 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
 
         try
         {
+            progress?.Report(new OperationProgress(ActivityNames.Import, "extract", null, null, sourceName));
+
             if (isDirectory)
             {
                 CopyDirectory(sourcePath, contentDirectory);
@@ -68,6 +72,8 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
             {
                 throw new RrmException("压缩包里没有可部署的文件");
             }
+
+            progress?.Report(new OperationProgress(ActivityNames.Import, "analyze", allFiles.Count, allFiles.Count, "判定根目录"));
 
             var detection = RootDetector.Detect(allFiles, sourceName, protectedRootNames, allowedPaths);
             warnings.AddRange(detection.Warnings);
@@ -103,6 +109,7 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
                 Warnings = warnings,
             };
 
+            progress?.Report(new OperationProgress(ActivityNames.Import, "commit", files.Count, files.Count, name));
             Commit(workspace, contentDirectory, detection.Root, mod);
             return new ImportResult(mod, AlreadyStaged: false);
         }
