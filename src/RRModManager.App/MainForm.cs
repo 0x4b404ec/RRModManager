@@ -184,9 +184,15 @@ internal sealed class MainForm : Form
 
         if (game is null)
         {
+            var supported = string.Join("、", GamePresets.All
+                .Select(preset => preset.NexusDomain)
+                .Where(domain => !string.IsNullOrWhiteSpace(domain)));
+
             MessageBox.Show(
                 this,
-                $"还没有注册 Nexus 域名 '{link.GameDomain}' 的游戏。\r\n先用对应预设注册游戏目录。",
+                $"还没有注册 Nexus 域名 '{link.GameDomain}' 的游戏。\r\n" +
+                $"当前支持：{supported}\r\n\r\n" +
+                "其它游戏请用浏览器手动下载压缩包，再执行 rrm import <压缩包> --game <key> 导入。",
                 "Nexus 链接",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
@@ -227,9 +233,15 @@ internal sealed class MainForm : Form
             var apiKey = new NexusCredentialStore(dataRoot).Load();
             if (string.IsNullOrWhiteSpace(apiKey))
             {
+                // 顺手把界面切到设置页，用户点一下就能去填 key。
+                if (webView.CoreWebView2 is not null)
+                {
+                    await webView.ExecuteScriptAsync("location.hash = '#/home/settings'");
+                }
+
                 MessageBox.Show(
                     this,
-                    "还没有保存 Nexus API key。\r\n命令行执行：rrm nexus key <api-key>",
+                    "还没有保存 Nexus API key。\r\n已帮你打开「设置 → Nexus 账号」，粘贴 key 保存后再点一次下载。",
                     "Nexus 下载",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);

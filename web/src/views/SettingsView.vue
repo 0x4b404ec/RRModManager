@@ -1,6 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Settings, FolderTree, Info, Gamepad2, Plus, RefreshCw, Download, RotateCw, Link2 } from '@lucide/vue'
+import {
+  Settings,
+  FolderTree,
+  Info,
+  Gamepad2,
+  Plus,
+  RefreshCw,
+  Download,
+  RotateCw,
+  Link2,
+  KeyRound,
+  ChevronDown,
+} from '@lucide/vue'
 import { rpc, windowApi, openExternal } from '../rpc'
 import { runJob, type JobProgress } from '../jobs'
 import type { AppInfo, GameDefinition, PresetInfo } from '../types'
@@ -12,6 +24,7 @@ const emit = defineEmits<{
 }>()
 
 const pinnedCount = computed(() => props.presets.filter((preset) => preset.pinned && !preset.registered).length)
+const supportedExpanded = ref(false)
 
 const repository = 'https://github.com/0x4b404ec/RRModManager'
 const links = [
@@ -35,6 +48,7 @@ const versionLine = computed(() => {
   return `版本 v${version}（${distribution}）${commit}`
 })
 
+// ---- 更新 ----
 interface UpdateCheck {
   current: string
   latest: string
@@ -51,35 +65,6 @@ const updateError = ref<string | null>(null)
 const checking = ref(false)
 const updateJob = ref<JobProgress | null>(null)
 const appliedVersion = ref<string | null>(null)
-
-interface ProtocolStatus {
-  registered: boolean
-  command: string
-}
-
-const protocol = ref<ProtocolStatus | null>(null)
-const protocolBusy = ref(false)
-const protocolError = ref<string | null>(null)
-
-onMounted(async () => {
-  try {
-    protocol.value = await rpc.call<ProtocolStatus>('protocol.status')
-  } catch {
-    // 浏览器 Mock 或宿主未实现时保持空状态。
-  }
-})
-
-async function toggleProtocol() {
-  protocolBusy.value = true
-  protocolError.value = null
-  try {
-    protocol.value = await rpc.call<ProtocolStatus>('protocol.set', { enabled: !protocol.value?.registered })
-  } catch (caught) {
-    protocolError.value = caught instanceof Error ? caught.message : String(caught)
-  } finally {
-    protocolBusy.value = false
-  }
-}
 
 async function checkUpdate() {
   checking.value = true
@@ -110,6 +95,88 @@ async function applyUpdate() {
   }
 }
 
+// ---- Nexus 账号 ----
+const nexusKey = ref('')
+const nexusHasKey = ref(false)
+const nexusBusy = ref(false)
+const nexusMessage = ref<string | null>(null)
+
+async function loadNexusStatus() {
+  try {
+    const status = await rpc.call<{ hasKey: boolean }>('nexus.status')
+    nexusHasKey.value = status.hasKey
+  } catch {
+    nexusHasKey.value = false
+  }
+}
+
+async function saveNexusKey() {
+  const key = nexusKey.value.trim()
+  if (!key) {
+    nexusMessage.value = '先粘贴 API key'
+    return
+  }
+
+  nexusBusy.value = true
+  nexusMessage.value = '正在校验…'
+  try {
+    const result = await rpc.call<{ hasKey: boolean; valid: boolean | null; message?: string | null }>(
+      'nexus.saveKey',
+      { apiKey: key },
+    )
+    nexusHasKey.value = result.hasKey
+    nexusKey.value = ''
+    nexusMessage.value = result.valid === true ? '已保存，key 校验通过' : `已保存，但校验失败：${result.message ?? '未知原因'}`
+  } catch (caught) {
+    nexusMessage.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    nexusBusy.value = false
+  }
+}
+
+async function clearNexusKey() {
+  nexusBusy.value = true
+  try {
+    await rpc.call('nexus.clearKey')
+    nexusHasKey.value = false
+    nexusMessage.value = '已删除本地保存的 key'
+  } finally {
+    nexusBusy.value = false
+  }
+}
+
+// ---- nxm:// ----
+interface ProtocolStatus {
+  registered: boolean
+  command: string
+}
+
+const protocol = ref<ProtocolStatus | null>(null)
+const protocolBusy = ref(false)
+const protocolError = ref<string | null>(null)
+
+onMounted(async () => {
+  try {
+    protocol.value = await rpc.call<ProtocolStatus>('protocol.status')
+  } catch {
+    // 浏览器 Mock 或宿主未实现时保持空状态。
+  }
+
+  await loadNexusStatus()
+})
+
+async function toggleProtocol() {
+  protocolBusy.value = true
+  protocolError.value = null
+  try {
+    protocol.value = await rpc.call<ProtocolStatus>('protocol.set', { enabled: !protocol.value?.registered })
+  } catch (caught) {
+    protocolError.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    protocolBusy.value = false
+  }
+}
+
 function gameFor(preset: PresetInfo) {
   return props.games.find((game) => game.presetId === preset.id) ?? null
 }
@@ -133,20 +200,30 @@ async function togglePinned(preset: PresetInfo) {
         </div>
         <div>
           <h1 class="text-xl font-semibold">设置</h1>
-          <p class="text-sm text-muted-foreground">支持的游戏可以在左栏预置，点一下就选目录添加。</p>
+          <p class="text-sm text-muted-foreground">支持的游戏、Nexus 账号与链接、关于与更新。</p>
         </div>
       </div>
     </header>
 
     <div class="flex-1 space-y-4 overflow-auto px-8 py-6">
+      <!-- 支持的游戏：可展开收起，避免把下面的设置挤到屏幕外 -->
       <div class="rounded-xl border border-border/70 bg-card/50">
-        <div class="flex items-center gap-2 border-b border-border/70 px-5 py-3">
+        <button
+          class="flex w-full items-center gap-2 px-5 py-3 text-left"
+          @click="supportedExpanded = !supportedExpanded"
+        >
           <Gamepad2 class="size-4 text-muted-foreground" />
           <span class="text-sm font-medium">支持的游戏</span>
-          <span class="text-xs text-muted-foreground">左栏当前预置 {{ pinnedCount }} 个</span>
-        </div>
+          <span class="text-xs text-muted-foreground">
+            {{ presets.length }} 个 · 左栏预置 {{ pinnedCount }} 个
+          </span>
+          <ChevronDown
+            class="ml-auto size-4 text-muted-foreground transition-transform"
+            :class="supportedExpanded ? 'rotate-180' : ''"
+          />
+        </button>
 
-        <div class="divide-y divide-border/60">
+        <div v-show="supportedExpanded" class="divide-y divide-border/60 border-t border-border/70">
           <div v-for="preset in presets" :key="preset.id" class="flex items-center gap-3 px-5 py-3">
             <div class="flex size-8 items-center justify-center rounded-md bg-muted text-xs font-semibold">
               {{ preset.displayName.slice(0, 1) }}
@@ -197,59 +274,49 @@ async function togglePinned(preset: PresetInfo) {
         </div>
       </div>
 
+      <!-- Nexus 账号 -->
       <div class="rounded-xl border border-border/70 bg-card/50 p-5">
         <div class="mb-3 flex items-center gap-2 text-sm font-medium">
-          <RefreshCw class="size-4 text-muted-foreground" />
-          更新
-          <span class="ml-auto text-xs text-muted-foreground">
-            当前 {{ info?.version ?? '—' }} · {{ update?.distribution ?? info?.distribution }}
+          <KeyRound class="size-4 text-muted-foreground" />
+          Nexus 账号
+          <span class="ml-auto text-xs" :class="nexusHasKey ? 'text-primary' : 'text-muted-foreground'">
+            {{ nexusHasKey ? '已保存 API key' : '未保存' }}
           </span>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2">
-          <button
-            class="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-40"
-            :disabled="checking || !!updateJob"
-            @click="checkUpdate"
-          >
-            <RefreshCw class="size-3.5" :class="checking ? 'animate-spin' : ''" />
-            {{ checking ? '检查中…' : '检查更新' }}
-          </button>
+        <p class="text-xs text-muted-foreground">
+          在 nexusmods.com 的账号设置里生成个人 API key。只保存在本机（DPAPI 加密），不会上传。
+        </p>
 
+        <div class="mt-3 flex items-center gap-2">
+          <input
+            v-model="nexusKey"
+            type="password"
+            :placeholder="nexusHasKey ? '已保存；粘贴新 key 可替换' : '粘贴 API key'"
+            class="w-80 rounded-md border border-border bg-background px-3 py-1.5 text-xs outline-none focus:ring-1 focus:ring-ring"
+            autocomplete="off"
+          />
           <button
-            v-if="update?.isNewer"
-            class="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-40"
-            :disabled="!update.canSelfUpdate || !!updateJob || !!appliedVersion"
-            @click="applyUpdate"
+            class="rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-40"
+            :disabled="nexusBusy"
+            @click="saveNexusKey"
           >
-            <Download class="size-3.5" />
-            {{ updateJob ? '更新中…' : `更新到 ${update.latest}` }}
+            保存并校验
           </button>
-
           <button
-            v-if="appliedVersion"
-            class="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground"
-            @click="windowApi.restart()"
+            v-if="nexusHasKey"
+            class="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-40"
+            :disabled="nexusBusy"
+            @click="clearNexusKey"
           >
-            <RotateCw class="size-3.5" />
-            重启生效
+            清除
           </button>
         </div>
 
-        <p v-if="update" class="mt-2 text-xs">
-          <span v-if="!update.isNewer" class="text-muted-foreground">已是最新版本。</span>
-          <span v-else-if="!update.canSelfUpdate" class="text-primary">
-            发现 {{ update.latest }}，但当前是本地构建（{{ update.distribution }}），无法自更新，请手动下载。
-          </span>
-          <span v-else class="text-muted-foreground">发现 {{ update.latest }}（{{ update.tagName }}）。</span>
-        </p>
-        <p v-if="appliedVersion" class="mt-1 text-xs text-primary">已替换为 {{ appliedVersion }}，重启后生效。</p>
-        <p v-if="updateJob" class="mt-2 text-xs text-muted-foreground">
-          {{ updateJob.stage }}{{ updateJob.message ? ' · ' + updateJob.message : '' }}
-        </p>
-        <p v-if="updateError" class="mt-2 text-xs text-destructive">{{ updateError }}</p>
+        <p v-if="nexusMessage" class="mt-2 text-xs text-muted-foreground">{{ nexusMessage }}</p>
       </div>
 
+      <!-- nxm:// 链接 -->
       <div class="rounded-xl border border-border/70 bg-card/50 p-5">
         <div class="mb-3 flex items-center gap-2 text-sm font-medium">
           <Link2 class="size-4 text-muted-foreground" />
@@ -280,6 +347,7 @@ async function togglePinned(preset: PresetInfo) {
         <p v-if="protocolError" class="mt-2 text-xs text-destructive">{{ protocolError }}</p>
       </div>
 
+      <!-- 关于（含更新） -->
       <div class="rounded-xl border border-border/70 bg-card/50 p-5">
         <div class="mb-3 flex items-center gap-2 text-sm font-medium">
           <Info class="size-4 text-muted-foreground" />
@@ -296,6 +364,49 @@ async function togglePinned(preset: PresetInfo) {
             <div class="text-xs text-muted-foreground">© 2026 RRModManager</div>
           </div>
         </div>
+
+        <div class="my-4 h-px bg-border/70" />
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            class="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-40"
+            :disabled="checking || !!updateJob"
+            @click="checkUpdate"
+          >
+            <RefreshCw class="size-3.5" :class="checking ? 'animate-spin' : ''" />
+            {{ checking ? '检查中…' : '检查更新' }}
+          </button>
+
+          <button
+            v-if="update?.isNewer"
+            class="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-40"
+            :disabled="!update.canSelfUpdate || !!updateJob || !!appliedVersion"
+            @click="applyUpdate"
+          >
+            <Download class="size-3.5" />
+            {{ updateJob ? '更新中…' : `更新到 ${update.latest}` }}
+          </button>
+
+          <button
+            v-if="appliedVersion"
+            class="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground"
+            @click="windowApi.restart()"
+          >
+            <RotateCw class="size-3.5" />
+            重启生效
+          </button>
+
+          <span v-if="update && !update.isNewer" class="text-xs text-muted-foreground">已是最新版本。</span>
+          <span v-else-if="update && !update.canSelfUpdate" class="text-xs text-primary">
+            发现 {{ update.latest }}，当前是本地构建，无法自更新。
+          </span>
+        </div>
+
+        <p v-if="updateJob" class="mt-2 text-xs text-muted-foreground">
+          {{ updateJob.stage }}{{ updateJob.message ? ' · ' + updateJob.message : '' }}
+        </p>
+        <p v-if="appliedVersion" class="mt-1 text-xs text-primary">已替换为 {{ appliedVersion }}，重启后生效。</p>
+        <p v-if="updateError" class="mt-2 text-xs text-destructive">{{ updateError }}</p>
 
         <div class="my-4 h-px bg-border/70" />
 
@@ -316,6 +427,7 @@ async function togglePinned(preset: PresetInfo) {
         </ul>
       </div>
 
+      <!-- 数据目录 -->
       <div class="rounded-xl border border-border/70 bg-card/50 p-5">
         <div class="mb-2 flex items-center gap-2 text-sm font-medium">
           <FolderTree class="size-4 text-muted-foreground" />

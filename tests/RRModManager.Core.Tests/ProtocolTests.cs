@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RRModManager.Core.Activities;
+using RRModManager.Core.Nexus;
 using RRModManager.Core.Protocol;
 
 namespace RRModManager.Core.Tests;
@@ -307,6 +308,32 @@ public class RrmRpcServiceTests
         using var repin = Call(dispatcher, "games.setPinned", """{"presetId":"re4","pinned":true}""");
         Assert.True(repin.RootElement.GetProperty("result").GetProperty("pinned").GetBoolean());
         Assert.Contains("re4", new Core.Application.RrmSession(env.DataRoot).UiSettings.Get().PinnedPresets);
+    }
+
+    [Fact]
+    public void NexusKeyStatusAndClearWorkWithoutNetwork()
+    {
+        using var env = new TestEnv();
+        var dispatcher = Create(env);
+
+        using (var empty = Call(dispatcher, "nexus.status"))
+        {
+            Assert.False(empty.RootElement.GetProperty("result").GetProperty("hasKey").GetBoolean());
+        }
+
+        new NexusCredentialStore(env.DataRoot).Save("test-key");
+
+        using (var saved = Call(dispatcher, "nexus.status"))
+        {
+            Assert.True(saved.RootElement.GetProperty("result").GetProperty("hasKey").GetBoolean());
+        }
+
+        using (var cleared = Call(dispatcher, "nexus.clearKey"))
+        {
+            Assert.False(cleared.RootElement.GetProperty("result").GetProperty("hasKey").GetBoolean());
+        }
+
+        Assert.False(new NexusCredentialStore(env.DataRoot).Exists);
     }
 
     private sealed class CollectingProgress(List<OperationProgress> sink) : IProgress<OperationProgress>

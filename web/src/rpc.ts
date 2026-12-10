@@ -300,6 +300,12 @@ class MockRpc implements RpcClient {
           registered: false,
           command: '"C:\\Tools\\RRModManager\\RRModManager.exe" --nxm "%1"',
         } as T
+      case 'nexus.status':
+        return { hasKey: false } as T
+      case 'nexus.saveKey':
+        return { hasKey: true, valid: true, message: null } as T
+      case 'nexus.clearKey':
+        return { hasKey: false, valid: null, message: null } as T
       default:
         throw new Error(`Mock 未实现方法: ${method}`)
     }

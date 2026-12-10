@@ -100,6 +100,13 @@ RRModManager.exe --self-test-update --root <目录>
 - 替换完成后页面显示「重启生效」，`window.restart` 起新进程并关闭当前窗口；新进程用 `--post-update-cleanup <安装目录>` 删掉 `*.old`。
 - 本地构建（`Distribution=ui-dev`）不能自更新，只会提示手动下载。
 
+## 设置页
+
+- 支持的游戏：默认收起，展开后可「选择目录」注册、或用开关控制是否预置到左栏。
+- Nexus 账号：粘贴 API key 保存并校验（本地 DPAPI 加密，只存本机），也可清除。
+- Nexus 链接：nxm:// 开关与当前注册命令。
+- 关于：应用信息、检查更新/更新/重启、文档与仓库链接、第三方组件。
+
 ## Nexus 链接（nxm://）
 
 - Nexus 的「Mod manager download」走 `nxm://<game>/mods/<modId>/files/<fileId>?key=…&expires=…`。

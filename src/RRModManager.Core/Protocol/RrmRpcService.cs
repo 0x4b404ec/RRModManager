@@ -1,6 +1,7 @@
 using RRModManager.Core.Activities;
 using RRModManager.Core.Application;
 using RRModManager.Core.Games;
+using RRModManager.Core.Nexus;
 using RRModManager.Core.Protocol;
 using RRModManager.Core.Updates;
 
@@ -232,6 +233,40 @@ public sealed class RrmRpcService
                 result.Restored,
                 result.Preserved,
             };
+        });
+
+        dispatcher.On("nexus.status", _ =>
+        {
+            var store = new NexusCredentialStore(session.DataRoot);
+            return new { hasKey = store.Exists };
+        });
+
+        dispatcher.On("nexus.saveKey", parameters =>
+        {
+            var apiKey = RpcParams.RequireString(parameters, "apiKey").Trim();
+            var store = new NexusCredentialStore(session.DataRoot);
+            store.Save(apiKey);
+
+            try
+            {
+                var client = new NexusClient(
+                    new HttpClient { Timeout = TimeSpan.FromSeconds(20) },
+                    apiKey,
+                    identity.Version);
+                client.VerifyAsync().GetAwaiter().GetResult();
+                return new { hasKey = true, valid = true, message = (string?)null };
+            }
+            catch (RrmException ex)
+            {
+                // 已保存但校验失败：保留 key（可能是网络问题），把原因交给界面。
+                return new { hasKey = true, valid = false, message = ex.Message };
+            }
+        });
+
+        dispatcher.On("nexus.clearKey", _ =>
+        {
+            new NexusCredentialStore(session.DataRoot).Delete();
+            return new { hasKey = false, valid = (bool?)null, message = (string?)null };
         });
 
         dispatcher.On("update.check", _ =>
