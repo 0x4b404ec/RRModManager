@@ -135,6 +135,14 @@ class MockRpc implements RpcClient {
           pendingTransaction: false,
           deployedAt: new Date().toISOString(),
         } satisfies StatusReport as T
+      case 'window.state':
+        return { maximized: false } as T
+      case 'window.minimize':
+      case 'window.close':
+      case 'window.drag':
+        return null as T
+      case 'window.toggleMaximize':
+        return { maximized: false } as T
       default:
         throw new Error(`Mock 未实现方法: ${method}`)
     }
@@ -145,3 +153,12 @@ export const rpc: RpcClient =
   typeof window !== 'undefined' && window.chrome?.webview
     ? new WebViewRpc(window.chrome.webview)
     : new MockRpc()
+
+/** 窗口控制是宿主能力，单独收口，业务代码不直接碰 window.chrome。 */
+export const windowApi = {
+  minimize: () => rpc.call<null>('window.minimize'),
+  toggleMaximize: () => rpc.call<{ maximized: boolean }>('window.toggleMaximize'),
+  close: () => rpc.call<null>('window.close'),
+  drag: () => rpc.call<null>('window.drag'),
+  state: () => rpc.call<{ maximized: boolean }>('window.state'),
+}

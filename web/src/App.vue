@@ -1,51 +1,95 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import TitleBar from './components/TitleBar.vue'
+import Rail from './components/Rail.vue'
 import Sidebar from './components/Sidebar.vue'
+import HomeView from './views/HomeView.vue'
 import GamesView from './views/GamesView.vue'
 import ModsView from './views/ModsView.vue'
 import StatusView from './views/StatusView.vue'
-import { rpc } from './rpc'
+import SettingsView from './views/SettingsView.vue'
+import { rpc, windowApi } from './rpc'
 import type { AppInfo, GameDefinition } from './types'
 
-const view = ref<'mods' | 'games' | 'status'>('mods')
+const context = ref('home')
+const page = ref('overview')
 const games = ref<GameDefinition[]>([])
-const selected = ref<string | null>(null)
 const info = ref<AppInfo | null>(null)
 const error = ref<string | null>(null)
+
+const currentGame = computed(() => games.value.find((game) => game.key === context.value) ?? null)
+const title = computed(() => (context.value === 'home' ? 'Home' : currentGame.value?.displayName ?? '游戏'))
 
 onMounted(async () => {
   try {
     info.value = await rpc.call<AppInfo>('app.info')
     games.value = await rpc.call<GameDefinition[]>('games.list')
-    selected.value = games.value[0]?.key ?? null
+    // 窗口控制是宿主能力：这里顺带验证宿主注册了 window.*，缺了就是装配错误。
+    await windowApi.state()
+    applyHash()
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
   } finally {
-    // 宿主 --self-test 依赖这两个标记判断桥是否通、首屏是否加载完。
+    // 宿主 --self-test 依赖这两个标记：桥是否通、首屏是否加载完。
     window.__rrmError = error.value
     window.__rrmReady = true
   }
 })
 
-function navigate(next: string) {
-  view.value = next as typeof view.value
+/** 深链接：宿主可用 --route /game/re4/mods 直接打开某个游戏页（也方便自动化截图）。 */
+function applyHash() {
+  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)
+
+  if (parts[0] === 'game' && parts[1]) {
+    const game = games.value.find((item) => item.key === parts[1])
+    if (game) {
+      context.value = game.key
+      page.value = parts[2] === 'status' ? 'status' : 'mods'
+      return
+    }
+  }
+
+  context.value = 'home'
+  page.value = parts[0] === 'home' && parts[1] ? parts[1] : 'overview'
+}
+
+watch([context, page], () => {
+  const next = context.value === 'home' ? `#/home/${page.value}` : `#/game/${context.value}/${page.value}`
+  if (location.hash !== next) {
+    history.replaceState(null, '', next)
+  }
+})
+
+function selectContext(key: string) {
+  context.value = key
+  page.value = key === 'home' ? 'overview' : 'mods'
 }
 </script>
 
 <template>
-  <div class="flex h-full">
-    <Sidebar :current="view" :games="games" :selected="selected" @navigate="navigate" @select="selected = $event" />
+  <div class="flex h-full flex-col overflow-hidden bg-background">
+    <TitleBar :title="title" :version="info?.version" />
 
-    <main class="flex min-w-0 flex-1 flex-col">
-      <div v-if="error" class="border-b border-destructive/40 bg-destructive/10 px-6 py-2 text-xs text-destructive">
-        连接宿主失败：{{ error }}
-      </div>
+    <div class="flex min-h-0 flex-1">
+      <Rail :games="games" :context="context" @select="selectContext" />
+      <Sidebar :games="games" :context="context" :page="page" @navigate="page = $event" />
 
-      <ModsView v-if="view === 'mods'" :game-key="selected" />
-      <GamesView v-else-if="view === 'games'" />
-      <StatusView v-else :game-key="selected" />
-    </main>
+      <main class="flex min-w-0 flex-1 flex-col">
+        <div v-if="error" class="border-b border-destructive/40 bg-destructive/10 px-6 py-2 text-xs text-destructive">
+          连接宿主失败：{{ error }}
+        </div>
 
-    <footer class="sr-only">{{ info?.version }}</footer>
+        <template v-if="context === 'home'">
+          <HomeView v-if="page === 'overview'" @select-game="selectContext" />
+          <GamesView v-else-if="page === 'games'" />
+          <SettingsView v-else :info="info" />
+        </template>
+
+        <template v-else>
+          <ModsView v-if="page === 'mods'" :key="context" :game-key="context" />
+          <StatusView v-else :key="context" :game-key="context" />
+        </template>
+      </main>
+    </div>
   </div>
 </template>

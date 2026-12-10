@@ -18,29 +18,93 @@ internal sealed class MainForm : Form
 
     private readonly string dataRoot;
     private readonly bool selfTest;
+    private readonly string? route;
     private readonly WebView2 webView;
     private readonly string? selfTestLogPath;
 
-    public MainForm(string dataRoot, bool selfTest)
+    public MainForm(string dataRoot, bool selfTest, string? route = null)
     {
         this.dataRoot = dataRoot;
         this.selfTest = selfTest;
+        this.route = route;
         selfTestLogPath = selfTest ? Path.Combine(dataRoot, "ui-self-test.log") : null;
 
         Text = "RRModManager";
+        FormBorderStyle = FormBorderStyle.None;
         Width = 1200;
         Height = 800;
         MinimumSize = new Size(900, 600);
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(20, 20, 20);
+        BackColor = Color.FromArgb(17, 17, 19);
         Icon = null;
+        DoubleBuffered = true;
 
         webView = new WebView2 { Dock = DockStyle.Fill };
         Controls.Add(webView);
         Load += async (_, _) => await OnLoadedAsync();
+        HandleCreated += (_, _) => WindowChrome.Apply(this);
     }
 
     public int ExitCode { get; private set; }
+
+    /// <summary>
+    /// 无边框 + WS_THICKFRAME：让 Win11 给圆角/阴影/贴边布局，同时保留四边缩放。
+    /// 标题栏由页面自己画，系统不会画出 caption。
+    /// </summary>
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var parameters = base.CreateParams;
+            parameters.Style |= 0x00040000; // WS_THICKFRAME
+            return parameters;
+        }
+    }
+
+    /// <summary>无边框时需要自己补四边缩放；其余消息交给默认处理。</summary>
+    protected override void WndProc(ref Message message)
+    {
+        if (WindowChrome.IsResizeMessage(message))
+        {
+            var hit = WindowChrome.HitTestFromLParam(this, message.LParam);
+            if (hit != 0)
+            {
+                message.Result = hit;
+                return;
+            }
+        }
+
+        base.WndProc(ref message);
+    }
+
+    /// <summary>注册窗口控制方法——属于宿主能力，不该塞进 Core 的 RPC 服务。</summary>
+    private void RegisterWindowHandlers(JsonRpcDispatcher dispatcher)
+    {
+        dispatcher
+            .On("window.minimize", _ =>
+            {
+                WindowState = FormWindowState.Minimized;
+                return null;
+            })
+            .On("window.toggleMaximize", _ =>
+            {
+                WindowState = WindowState == FormWindowState.Maximized
+                    ? FormWindowState.Normal
+                    : FormWindowState.Maximized;
+                return new { maximized = WindowState == FormWindowState.Maximized };
+            })
+            .On("window.close", _ =>
+            {
+                Close();
+                return null;
+            })
+            .On("window.drag", _ =>
+            {
+                WindowChrome.BeginDrag(this);
+                return null;
+            })
+            .On("window.state", _ => new { maximized = WindowState == FormWindowState.Maximized });
+    }
 
     private async Task OnLoadedAsync()
     {
@@ -57,6 +121,7 @@ internal sealed class MainForm : Form
             var dispatcher = RrmRpcService.Create(session, new AppIdentity(
                 ReadVersion(),
                 ReadMetadata("Distribution") ?? "ui-dev"));
+            RegisterWindowHandlers(dispatcher);
 
             // WebView2 的用户数据（缓存/Cookie）也放在数据目录里，保持便携、不写用户目录。
             var environment = await CoreWebView2Environment.CreateAsync(
@@ -82,7 +147,7 @@ internal sealed class MainForm : Form
 
             core.NavigationCompleted += async (_, _) => await CompleteSelfTestAsync();
 
-            core.Navigate($"http://{VirtualHost}/index.html");
+            core.Navigate($"http://{VirtualHost}/index.html{RouteHash()}");
             Log("navigating");
         }
         catch (Exception ex)
@@ -110,6 +175,16 @@ internal sealed class MainForm : Form
             if (ready == "true")
             {
                 var error = await webView.ExecuteScriptAsync("window.__rrmError || ''");
+                var titlebar = await webView.ExecuteScriptAsync(
+                    "document.querySelector('[data-rrm-titlebar]') !== null");
+                if (titlebar != "true")
+                {
+                    Log("titlebar-missing");
+                    ExitCode = 1;
+                    Close();
+                    return;
+                }
+
                 var failed = error is not "\"\"";
                 Log(failed ? "page-error: " + error : "ready");
                 ExitCode = failed ? 1 : 0;
@@ -158,8 +233,19 @@ internal sealed class MainForm : Form
         }
     }
 
-    private static string ReadVersion() =>
-        typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+    /// <summary>把 --route /game/re4/mods 变成 #/game/re4/mods；没有就留在首页。</summary>
+    private string RouteHash()
+    {
+        if (string.IsNullOrWhiteSpace(route))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = route.Trim();
+        return trimmed.StartsWith('#') ? trimmed : "#" + (trimmed.StartsWith('/') ? trimmed : "/" + trimmed);
+    }
+
+    private static string ReadVersion() =>        typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
     private static string? ReadMetadata(string key) =>
         typeof(MainForm).Assembly

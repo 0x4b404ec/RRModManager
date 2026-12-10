@@ -5,12 +5,27 @@
 ## 结构
 
 ```
-src/RRModManager.App/        WinForms 窗口 + WebView2 + 消息转发（无业务）
+src/RRModManager.App/        WinForms 无边框窗口 + WebView2 + 消息转发（无业务）
+  WindowChrome.cs            DWM 圆角/深色、四边缩放命中测试、标题栏拖拽
 web/                         Vue 3 + Vite + TS + Tailwind 4 + shadcn-vue 约定
-  src/rpc.ts                 RpcClient：WebView2 实现 + 浏览器 Mock
-  src/views/                 库 / 游戏 / 部署状态（P1 只读）
+  src/components/TitleBar.vue  自绘标题栏（拖拽/双击最大化/最小化/关闭）
+  src/components/Rail.vue      最左侧 72px 游戏栏
+  src/components/Sidebar.vue   随上下文切换的二级导航
+  src/rpc.ts                   RpcClient：WebView2 实现 + 浏览器 Mock
 Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 ```
+
+## 窗口
+
+- `FormBorderStyle.None` + `WS_THICKFRAME` + DWM 圆角/深色边框；四边缩放在宿主用 `WM_NCHITTEST` 命中。
+- 标题栏由页面画（WebView2 没有 `-webkit-app-region`）：`window.drag` 把鼠标按下转成 `WM_NCLBUTTONDOWN(HTCAPTION)`。
+- 宿主提供的窗口方法：`window.minimize` / `window.toggleMaximize` / `window.close` / `window.drag` / `window.state`。
+
+## 导航模型
+
+- 最左侧栏：Home + 已注册游戏（首字母色块，选中显示左侧强调条）+ 添加按钮（P2）。
+- 二级栏随上下文变：Home 下是「概览 / 游戏 / 设置」，进入游戏后是「mod 库 / 部署状态」。
+- 深链接：`#/home/overview`、`#/home/games`、`#/home/settings`、`#/game/<key>/mods`、`#/game/<key>/status`；宿主可用 `--route /game/re4/mods` 直接打开，便于自动化截图与将来的托盘跳转。
 
 ## 通道
 

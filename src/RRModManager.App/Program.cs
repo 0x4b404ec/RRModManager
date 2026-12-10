@@ -11,6 +11,7 @@ internal static class Program
         ApplicationConfiguration.Initialize();
 
         var selfTest = args.Any(arg => arg.Equals("--self-test", StringComparison.OrdinalIgnoreCase));
+        var route = ReadOption(args, "--route");
         var dataRoot = ResolveDataRoot(args);
 
         DataRootLock? writeLock = null;
@@ -19,7 +20,7 @@ internal static class Program
             // GUI 全程持有写锁：CLI 的写命令会明确提示"被占用"，而不是和界面抢 state。
             writeLock = DataRootLock.Acquire(dataRoot);
 
-            using var form = new MainForm(dataRoot, selfTest);
+            using var form = new MainForm(dataRoot, selfTest, route);
             Application.Run(form);
             return form.ExitCode;
         }
@@ -44,17 +45,28 @@ internal static class Program
 
     private static string ResolveDataRoot(string[] args)
     {
-        for (var index = 0; index < args.Length - 1; index++)
+        var fromArgs = ReadOption(args, "--root");
+        if (!string.IsNullOrWhiteSpace(fromArgs))
         {
-            if (args[index].Equals("--root", StringComparison.OrdinalIgnoreCase))
-            {
-                return Path.GetFullPath(args[index + 1]);
-            }
+            return Path.GetFullPath(fromArgs);
         }
 
         var fromEnvironment = Environment.GetEnvironmentVariable("RRM_ROOT");
         return string.IsNullOrWhiteSpace(fromEnvironment)
             ? Path.Combine(AppContext.BaseDirectory, "data")
             : Path.GetFullPath(fromEnvironment);
+    }
+
+    private static string? ReadOption(string[] args, string name)
+    {
+        for (var index = 0; index < args.Length - 1; index++)
+        {
+            if (args[index].Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return args[index + 1];
+            }
+        }
+
+        return null;
     }
 }
