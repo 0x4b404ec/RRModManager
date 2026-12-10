@@ -127,6 +127,28 @@ public class FluffyScannerTests
     }
 
     [Fact]
+    public void RenameAndRemoveBundleHandleAllVariants()
+    {
+        using var env = new TestEnv();
+        env.CreateModSource("A", ("modinfo.ini", "name=A"), ("natives/a.txt", "a"));
+        env.CreateModSource("B", ("modinfo.ini", "name=B"), ("natives/b.txt", "b"));
+
+        var results = env.Session.ImportFluffy("test", env.SourcesDirectory, null);
+        var mods = results.Select(result => env.Session.Library.Get(result.Mod.Id)!).ToList();
+        var bundleId = mods[0].BundleId!;
+
+        var renamed = env.Session.RenameBundle(bundleId, "Shared Bundle");
+        Assert.All(renamed, mod => Assert.Equal("Shared Bundle", mod.BundleName));
+
+        env.Session.Selections.Enable("test", mods[0].Id);
+        Assert.Throws<NeedsAttentionException>(() => env.Session.RemoveBundle(bundleId));
+
+        env.Session.Selections.Disable("test", mods[0].Id);
+        env.Session.RemoveBundle(bundleId);
+        Assert.All(mods, mod => Assert.False(env.Session.Library.Exists(mod.Id)));
+    }
+
+    [Fact]
     public void SetGameDirectoryUpdatesConfigAndRejectsMissingPath()
     {
         using var env = new TestEnv();

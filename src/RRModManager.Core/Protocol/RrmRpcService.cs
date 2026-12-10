@@ -281,6 +281,21 @@ public sealed class RrmRpcService
             return new { modId };
         });
 
+        dispatcher.On("mods.renameBundle", parameters =>
+        {
+            var bundleId = RpcParams.RequireString(parameters, "bundleId");
+            var name = RpcParams.RequireString(parameters, "name");
+            var members = session.RenameBundle(bundleId, name);
+            return new { bundleId, name = members[0].BundleName, count = members.Count };
+        });
+
+        dispatcher.On("mods.deleteBundle", parameters =>
+        {
+            var bundleId = RpcParams.RequireString(parameters, "bundleId");
+            session.RemoveBundle(bundleId);
+            return new { bundleId };
+        });
+
         dispatcher.On("mods.preview", parameters =>
         {
             var mod = session.Library.Get(session.ResolveModId(RpcParams.RequireString(parameters, "modId")));

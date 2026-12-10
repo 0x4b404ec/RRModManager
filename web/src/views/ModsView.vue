@@ -32,7 +32,7 @@ const editingId = ref<string | null>(null)
 const editingName = ref('')
 
 /** mod 行右键菜单（宿主已关闭 WebView2 默认菜单）。 */
-const menu = ref<{ x: number; y: number; mod: StagedMod } | null>(null)
+const menu = ref<{ x: number; y: number; row: ModRow } | null>(null)
 
 /** Fluffy 合集：启用某个变体时弹窗勾选要启用的变体（不再在导入时选）。 */
 const bundlePicker = ref<{
@@ -86,27 +86,124 @@ async function load() {
 
 void load()
 
-const visible = computed(() => {
-  const keyword = filter.value.trim().toLowerCase()
-  const list = keyword
-    ? mods.value.filter(
-        (mod) =>
-          mod.name.toLowerCase().includes(keyword) ||
-          resourceName(mod).toLowerCase().includes(keyword) ||
-          mod.id.toLowerCase().includes(keyword),
-      )
-    : [...mods.value]
+type ModRow =
+  | { kind: 'mod'; key: string; mod: StagedMod }
+  | { kind: 'bundle'; key: string; name: string; members: StagedMod[] }
 
-  // 已启用的按加载顺序排在前面，未启用的按名称
-  return list.sort((a, b) => {
-    const aOrder = a.enabled ? (a.order ?? 0) : Number.MAX_SAFE_INTEGER
-    const bOrder = b.enabled ? (b.order ?? 0) : Number.MAX_SAFE_INTEGER
-    return aOrder - bOrder || a.name.localeCompare(b.name)
-  })
+/** 同一 bundleId 的多个变体在库里只显示一行；启用时再弹窗选变体。 */
+const rows = computed<ModRow[]>(() => {
+  const bundles = new Map<string, StagedMod[]>()
+  const result: ModRow[] = []
+
+  for (const mod of mods.value) {
+    if (mod.bundleId) {
+      const members = bundles.get(mod.bundleId) ?? []
+      members.push(mod)
+      bundles.set(mod.bundleId, members)
+    } else {
+      result.push({ kind: 'mod', key: mod.id, mod })
+    }
+  }
+
+  for (const [bundleId, members] of bundles) {
+    if (members.length === 1) {
+      result.push({ kind: 'mod', key: members[0].id, mod: members[0] })
+    } else {
+      result.push({
+        kind: 'bundle',
+        key: bundleId,
+        name: members[0].bundleName ?? members[0].name,
+        members,
+      })
+    }
+  }
+
+  return result
 })
 
-const enabledCount = computed(() => mods.value.filter((mod) => mod.enabled).length)
-const totalBytes = computed(() => mods.value.reduce((sum, mod) => sum + modBytes(mod), 0))
+function rowMembers(row: ModRow) {
+  return row.kind === 'mod' ? [row.mod] : row.members
+}
+
+function rowEnabled(row: ModRow) {
+  return rowMembers(row).some((mod) => mod.enabled)
+}
+
+function rowEnabledMembers(row: ModRow) {
+  return rowMembers(row).filter((mod) => mod.enabled)
+}
+
+function rowName(row: ModRow) {
+  return row.kind === 'mod' ? row.mod.name : row.name
+}
+
+function rowBytes(row: ModRow) {
+  return rowMembers(row).reduce((sum, mod) => sum + modBytes(mod), 0)
+}
+
+function rowFileCount(row: ModRow) {
+  return rowMembers(row).reduce((sum, mod) => sum + mod.files.length, 0)
+}
+
+function rowVersion(row: ModRow) {
+  const enabled = rowEnabledMembers(row)
+  if (enabled.length === 1) return displayVersion(enabled[0])
+  if (enabled.length > 1) return `${enabled.length} 个变体`
+  return row.kind === 'mod' ? displayVersion(row.mod) : null
+}
+
+/** 合集行也显示更新提示：优先看已启用的变体，否则看任意变体。 */
+function rowUpdate(row: ModRow) {
+  if (row.kind === 'mod') {
+    return updates.value[row.mod.id] ?? null
+  }
+
+  const enabled = rowEnabledMembers(row)
+  const candidates = enabled.length > 0 ? enabled : row.members
+  return candidates.map((mod) => updates.value[mod.id]).find((update) => update?.hasUpdate) ?? null
+}
+
+function rowSubtitle(row: ModRow) {
+  if (row.kind === 'mod') {
+    return row.mod.bundleId
+      ? `合集 ${row.mod.bundleName} · ${resourceName(row.mod)}`
+      : resourceName(row.mod)
+  }
+
+  const enabled = rowEnabledMembers(row)
+  const picked = enabled.length > 0
+    ? `已启用 ${enabled.map((mod) => mod.variantName ?? mod.name).join('、')}`
+    : '未选择变体'
+  return `${row.members.length} 个变体 · ${picked}`
+}
+
+function rowMatches(row: ModRow, keyword: string) {
+  return rowMembers(row).some((mod) =>
+    mod.name.toLowerCase().includes(keyword) ||
+    resourceName(mod).toLowerCase().includes(keyword) ||
+    mod.id.toLowerCase().includes(keyword),
+  ) || rowName(row).toLowerCase().includes(keyword)
+}
+
+function rowSortKey(row: ModRow) {
+  const enabled = rowEnabledMembers(row)
+  return enabled.length > 0
+    ? Math.min(...enabled.map((mod) => mod.order ?? 0))
+    : Number.MAX_SAFE_INTEGER
+}
+
+const visibleRows = computed(() => {
+  const keyword = filter.value.trim().toLowerCase()
+  const list = keyword ? rows.value.filter((row) => rowMatches(row, keyword)) : [...rows.value]
+
+  return list.sort(
+    (a, b) => rowSortKey(a) - rowSortKey(b) || rowName(a).localeCompare(rowName(b)),
+  )
+})
+
+const entryCount = computed(() => rows.value.length)
+const enabledCount = computed(() => rows.value.filter((row) => rowEnabled(row)).length)
+const totalBytes = computed(() => rows.value.reduce((sum, row) => sum + rowBytes(row), 0))
 
 /** 大小以服务端 totalBytes 为准；老数据没有这个字段时再退回累加。 */
 function modBytes(mod: StagedMod) {
@@ -133,9 +230,13 @@ function openModFolder(mod: StagedMod) {
   void rpc.call('shell.openModFiles', { modId: mod.id })
 }
 
-function startRename(mod: StagedMod) {
-  editingId.value = mod.id
-  editingName.value = mod.name
+function rowEditKey(row: ModRow) {
+  return row.kind === 'mod' ? `mod:${row.mod.id}` : `bundle:${row.key}`
+}
+
+function startRenameRow(row: ModRow) {
+  editingId.value = rowEditKey(row)
+  editingName.value = rowName(row)
   void nextTick(() => {
     const input = document.getElementById('rrm-rename-input') as HTMLInputElement | null
     input?.focus()
@@ -147,19 +248,37 @@ function cancelRename() {
   editingId.value = null
 }
 
-async function commitRename(mod: StagedMod) {
-  if (editingId.value !== mod.id) return
+async function commitRenameRow(row: ModRow) {
+  if (editingId.value !== rowEditKey(row)) return
 
   const name = editingName.value.trim()
   editingId.value = null
-  if (!name || name === mod.name) return
+  if (!name || name === rowName(row)) return
 
   try {
-    await rpc.call<{ id: string; name: string }>('mods.rename', { modId: mod.id, name })
+    if (row.kind === 'mod') {
+      await rpc.call<{ id: string; name: string }>('mods.rename', { modId: row.mod.id, name })
+    } else {
+      await rpc.call('mods.renameBundle', { bundleId: row.key, name })
+    }
     await load()
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
   }
+}
+
+async function toggleRow(row: ModRow) {
+  if (row.kind === 'mod') {
+    await toggle(row.mod)
+    return
+  }
+
+  if (rowEnabled(row)) {
+    await setManyEnabled(row.members, [], `停用 ${row.name}`)
+    return
+  }
+
+  openBundlePicker(row.members[0])
 }
 
 async function toggle(mod: StagedMod) {
@@ -197,6 +316,27 @@ async function setEnabled(mod: StagedMod, enabled: boolean) {
 
   // 开关本身就是"应用"：不再要求用户额外点一次部署。
   await applyChanges(enabled ? `启用 ${mod.name}` : `停用 ${mod.name}`)
+}
+
+/** 一次改多个变体的启用状态，再统一部署一次。 */
+async function setManyEnabled(members: StagedMod[], selectedIds: string[], label: string) {
+  error.value = null
+
+  try {
+    for (const member of members) {
+      await rpc.call('mods.enable', {
+        gameKey: props.gameKey,
+        modId: member.id,
+        enabled: selectedIds.includes(member.id),
+      })
+    }
+    await load()
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+    return
+  }
+
+  await applyChanges(label)
 }
 
 function openBundlePicker(mod: StagedMod) {
@@ -243,23 +383,7 @@ async function confirmBundleSelection() {
 
   const picker = bundlePicker.value
   bundlePicker.value = null
-
-  try {
-    for (const member of picker.members) {
-      await rpc.call('mods.enable', {
-        gameKey: props.gameKey,
-        modId: member.id,
-        enabled: picker.selected.includes(member.id),
-      })
-    }
-
-    await load()
-  } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
-    return
-  }
-
-  await applyChanges(`应用 ${picker.bundleName} 的变体`)
+  await setManyEnabled(picker.members, picker.selected, `应用 ${picker.bundleName} 的变体`)
 }
 
 async function move(mod: StagedMod, direction: 'up' | 'down') {
@@ -404,14 +528,17 @@ async function openPlan() {
   }
 }
 
-function openMenu(event: MouseEvent, mod: StagedMod) {
+function openMenu(event: MouseEvent, row: ModRow) {
   // 先按菜单尺寸夹住坐标，避免贴近窗口右下角时被裁掉。
+  const hasNexus = row.kind === 'bundle'
+    ? row.members.some((member) => member.nexus)
+    : Boolean(row.mod.nexus)
   const width = 176
-  const height = mod.nexus ? 160 : 128
+  const height = hasNexus ? 160 : 128
   menu.value = {
     x: Math.min(event.clientX, window.innerWidth - width - 8),
     y: Math.min(event.clientY, window.innerHeight - height - 8),
-    mod,
+    row,
   }
 }
 
@@ -419,36 +546,58 @@ function closeMenu() {
   menu.value = null
 }
 
+function menuNexusMod() {
+  if (!menu.value) return null
+  return menu.value.row.kind === 'bundle'
+    ? menu.value.row.members.find((member) => member.nexus) ?? null
+    : menu.value.row.mod
+}
+
 function menuOpenNexus() {
-  if (!menu.value) return
-  void rpc.call('shell.openModPage', { modId: menu.value.mod.id })
+  const mod = menuNexusMod()
+  if (mod?.nexus) {
+    void rpc.call('shell.openModPage', { modId: mod.id })
+  }
   closeMenu()
 }
 
 function menuRename() {
   if (!menu.value) return
-  const mod = menu.value.mod
+  const row = menu.value.row
   closeMenu()
-  startRename(mod)
+  startRenameRow(row)
+}
+
+function openRowFolder(row: ModRow) {
+  const member = rowEnabledMembers(row)[0] ?? rowMembers(row)[0]
+  if (member) {
+    openModFolder(member)
+  }
 }
 
 function menuOpenFolder() {
   if (!menu.value) return
-  openModFolder(menu.value.mod)
+  openRowFolder(menu.value.row)
   closeMenu()
 }
 
 async function menuDelete() {
   if (!menu.value) return
-  const mod = menu.value.mod
+  const row = menu.value.row
   closeMenu()
 
-  if (!window.confirm(`确定从 mod 库删除「${mod.name}」？\n\n仍在游戏中启用时请先停用，否则会被拒绝。`)) {
+  const isBundle = row.kind === 'bundle'
+  const label = isBundle ? `合集「${row.name}」（${row.members.length} 个变体）` : `「${rowName(row)}」`
+  if (!window.confirm(`确定从 mod 库删除${label}？\n\n仍在游戏中启用时请先停用，否则会被拒绝。`)) {
     return
   }
 
   try {
-    await rpc.call('mods.delete', { modId: mod.id })
+    if (isBundle) {
+      await rpc.call('mods.deleteBundle', { bundleId: row.key })
+    } else {
+      await rpc.call('mods.delete', { modId: row.mod.id })
+    }
     await load()
     notifyChanged()
   } catch (caught) {
@@ -504,7 +653,7 @@ const progressFraction = computed(() => {
       <div class="min-w-0">
         <h1 class="text-base font-semibold">mod 库</h1>
         <p class="truncate text-xs text-muted-foreground">
-          {{ mods.length }} 个 mod · 启用 {{ enabledCount }} · {{ formatSize(totalBytes) }} · 开关即应用，靠后的覆盖靠前的
+          {{ entryCount }} 个 mod · 启用 {{ enabledCount }} · {{ formatSize(totalBytes) }} · 开关即应用，冲突会阻塞
         </p>
       </div>
 
@@ -567,7 +716,7 @@ const progressFraction = computed(() => {
     </div>
 
     <div v-if="loading" class="px-6 py-10 text-sm text-muted-foreground">加载中…</div>
-    <div v-else-if="visible.length === 0" class="px-6 py-10 text-sm text-muted-foreground">
+    <div v-else-if="visibleRows.length === 0" class="px-6 py-10 text-sm text-muted-foreground">
       还没有导入 mod。用「导入压缩包 / 导入目录」，或把压缩包拖进窗口。
     </div>
 
@@ -586,77 +735,85 @@ const progressFraction = computed(() => {
         </thead>
         <tbody>
           <tr
-            v-for="mod in visible"
-            :key="mod.id"
+            v-for="row in visibleRows"
+            :key="row.key"
             class="border-t border-border/60 hover:bg-accent/40"
-            :class="mod.enabled ? '' : 'opacity-70'"
-            @contextmenu.prevent.stop="openMenu($event, mod)"
+            :class="rowEnabled(row) ? '' : 'opacity-70'"
+            @contextmenu.prevent.stop="openMenu($event, row)"
           >
             <td class="px-6 py-2">
               <button
                 type="button"
                 role="switch"
-                :aria-checked="mod.enabled ? 'true' : 'false'"
+                :aria-checked="rowEnabled(row) ? 'true' : 'false'"
                 :disabled="job !== null"
                 class="relative inline-flex h-5 w-9 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-                :class="mod.enabled ? 'bg-primary' : 'bg-border'"
-                :title="mod.enabled ? '已启用，关闭即从游戏移除' : '未启用，打开即写入游戏'"
-                @click="toggle(mod)"
+                :class="rowEnabled(row) ? 'bg-primary' : 'bg-border'"
+                :title="row.kind === 'bundle'
+                  ? (rowEnabled(row) ? '已启用，关闭会停用全部变体' : '打开后选择要启用的变体')
+                  : (rowEnabled(row) ? '已启用，关闭即从游戏移除' : '未启用，打开即写入游戏')"
+                @click="toggleRow(row)"
               >
                 <span
                   class="inline-block size-4 rounded-full bg-white shadow transition-transform"
-                  :class="mod.enabled ? 'translate-x-[18px]' : 'translate-x-0.5'"
+                  :class="rowEnabled(row) ? 'translate-x-[18px]' : 'translate-x-0.5'"
                 />
               </button>
             </td>
             <td class="px-3 py-2">
               <input
-                v-if="editingId === mod.id"
+                v-if="editingId === rowEditKey(row)"
                 id="rrm-rename-input"
                 v-model="editingName"
                 class="w-56 rounded border border-ring bg-background px-2 py-0.5 text-sm font-medium outline-none"
                 maxlength="120"
-                @keydown.enter.prevent="commitRename(mod)"
+                @keydown.enter.prevent="commitRenameRow(row)"
                 @keydown.esc.prevent="cancelRename"
-                @blur="commitRename(mod)"
+                @blur="commitRenameRow(row)"
               />
               <div
                 v-else
                 class="cursor-text font-medium"
                 title="双击重命名（只改显示名）"
-                @dblclick="startRename(mod)"
+                @dblclick="startRenameRow(row)"
               >
-                {{ mod.name }}
+                {{ rowName(row) }}
+                <span
+                  v-if="row.kind === 'bundle'"
+                  class="ml-1 rounded bg-primary/15 px-1 py-0.5 text-[10px] font-normal text-primary"
+                >
+                  合集
+                </span>
               </div>
-              <div class="truncate text-[11px] text-muted-foreground" :title="resourceName(mod)">
-                <span v-if="mod.bundleId" class="text-primary/80">合集 {{ mod.bundleName }} · </span>{{ resourceName(mod) }}
+              <div class="truncate text-[11px] text-muted-foreground" :title="rowSubtitle(row)">
+                {{ rowSubtitle(row) }}
               </div>
             </td>
             <td class="px-3 py-2 text-muted-foreground">
-              <span>{{ displayVersion(mod) ?? '—' }}</span>
+              <span>{{ rowVersion(row) ?? '—' }}</span>
               <span
-                v-if="updates[mod.id]?.hasUpdate"
+                v-if="rowUpdate(row)"
                 class="ml-1 text-primary"
-                :title="`Nexus 最新版本 ${updates[mod.id].latest}`"
+                :title="`Nexus 最新版本 ${rowUpdate(row)?.latest}`"
               >
-                → {{ updates[mod.id].latest }}
+                → {{ rowUpdate(row)?.latest }}
               </span>
             </td>
-            <td class="px-3 py-2 text-muted-foreground">{{ mod.files.length }}</td>
-            <td class="px-3 py-2 text-muted-foreground">{{ formatSize(modBytes(mod)) }}</td>
+            <td class="px-3 py-2 text-muted-foreground">{{ rowFileCount(row) }}</td>
+            <td class="px-3 py-2 text-muted-foreground">{{ formatSize(rowBytes(row)) }}</td>
             <td class="px-3 py-2">
-              <div v-if="mod.enabled" class="flex items-center gap-1">
-                <span class="w-5 text-center text-xs text-muted-foreground">{{ (mod.order ?? 0) + 1 }}</span>
-                <button class="icon-button" title="上移（更早加载）" @click="move(mod, 'up')">
+              <div v-if="row.kind === 'mod' && row.mod.enabled" class="flex items-center gap-1">
+                <span class="w-5 text-center text-xs text-muted-foreground">{{ (row.mod.order ?? 0) + 1 }}</span>
+                <button class="icon-button" title="上移（更早加载）" @click="move(row.mod, 'up')">
                   <ArrowUp class="size-3.5" />
                 </button>
-                <button class="icon-button" title="下移（更晚加载，覆盖前者）" @click="move(mod, 'down')">
+                <button class="icon-button" title="下移（更晚加载）" @click="move(row.mod, 'down')">
                   <ArrowDown class="size-3.5" />
                 </button>
               </div>
             </td>
             <td class="px-3 py-2">
-              <button class="icon-button" title="打开 mod 文件所在文件夹" @click="openModFolder(mod)">
+              <button class="icon-button" title="打开 mod 文件所在文件夹" @click="openRowFolder(row)">
                 <FolderOpen class="size-3.5" />
               </button>
             </td>
@@ -672,7 +829,7 @@ const progressFraction = computed(() => {
       :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
       @click.stop
     >
-      <button v-if="menu.mod.nexus" class="menu-item" @click="menuOpenNexus">
+      <button v-if="menuNexusMod()?.nexus" class="menu-item" @click="menuOpenNexus">
         <ExternalLink class="size-3.5" /> 打开资源网页
       </button>
       <button class="menu-item" @click="menuRename">
@@ -682,7 +839,7 @@ const progressFraction = computed(() => {
         <FolderOpen class="size-3.5" /> 打开文件夹
       </button>
       <button class="menu-item text-destructive" @click="menuDelete">
-        <Trash2 class="size-3.5" /> 删除 mod
+        <Trash2 class="size-3.5" /> {{ menu.row.kind === 'bundle' ? '删除合集' : '删除 mod' }}
       </button>
     </div>
 

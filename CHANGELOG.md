@@ -4,7 +4,7 @@
 
 - 修复无边框窗口在前台点任务栏按钮无法收起：补上 `WS_MINIMIZEBOX` / `WS_SYSMENU`；托盘图标单击只恢复，不再做显示/隐藏切换。
 - 版本列改为 modinfo.ini 版本 → Nexus 文件版本回退；新增「检查更新」，查 Nexus 最新版本并在有更新时显示 `旧 → 新`。
-- 新增 `import-fluffy`：按 `modinfo.ini` 把 Fluffy 目录/合集拆成多个 mod 导入；同一来源的多个变体共享 `bundleId`，**启用时**才弹窗勾选要启用哪些，悬停显示预览图与说明。CLI 支持 `--list` / `--select` / `--all` / `--enable`。
+- 新增 `import-fluffy`：按 `modinfo.ini` 把 Fluffy 目录/合集拆成多个 mod 导入；同一来源的多个变体共享 `bundleId`，mod 库**折叠成一行合集**，启用时才弹窗勾选要启用哪些，悬停显示预览图与说明；停用合集一次停用全部变体。CLI 支持 `--list` / `--select` / `--all` / `--enable`。
 - mod 冲突不再自动覆盖：同一目标文件被两个启用的 mod 写入时整单阻塞，计划里标 `conflict`。
 - mod 库右键新增「删除 mod」；仍被任何游戏启用时拒绝删除。
 - 支持把压缩包/目录拖入窗口导入当前游戏的 mod 库。

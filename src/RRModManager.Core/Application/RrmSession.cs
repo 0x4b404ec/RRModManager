@@ -203,6 +203,68 @@ public sealed class RrmSession
         return Importer.Import(new ImportRequest(sourcePath, displayName), protectedRoots, game.ManagedPaths, progress);
     }
 
+    /// <summary>重命名 Fluffy 合集：更新该 bundle 下所有变体的显示名。</summary>
+    public IReadOnlyList<StagedMod> RenameBundle(string bundleId, string name)
+    {
+        var trimmed = name.Trim();
+        if (trimmed.Length == 0)
+        {
+            throw new UsageException("合集名称不能为空");
+        }
+
+        if (trimmed.Length > 120)
+        {
+            trimmed = trimmed[..120];
+        }
+
+        var members = Library.List()
+            .Where(mod => mod.BundleId is { Length: > 0 } id && id.Equals(bundleId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (members.Count == 0)
+        {
+            throw new UsageException($"staging 库里没有合集 '{bundleId}'");
+        }
+
+        foreach (var member in members)
+        {
+            member.BundleName = trimmed;
+            Library.Save(member);
+        }
+
+        return members;
+    }
+
+    /// <summary>删除整个 Fluffy 合集；任一变体仍被游戏启用时拒绝。</summary>
+    public void RemoveBundle(string bundleId)
+    {
+        var members = Library.List()
+            .Where(mod => mod.BundleId is { Length: > 0 } id && id.Equals(bundleId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (members.Count == 0)
+        {
+            throw new UsageException($"staging 库里没有合集 '{bundleId}'");
+        }
+
+        var ids = members.Select(member => member.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var enabledIn = Games.List()
+            .Where(game => Selections.Get(game.Key).ModIds.Any(id => ids.Contains(id)))
+            .Select(game => game.DisplayName)
+            .ToList();
+
+        if (enabledIn.Count > 0)
+        {
+            throw new NeedsAttentionException(
+                $"合集里的变体仍在以下游戏中启用，请先停用：{string.Join("、", enabledIn)}");
+        }
+
+        foreach (var member in members)
+        {
+            Library.Delete(member.Id);
+        }
+    }
+
     /// <summary>
     /// 从 staging 删除 mod。仍被任何游戏启用时拒绝——直接删会让已部署文件失去记账，
     /// 卸载时无法还原；先停用（会走部署移除文件）再删。

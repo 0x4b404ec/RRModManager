@@ -274,6 +274,31 @@ class MockRpc implements RpcClient {
         this.selection = this.selection.filter((id) => id !== modId)
         return { modId } as T
       }
+      case 'mods.renameBundle': {
+        const bundleId = String(params?.bundleId)
+        const name = String(params?.name ?? '').trim()
+        const members = this.mods.filter((mod) => mod.bundleId === bundleId)
+        if (!bundleId || !name || members.length === 0) {
+          throw new Error('合集名称不能为空')
+        }
+        for (const member of members) {
+          member.name = name
+          member.bundleName = name
+        }
+        return { bundleId, name, count: members.length } as T
+      }
+      case 'mods.deleteBundle': {
+        const bundleId = String(params?.bundleId)
+        const members = this.mods.filter((mod) => mod.bundleId === bundleId)
+        for (const member of members) {
+          const index = this.mods.indexOf(member)
+          if (index >= 0) {
+            this.mods.splice(index, 1)
+          }
+          this.selection = this.selection.filter((id) => id !== member.id)
+        }
+        return { bundleId } as T
+      }
       case 'mods.preview':
         return { preview: null } as T
       case 'fluffy.scan':
