@@ -16,7 +16,10 @@ public sealed record GamePreset(
     IReadOnlyList<string> ManagedPaths,
     bool RequiresReframework,
     string Notes,
-    IReadOnlyList<string> Aliases);
+    IReadOnlyList<string> Aliases,
+
+    /// <summary>Nexus Mods 的游戏域名（如 residentevil42023），用于 nexus 下载命令。</summary>
+    string? NexusDomain = null);
 
 public static class GamePresets
 {
@@ -35,7 +38,8 @@ public static class GamePresets
             ["natives", "reframework", "*.pak"],
             RequiresReframework: false,
             "pak 直接放游戏根目录；Fluffy 会自动改写 patch 序号，本工具按原名复制，遇到同名文件会阻塞。",
-            ["streetfighter6", "street-fighter-6"]),
+            ["streetfighter6", "street-fighter-6"],
+            NexusDomain: "streetfighter6"),
 
         new GamePreset(
             "tekken8",
@@ -44,7 +48,8 @@ public static class GamePresets
             ["Polaris/Content/Paks/Mods", "Polaris/Content/Paks/~mods"],
             RequiresReframework: false,
             "UE5：.pak/.ucas/.utoc 三件套必须同目录；有的 mod 用 ~mods，两个位置都已放开。",
-            ["tk8", "tekken-8"]),
+            ["tk8", "tekken-8"],
+            NexusDomain: "tekken8"),
 
         new GamePreset(
             "re2",
@@ -53,7 +58,8 @@ public static class GamePresets
             LooseManaged,
             RequiresReframework: true,
             "需要 REFramework 的 LooseFileLoader，否则 natives/ 里的文件不会被引擎读取。",
-            ["re2r", "re2remake"]),
+            ["re2r", "re2remake"],
+            NexusDomain: "residentevil22019"),
 
         new GamePreset(
             "re3",
@@ -62,7 +68,8 @@ public static class GamePresets
             LooseManaged,
             RequiresReframework: true,
             "需要 REFramework 的 LooseFileLoader。",
-            ["re3r", "re3remake"]),
+            ["re3r", "re3remake"],
+            NexusDomain: "residentevil32020"),
 
         new GamePreset(
             "re4",
@@ -71,7 +78,8 @@ public static class GamePresets
             LooseManaged,
             RequiresReframework: true,
             "需要 REFramework；改模通常同时带 reframework/ 下的插件目录。",
-            ["re4r", "re4remake"]),
+            ["re4r", "re4remake"],
+            NexusDomain: "residentevil42023"),
 
         new GamePreset(
             "re8",
@@ -80,7 +88,8 @@ public static class GamePresets
             LooseManaged,
             RequiresReframework: true,
             "需要 REFramework 的 LooseFileLoader。",
-            ["village", "re8village"]),
+            ["village", "re8village"],
+            NexusDomain: "residentevilvillage"),
 
         new GamePreset(
             "re9",
@@ -89,7 +98,8 @@ public static class GamePresets
             PakModsManaged,
             RequiresReframework: true,
             "2024+ 的 RE Engine 封了 natives/，mod 以 .pak 放 pak_mods/，需要 REFramework。",
-            ["requiem", "re9requiem"]),
+            ["requiem", "re9requiem"],
+            NexusDomain: "residentevilrequiem"),
     ];
 
     public static GamePreset? Find(string id)

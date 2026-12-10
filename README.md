@@ -23,6 +23,8 @@ $rrm = "src/RRModManager.Cli/bin/Debug/net8.0/rrm.exe"
 
 - [使用手册](docs/usage.md)
   全部命令、参数、退出码，以及冲突、收编、拒绝覆盖等行为约定。
+- [Nexus Mods 集成](docs/nexus.md)
+  在工具里搜 mod、下载、导入并启用；API key 本地 DPAPI 加密，支持免费账号的下载键。
 - [测试与已知限制](docs/verification.md)
   怎么跑测试、覆盖了什么、7z/rar 与预设路径的手工验证步骤、M1 的边界。
 - [发布与更新](docs/release.md)

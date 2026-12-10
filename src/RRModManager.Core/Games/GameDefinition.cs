@@ -35,6 +35,9 @@ public sealed class GameDefinition
 
     public bool RequiresReframework { get; set; }
 
+    /// <summary>Nexus Mods 的游戏域名（如 residentevil42023）；注册游戏时可从预设带入。</summary>
+    public string? NexusDomain { get; set; }
+
     public bool IsManagedPath(string relativePath)
     {
         var key = PathNormalizer.ToKey(relativePath);

@@ -9,6 +9,7 @@ internal sealed class ParsedArgs
     public static readonly HashSet<string> SwitchOptions = new(StringComparer.OrdinalIgnoreCase)
     {
         "json", "all", "dry-run", "allow-overwrite", "help",
+        "check", "no-restart", "no-enable", "delete",
     };
 
     public List<string> Positionals { get; } = [];

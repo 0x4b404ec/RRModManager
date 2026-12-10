@@ -33,6 +33,18 @@
 
 发布与更新细节（资产命名、校验、失败回滚、手动回退）见 [发布与更新](release.md)。
 
+## Nexus Mods
+
+搜索、下载、导入、启用一条链：`nexus search / files / versions / install`，需要账号 API key（本地 DPAPI 加密）。
+
+```powershell
+rrm nexus key <api-key>
+rrm nexus search re4 "Ada"
+rrm nexus install re4 <modId>
+```
+
+完整用法、Premium 与免费下载键的差别、失败语义见 [Nexus Mods 集成](nexus.md)。
+
 ## 内置预设
 
 ```powershell

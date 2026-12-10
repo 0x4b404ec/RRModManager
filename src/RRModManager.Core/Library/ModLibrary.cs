@@ -11,6 +11,16 @@ public sealed class StagedFile
     public long Size { get; set; }
 }
 
+/// <summary>来源追踪：从 Nexus 直接下载的 mod 保留 mod/文件/版本 id，供以后检查更新。</summary>
+public sealed class NexusSource
+{
+    public string GameDomain { get; set; } = string.Empty;
+    public string ModId { get; set; } = string.Empty;
+    public string FileId { get; set; } = string.Empty;
+    public string VersionId { get; set; } = string.Empty;
+    public string Version { get; set; } = string.Empty;
+}
+
 /// <summary>
 /// 一个已经解包、剥好顶层目录、可以参与部署计算的 mod。
 /// meta.json 就是它的持久化形式；文件清单里带 sha256，计划阶段不必重新读盘算哈希。
@@ -34,6 +44,9 @@ public sealed class StagedMod
 
     public List<StagedFile> Files { get; set; } = [];
     public List<string> Warnings { get; set; } = [];
+
+    /// <summary>若来自 Nexus 直接下载，记录来源 id；手工导入为 null。</summary>
+    public NexusSource? Nexus { get; set; }
 
     public long TotalBytes => Files.Sum(f => f.Size);
 }

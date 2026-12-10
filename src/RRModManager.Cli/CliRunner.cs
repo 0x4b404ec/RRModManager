@@ -4,6 +4,7 @@ using RRModManager.Core.Archives;
 using RRModManager.Core.Deployment;
 using RRModManager.Core.Games;
 using RRModManager.Core.Library;
+using RRModManager.Core.Nexus;
 using RRModManager.Core.Planning;
 using RRModManager.Core.Serialization;
 using RRModManager.Core.Updates;
@@ -95,6 +96,8 @@ public static class CliRunner
                 return VersionCommand(session, parsed, stdout, json);
             case "update":
                 return UpdateCommand(session, parsed, stdout, json);
+            case "nexus":
+                return NexusCommand(session, rest, parsed, stdout, json);
             default:
                 throw new UsageException($"未知命令: {command}\n\n{HelpText}");
         }
@@ -184,7 +187,8 @@ public static class CliRunner
             mode,
             managed,
             preset?.Id,
-            modeOverridden ? null : preset?.RequiresReframework);
+            modeOverridden ? null : preset?.RequiresReframework,
+            parsed.Value("nexus-domain") ?? preset?.NexusDomain);
 
         if (json)
         {
@@ -611,6 +615,243 @@ public static class CliRunner
         }
     }
 
+    private static int NexusCommand(RrmSession session, List<string> rest, ParsedArgs parsed, TextWriter stdout, bool json)
+    {
+        var sub = rest.FirstOrDefault()?.ToLowerInvariant()
+                  ?? throw new UsageException("用法: rrm nexus key|status|search|files|versions|install");
+
+        var store = new NexusCredentialStore(session.DataRoot);
+
+        switch (sub)
+        {
+            case "key":
+            {
+                if (parsed.Has("delete"))
+                {
+                    store.Delete();
+                    stdout.WriteLine("已删除本地保存的 Nexus API key");
+                    return 0;
+                }
+
+                var key = rest.Skip(1).FirstOrDefault()
+                          ?? throw new UsageException("用法: rrm nexus key <api-key>（或 --delete 清除）");
+                store.Save(key);
+                stdout.WriteLine("已保存 Nexus API key（DPAPI 加密，仅当前 Windows 用户可解密）");
+
+                try
+                {
+                    BuildClient(session, parsed).VerifyAsync().GetAwaiter().GetResult();
+                    stdout.WriteLine("key 校验通过。");
+                }
+                catch (RrmException ex)
+                {
+                    stdout.WriteLine("警告: " + ex.Message);
+                    return 1;
+                }
+
+                return 0;
+            }
+
+            case "status":
+            {
+                if (!store.Exists)
+                {
+                    stdout.WriteLine("未配置 Nexus API key。用 rrm nexus key <api-key> 设置。");
+                    return 3;
+                }
+
+                try
+                {
+                    BuildClient(session, parsed).VerifyAsync().GetAwaiter().GetResult();
+                    stdout.WriteLine("Nexus API key 已保存且有效。");
+                    return 0;
+                }
+                catch (RrmException ex)
+                {
+                    stdout.WriteLine("Nexus API key 无效: " + ex.Message);
+                    return 1;
+                }
+            }
+
+            case "search":
+            {
+                var gameToken = rest.Skip(1).FirstOrDefault()
+                                ?? throw new UsageException("用法: rrm nexus search <game> <关键词>");
+                var query = string.Join(' ', rest.Skip(2)).Trim();
+                if (query.Length < 2)
+                {
+                    throw new UsageException("关键词至少 2 个字符");
+                }
+
+                var domain = ResolveNexusDomain(session, gameToken);
+                var page = int.TryParse(parsed.Value("page"), out var p) ? p : 1;
+                var size = int.TryParse(parsed.Value("size"), out var s) ? s : 20;
+
+                var results = BuildClient(session, parsed, requireKey: false)
+                    .SearchAsync(domain, query, page, size)
+                    .GetAwaiter().GetResult();
+
+                if (json)
+                {
+                    stdout.WriteLine(JsonIo.Serialize(results));
+                    return 0;
+                }
+
+                if (results.Count == 0)
+                {
+                    stdout.WriteLine($"{domain} 下没有匹配 '{query}' 的 mod");
+                    return 0;
+                }
+
+                stdout.WriteLine($"{domain} · '{query}' · {results.Count} 条");
+                foreach (var mod in results)
+                {
+                    stdout.WriteLine($"{mod.Id,-8} {mod.Name}");
+                    stdout.WriteLine($"         v{mod.Version} · {mod.Author ?? "?"} · {mod.Category ?? "-"}");
+                }
+
+                stdout.WriteLine("用 rrm nexus install <game> <modId> 下载安装。");
+                return 0;
+            }
+
+            case "files":
+            {
+                var gameToken = rest.Skip(1).FirstOrDefault() ?? throw new UsageException("用法: rrm nexus files <game> <modId>");
+                var modId = rest.Skip(2).FirstOrDefault() ?? throw new UsageException("缺少 modId");
+                _ = ResolveNexusDomain(session, gameToken);
+
+                var files = BuildClient(session, parsed).GetFilesAsync(modId).GetAwaiter().GetResult();
+                if (json)
+                {
+                    stdout.WriteLine(JsonIo.Serialize(files));
+                    return 0;
+                }
+
+                foreach (var file in files)
+                {
+                    stdout.WriteLine($"{file.Id,-8} {(file.IsActive ? "*" : " ")} {file.Name}  (更新于 {file.LastUploadedAt:yyyy-MM-dd})");
+                }
+
+                return 0;
+            }
+
+            case "versions":
+            {
+                var fileId = rest.Skip(1).FirstOrDefault() ?? throw new UsageException("用法: rrm nexus versions <fileId>");
+                var versions = BuildClient(session, parsed).GetVersionsAsync(fileId).GetAwaiter().GetResult();
+
+                if (json)
+                {
+                    stdout.WriteLine(JsonIo.Serialize(versions));
+                    return 0;
+                }
+
+                foreach (var version in versions)
+                {
+                    stdout.WriteLine(
+                        $"{version.GameScopedId,-10} v{version.Version}  {version.Category}" +
+                        $"{(version.IsPrimary ? " (主文件)" : string.Empty)}  {FormatSize(version.SizeInBytes)}  {version.UploadedAt:yyyy-MM-dd}");
+                }
+
+                return 0;
+            }
+
+            case "install":
+            {
+                var gameKey = rest.Skip(1).FirstOrDefault() ?? throw new UsageException("用法: rrm nexus install <game> <modId>");
+                var modId = rest.Skip(2).FirstOrDefault() ?? throw new UsageException("缺少 modId");
+
+                var installer = new NexusInstaller(
+                    BuildClient(session, parsed),
+                    session,
+                    Path.Combine(session.DataRoot, "tmp", "nexus"));
+
+                var result = installer
+                    .InstallAsync(gameKey, modId, parsed.Value("file"), enable: !parsed.Has("no-enable"))
+                    .GetAwaiter().GetResult();
+
+                if (json)
+                {
+                    stdout.WriteLine(JsonIo.Serialize(new
+                    {
+                        result.Mod.Id,
+                        result.Mod.Name,
+                        Files = result.Mod.Files.Count,
+                        result.Version.Version,
+                        result.Enabled,
+                        result.AlreadyStaged,
+                    }));
+                    return 0;
+                }
+
+                stdout.WriteLine($"已安装 {result.Mod.Name} v{result.Version.Version}（{result.Mod.Id}）");
+                stdout.WriteLine($"  {result.Mod.Files.Count} 个文件{(result.Enabled ? "，已加入启用集合" : string.Empty)}");
+
+                if (result.Mod.Warnings.Count > 0)
+                {
+                    foreach (var warning in result.Mod.Warnings)
+                    {
+                        stdout.WriteLine("  · " + warning);
+                    }
+                }
+
+                var plan = session.Plan(gameKey);
+                stdout.WriteLine(plan.HasBlockers
+                    ? "  需要处理阻塞项后才能部署：rrm plan --game " + gameKey
+                    : $"  下一步: rrm plan --game {gameKey} 确认后 rrm deploy --game {gameKey}");
+                return 0;
+            }
+
+            default:
+                throw new UsageException($"未知子命令: nexus {sub}");
+        }
+    }
+
+    private static NexusClient BuildClient(RrmSession session, ParsedArgs parsed, bool requireKey = true)
+    {
+        var store = new NexusCredentialStore(session.DataRoot);
+        var key = store.Load();
+
+        if (requireKey && string.IsNullOrWhiteSpace(key))
+        {
+            throw new NeedsAttentionException("还没有保存 Nexus API key：rrm nexus key <api-key>");
+        }
+
+        long? expires = long.TryParse(parsed.Value("expires"), out var value) ? value : null;
+        var applicationVersion = new UpdateService(session.DataRoot).VersionText;
+
+        return new NexusClient(
+            new HttpClient { Timeout = TimeSpan.FromMinutes(10) },
+            key,
+            applicationVersion,
+            parsed.Value("download-key"),
+            expires);
+    }
+
+    private static string ResolveNexusDomain(RrmSession session, string token)
+    {
+        var game = session.Games.Get(token);
+        if (!string.IsNullOrWhiteSpace(game?.NexusDomain))
+        {
+            return game.NexusDomain!;
+        }
+
+        var preset = GamePresets.Find(token);
+        if (!string.IsNullOrWhiteSpace(preset?.NexusDomain))
+        {
+            return preset.NexusDomain!;
+        }
+
+        // 允许直接写 Nexus 域名，省去为临时游戏建配置。
+        if (token.Length > 0 && token.All(c => char.IsLetterOrDigit(c) || c is '-' or '_'))
+        {
+            return token;
+        }
+
+        throw new UsageException(
+            $"无法把 '{token}' 对应到 Nexus 游戏域名：先按预设注册（rrm game add <key> --dir <目录> --preset <id>），或直接传域名");
+    }
+
     private static void PrintPlan(RrmSession session, DeployPlan plan, string gameKey, TextWriter stdout, bool json)
     {
         if (json)
@@ -712,8 +953,17 @@ public static class CliRunner
         游戏:
           rrm game presets
           rrm game add <key> --dir <游戏目录> [--preset <id>] [--name <显示名>]
-                        [--mode loose|pak-mods|basic] [--managed <a,b>]
+                        [--mode loose|pak-mods|basic] [--managed <a,b>] [--nexus-domain <域>]
           rrm game list
+
+        Nexus Mods:
+          rrm nexus key <api-key> | --delete
+          rrm nexus status
+          rrm nexus search <game> <关键词> [--page N] [--size N]
+          rrm nexus files <game> <modId>
+          rrm nexus versions <fileId>
+          rrm nexus install <game> <modId> [--file <id>] [--no-enable]
+                            [--download-key <key> --expires <unix>]
 
         mod 库:
           rrm import <压缩包|目录> --game <key> [--name <名称>]

@@ -97,7 +97,8 @@ public sealed class RrmSession
         DeploymentMode mode = DeploymentMode.Loose,
         IReadOnlyList<string>? managedPaths = null,
         string? presetId = null,
-        bool? requiresReframework = null)
+        bool? requiresReframework = null,
+        string? nexusDomain = null)
     {
         if (!GameDefaults.IsValidKey(key))
         {
@@ -135,6 +136,7 @@ public sealed class RrmSession
             ManagedPaths = managed,
             PresetId = presetId,
             RequiresReframework = requiresReframework ?? GameDefaults.RequiresReframework(mode),
+            NexusDomain = nexusDomain,
         };
 
         Games.Save(definition);
@@ -150,6 +152,15 @@ public sealed class RrmSession
             .ToList();
 
         return Importer.Import(new ImportRequest(sourcePath, displayName), protectedRoots, game.ManagedPaths);
+    }
+
+    /// <summary>把 Nexus 来源信息补到已导入的 mod 元数据上（导入本身不关心来源）。</summary>
+    public StagedMod AnnotateNexusSource(string modId, NexusSource source)
+    {
+        var mod = Library.Get(modId) ?? throw new RrmException($"staging 库里没有 mod '{modId}'");
+        mod.Nexus = source;
+        Library.Save(mod);
+        return mod;
     }
 
     public DeployPlan Plan(string gameKey, bool allowOverwrite = false)

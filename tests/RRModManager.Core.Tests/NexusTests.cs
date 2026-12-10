@@ -1,0 +1,221 @@
+using System.Net;
+using System.Text;
+using RRModManager.Core.Nexus;
+
+namespace RRModManager.Core.Tests;
+
+public class NexusCredentialTests
+{
+    [Fact]
+    public void RoundTripsThroughDpapi()
+    {
+        using var env = new TestEnv();
+        var store = new NexusCredentialStore(env.DataRoot);
+
+        store.Save("secret-key-123");
+        Assert.True(store.Exists);
+
+        // 落盘内容不能是明文
+        var raw = File.ReadAllText(store.CredentialPath);
+        Assert.DoesNotContain("secret-key-123", raw);
+
+        Assert.Equal("secret-key-123", store.Load());
+    }
+
+    [Fact]
+    public void TamperedPayloadIsRejectedWithActionableError()
+    {
+        using var env = new TestEnv();
+        var store = new NexusCredentialStore(env.DataRoot);
+        store.Save("key");
+
+        var json = File.ReadAllText(store.CredentialPath).Replace("\"payload\": \"", "\"payload\": \"AAAA");
+        File.WriteAllText(store.CredentialPath, json);
+
+        var ex = Assert.Throws<RrmException>(() => store.Load());
+        Assert.Contains("重新执行", ex.Message);
+    }
+
+    [Fact]
+    public void DeleteRemovesCredential()
+    {
+        using var env = new TestEnv();
+        var store = new NexusCredentialStore(env.DataRoot);
+        store.Save("key");
+        store.Delete();
+
+        Assert.False(store.Exists);
+        Assert.Null(store.Load());
+    }
+}
+
+public class NexusClientTests
+{
+    private static NexusClient Client(StubHandler handler, string? downloadKey = null, long? expires = null) =>
+        new(new HttpClient(handler), "test-key", "0.1.0", downloadKey, expires);
+
+    [Fact]
+    public async Task ParsesSearchResults()
+    {
+        const string json = """
+            {"data":{"mods":[
+              {"id":"101","game_scoped_id":"101","name":"HD Alice","summary":"s","version":"1.2",
+               "author":{"id":"1","name":"alice"},"category":{"id":"2","name":"Characters"},
+               "thumbnail_url":"https://x","game":{"id":"9","domain_name":"tekken8","name":"Tekken 8"}}
+            ]},"meta":{}}
+            """;
+
+        var mods = await Client(new StubHandler(_ => Json(json))).SearchAsync("tekken8", "alice");
+
+        var mod = Assert.Single(mods);
+        Assert.Equal("101", mod.Id);
+        Assert.Equal("HD Alice", mod.Name);
+        Assert.Equal("1.2", mod.Version);
+        Assert.Equal("tekken8", mod.GameDomain);
+    }
+
+    [Fact]
+    public async Task ParsesFilesAndVersions()
+    {
+        var handler = new StubHandler(request =>
+            request.RequestUri!.AbsolutePath.EndsWith("/files", StringComparison.Ordinal)
+                ? Json("""{"data":{"mod_files":[{"id":"9","name":"Main","is_active":true,"last_file_uploaded_at":"2026-12-01T00:00:00Z"}]}}""")
+                : Json("""{"data":{"versions":[{"id":"5","game_scoped_id":"51","name":"Main","version":"1.0","category":"main","uploaded_at":"2026-12-01T00:00:00Z","size_in_bytes":42,"is_primary":true}]}}"""));
+
+        var client = Client(handler);
+        var files = await client.GetFilesAsync("42");
+        var versions = await client.GetVersionsAsync("9");
+
+        Assert.Equal("9", Assert.Single(files).Id);
+        var version = Assert.Single(versions);
+        Assert.Equal("51", version.GameScopedId);
+        Assert.True(version.IsPrimary);
+        Assert.Equal(42, version.SizeInBytes);
+    }
+
+    [Fact]
+    public async Task DownloadLinkCarriesFreeUserKey()
+    {
+        Uri? seen = null;
+        var handler = new StubHandler(request =>
+        {
+            seen = request.RequestUri;
+            return Json("""{"data":{"links":[{"name":"CDN","url":"https://cdn.example/x.zip"}],"expires_at":"2026-12-11T00:00:00Z"}}""");
+        });
+
+        var url = await Client(handler, "free-key", 1765440000).GetDownloadUrlAsync("tekken8", "51");
+
+        Assert.Equal("https://cdn.example/x.zip", url);
+        Assert.NotNull(seen);
+        Assert.Contains("key=free-key", seen!.Query);
+        Assert.Contains("expires=1765440000", seen.Query);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "API key 无效")]
+    [InlineData(HttpStatusCode.Forbidden, "Premium")]
+    [InlineData(HttpStatusCode.TooManyRequests, "速率限制")]
+    [InlineData(HttpStatusCode.NotFound, "不存在")]
+    public async Task MapsHttpErrorsToActionableMessages(HttpStatusCode status, string expected)
+    {
+        var client = Client(new StubHandler(_ => new HttpResponseMessage(status)
+        {
+            Content = new StringContent("""{"detail":"upstream says no"}""", Encoding.UTF8, "application/json"),
+        }));
+
+        var ex = await Assert.ThrowsAsync<RrmException>(() => client.GetFilesAsync("42"));
+        Assert.Contains(expected, ex.Message);
+        Assert.Contains("upstream says no", ex.Message);
+    }
+
+    [Fact]
+    public async Task DownloadsBytesToFile()
+    {
+        using var workspace = new TempWorkspace();
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent("payload"u8.ToArray()),
+        });
+
+        var path = Path.Combine(workspace.Path, "mod.zip");
+        await Client(handler).DownloadAsync("https://cdn.example/mod.zip", path);
+
+        Assert.Equal("payload", File.ReadAllText(path));
+    }
+
+    private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(body, Encoding.UTF8, "application/json"),
+    };
+}
+
+public class NexusInstallerTests
+{
+    [Fact]
+    public async Task InstallsDownloadsImportsAndEnables()
+    {
+        using var env = new TestEnv();
+        env.Session.RegisterGame(
+            "test",
+            env.GameDirectory,
+            "Test Game",
+            Games.DeploymentMode.Loose,
+            ["natives"],
+            "test",
+            requiresReframework: false,
+            nexusDomain: "tekken8");
+
+        var zip = TestEnv.CreateZip(Path.Combine(env.SourcesDirectory, "NexusMod.zip"),
+        [
+            ("natives/alice.pfb.16", "nexus-content"),
+        ]);
+        var zipBytes = File.ReadAllBytes(zip);
+
+        var handler = new StubHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            return path switch
+            {
+                "/v3/mods/42/files" => Json("""{"data":{"mod_files":[{"id":"900","name":"Main","is_active":true,"last_file_uploaded_at":"2026-12-01T00:00:00Z"}]}}"""),
+                "/v3/mod-files/900/versions" => Json("""{"data":{"versions":[{"id":"500","game_scoped_id":"5001","name":"Main","version":"1.2","category":"main","uploaded_at":"2026-12-01T00:00:00Z","size_in_bytes":13,"is_primary":true}]}}"""),
+                "/v3/games/tekken8/mod-file-versions/5001/download-link" => Json("""{"data":{"links":[{"name":"CDN","url":"https://cdn.example/NexusMod.zip"}],"expires_at":"2026-12-11T00:00:00Z"}}"""),
+                "/NexusMod.zip" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) },
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            };
+        });
+
+        var client = new NexusClient(new HttpClient(handler), "key", "0.1.0");
+        var installer = new NexusInstaller(client, env.Session, Path.Combine(env.BaseDirectory, "nexus-tmp"));
+
+        var result = await installer.InstallAsync("test", "42");
+
+        Assert.Equal("1.2", result.Version.Version);
+        Assert.True(result.Enabled);
+        Assert.Single(result.Mod.Files);
+        Assert.Equal("42", result.Mod.Nexus!.ModId);
+        Assert.Equal("5001", result.Mod.Nexus.VersionId);
+
+        var reloaded = env.Session.Library.Get(result.Mod.Id)!;
+        Assert.Equal("5001", reloaded.Nexus!.VersionId);
+        Assert.Contains(result.Mod.Id, env.Session.Selections.Get("test").ModIds);
+
+        // 临时下载包不应该留在数据目录里
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(env.BaseDirectory, "nexus-tmp")));
+    }
+
+    [Fact]
+    public async Task InstallRequiresNexusDomain()
+    {
+        using var env = new TestEnv();
+        var client = new NexusClient(new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK))), "key", "0.1.0");
+        var installer = new NexusInstaller(client, env.Session, Path.Combine(env.BaseDirectory, "t"));
+
+        var ex = await Assert.ThrowsAsync<RrmException>(() => installer.InstallAsync("test", "42"));
+        Assert.Contains("Nexus 域名", ex.Message);
+    }
+
+    private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(body, Encoding.UTF8, "application/json"),
+    };
+}
