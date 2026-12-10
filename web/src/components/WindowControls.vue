@@ -26,7 +26,7 @@ async function toggleMaximize() {
 <template>
   <div
     data-rrm-window-controls
-    class="absolute right-2 top-1.5 z-50 flex select-none items-center gap-0.5 rounded-lg border border-border/40 bg-card/70 p-0.5 backdrop-blur"
+    class="absolute right-3 top-3 z-50 flex select-none items-center gap-0.5 rounded-lg border border-border/40 bg-card/70 p-0.5 backdrop-blur"
   >
     <button
       class="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
