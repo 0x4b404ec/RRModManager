@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using RRModManager.Core.Games;
 using RRModManager.Core.Nexus;
 
 namespace RRModManager.Core.Tests;
@@ -230,6 +231,82 @@ public class NexusInstallerTests
 
         // 临时下载包不应该留在数据目录里
         Assert.Empty(Directory.EnumerateFiles(Path.Combine(env.BaseDirectory, "nexus-tmp")));
+    }
+
+    [Fact]
+    public async Task MatchesNxmFileIdAgainstFileVersions()
+    {
+        using var env = CreateEnv();
+        var zip = TestEnv.CreateZip(Path.Combine(env.SourcesDirectory, "Versioned.zip"), [("natives/a.txt", "v")]);
+
+        var handler = new StubHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            return path switch
+            {
+                "/v3/games/tekken8/mods/218" => Json("""{"data":{"id":"100","game_scoped_id":"218","name":"MaskBikini","version":"1.0"}}"""),
+                "/v3/mods/100/files" => Json("""{"data":{"mod_files":[{"id":"900","name":"Main","is_active":true}]}}"""),
+                "/v3/mod-files/900/versions" => Json("""
+                    {"data":{"versions":[
+                      {"id":"500","game_scoped_id":"12599","name":"Main","version":"1.0","category":"main","is_primary":true},
+                      {"id":"501","game_scoped_id":"12600","name":"Main","version":"1.1","category":"main"}
+                    ]}}
+                    """),
+                "/v3/games/tekken8/mod-file-versions/12599/download-link" => Json("""{"data":{"links":[{"url":"https://cdn.example/Versioned.zip"}]}}"""),
+                "/Versioned.zip" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(File.ReadAllBytes(zip)) },
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            };
+        });
+
+        var installer = new NexusInstaller(new NexusClient(new HttpClient(handler), "key", "0.1.0"), env.Session, Path.Combine(env.BaseDirectory, "tmp"));
+        var result = await installer.InstallAsync("test", "218", fileId: "12599");
+
+        Assert.Equal("12599", result.Version.GameScopedId);
+        Assert.Null(result.Warning);
+    }
+
+    [Fact]
+    public async Task FallsBackToLatestWhenNxmFileIdIsUnknown()
+    {
+        using var env = CreateEnv();
+        var zip = TestEnv.CreateZip(Path.Combine(env.SourcesDirectory, "Fallback.zip"), [("natives/a.txt", "v")]);
+
+        var handler = new StubHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            return path switch
+            {
+                "/v3/games/tekken8/mods/218" => Json("""{"data":{"id":"100","game_scoped_id":"218","name":"Mod","version":"1.0"}}"""),
+                "/v3/mods/100/files" => Json("""{"data":{"mod_files":[{"id":"900","name":"Main","is_active":true}]}}"""),
+                "/v3/mod-files/900/versions" => Json("""
+                    {"data":{"versions":[{"id":"500","game_scoped_id":"12599","name":"Main","version":"1.0","category":"main","is_primary":true}]}}
+                    """),
+                "/v3/games/tekken8/mod-file-versions/12599/download-link" => Json("""{"data":{"links":[{"url":"https://cdn.example/Fallback.zip"}]}}"""),
+                "/Fallback.zip" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(File.ReadAllBytes(zip)) },
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            };
+        });
+
+        var installer = new NexusInstaller(new NexusClient(new HttpClient(handler), "key", "0.1.0"), env.Session, Path.Combine(env.BaseDirectory, "tmp"));
+        var result = await installer.InstallAsync("test", "218", fileId: "999999");
+
+        Assert.Equal("12599", result.Version.GameScopedId);
+        Assert.Contains("999999", result.Warning);
+    }
+
+    private static TestEnv CreateEnv()
+    {
+        var env = new TestEnv();
+        env.Session.RegisterGame(
+            "test",
+            env.GameDirectory,
+            "Test Game",
+            DeploymentMode.Loose,
+            ["natives"],
+            "test",
+            requiresReframework: false,
+            nexusDomain: "tekken8");
+        return env;
     }
 
     [Fact]

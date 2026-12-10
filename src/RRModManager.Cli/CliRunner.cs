@@ -842,6 +842,10 @@ public static class CliRunner
 
                 stdout.WriteLine($"已安装 {result.Mod.Name} v{result.Version.Version}（{result.Mod.Id}）");
                 stdout.WriteLine($"  {result.Mod.Files.Count} 个文件{(result.Enabled ? "，已加入启用集合" : string.Empty)}");
+                if (!string.IsNullOrWhiteSpace(result.Warning))
+                {
+                    stdout.WriteLine("  注意: " + result.Warning);
+                }
 
                 if (result.Mod.Warnings.Count > 0)
                 {

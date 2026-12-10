@@ -263,9 +263,13 @@ internal sealed class MainForm : Form
                 await webView.ExecuteScriptAsync("window.dispatchEvent(new CustomEvent('rrm:changed'))");
             }
 
+            var warningText = string.IsNullOrWhiteSpace(result.Warning)
+                ? string.Empty
+                : $"\r\n\r\n注意：{result.Warning}";
+
             MessageBox.Show(
                 this,
-                $"已导入 {result.Mod.Name}（{result.Mod.Files.Count} 个文件），并加入启用集合。\r\n到 mod 库确认后点部署。",
+                $"已导入 {result.Mod.Name}（{result.Mod.Files.Count} 个文件），并加入启用集合。{warningText}\r\n到 mod 库确认后点部署。",
                 "Nexus 下载",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
@@ -294,10 +298,10 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>nxm:// 的注册状态与开关（HKCU，随时可撤销）。</summary>
-    private void RegisterProtocolHandlers(JsonRpcDispatcher dispatcher)
+    private static void RegisterProtocolHandlers(JsonRpcDispatcher dispatcher, string dataRoot)
     {
         dispatcher
-            .On("protocol.status", _ => ProtocolStatus(session.DataRoot))
+            .On("protocol.status", _ => ProtocolStatus(dataRoot))
             .On("protocol.set", parameters =>
             {
                 var enabled = RpcParams.GetBool(parameters, "enabled") ?? false;
@@ -305,14 +309,14 @@ internal sealed class MainForm : Form
 
                 if (enabled)
                 {
-                    ProtocolRegistration.Register(executable, session.DataRoot);
+                    ProtocolRegistration.Register(executable, dataRoot);
                 }
                 else
                 {
                     ProtocolRegistration.Unregister();
                 }
 
-                return ProtocolStatus(session.DataRoot);
+                return ProtocolStatus(dataRoot);
             });
     }
 
@@ -429,7 +433,7 @@ internal sealed class MainForm : Form
             var jobs = new JobRunner(webView, dispatcher);
             dispatcher.On("jobs.run", jobs.Start);
             RegisterGameHandlers(session, dispatcher);
-            RegisterProtocolHandlers(dispatcher);
+            RegisterProtocolHandlers(dispatcher, session.DataRoot);
 
             // WebView2 的用户数据（缓存/Cookie）也放在数据目录里，保持便携、不写用户目录。
             var environment = await CoreWebView2Environment.CreateAsync(
