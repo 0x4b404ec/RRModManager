@@ -84,21 +84,23 @@ function onDragStrip(event: MouseEvent) {
       <Rail :games="games" :context="context" @select="selectContext" />
       <Sidebar :games="games" :context="context" :page="page" @navigate="page = $event" />
 
-      <main class="flex min-w-0 flex-1 flex-col">
-        <div v-if="error" class="border-b border-destructive/40 bg-destructive/10 px-6 py-2 text-xs text-destructive">
-          连接宿主失败：{{ error }}
+      <main class="flex min-w-0 flex-1 flex-col p-2 pt-1.5">
+        <div class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/60 bg-card/25">
+          <div v-if="error" class="border-b border-destructive/40 bg-destructive/10 px-6 py-2 text-xs text-destructive">
+            连接宿主失败：{{ error }}
+          </div>
+
+          <template v-if="context === 'home'">
+            <HomeView v-if="page === 'overview'" @select-game="selectContext" />
+            <GamesView v-else-if="page === 'games'" />
+            <SettingsView v-else :info="info" />
+          </template>
+
+          <template v-else>
+            <ModsView v-if="page === 'mods'" :key="context" :game-key="context" />
+            <StatusView v-else :key="context" :game-key="context" />
+          </template>
         </div>
-
-        <template v-if="context === 'home'">
-          <HomeView v-if="page === 'overview'" @select-game="selectContext" />
-          <GamesView v-else-if="page === 'games'" />
-          <SettingsView v-else :info="info" />
-        </template>
-
-        <template v-else>
-          <ModsView v-if="page === 'mods'" :key="context" :game-key="context" />
-          <StatusView v-else :key="context" :game-key="context" />
-        </template>
       </main>
     </div>
   </div>
