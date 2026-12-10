@@ -165,6 +165,8 @@ internal sealed class MainForm : Form
     /// <summary>nxm:// 链接入口：解析 → 找已注册游戏 → 确认 → 下载导入并启用。</summary>
     internal void HandleNexusLink(string url)
     {
+        BringToFrontForLink();
+
         if (session is null)
         {
             return;
@@ -266,11 +268,24 @@ internal sealed class MainForm : Form
         }
     }
 
+    /// <summary>浏览器把链接交过来时窗口可能在后面/最小化：先把它叫到前面，否则用户以为"没反应"。</summary>
+    private void BringToFrontForLink()
+    {
+        if (WindowState == FormWindowState.Minimized)
+        {
+            WindowState = FormWindowState.Normal;
+        }
+
+        Show();
+        Activate();
+        WindowChrome.BringToForeground(Handle);
+    }
+
     /// <summary>nxm:// 的注册状态与开关（HKCU，随时可撤销）。</summary>
-    private static void RegisterProtocolHandlers(JsonRpcDispatcher dispatcher)
+    private void RegisterProtocolHandlers(JsonRpcDispatcher dispatcher)
     {
         dispatcher
-            .On("protocol.status", _ => ProtocolStatus())
+            .On("protocol.status", _ => ProtocolStatus(session.DataRoot))
             .On("protocol.set", parameters =>
             {
                 var enabled = RpcParams.GetBool(parameters, "enabled") ?? false;
@@ -278,24 +293,24 @@ internal sealed class MainForm : Form
 
                 if (enabled)
                 {
-                    ProtocolRegistration.Register(executable);
+                    ProtocolRegistration.Register(executable, session.DataRoot);
                 }
                 else
                 {
                     ProtocolRegistration.Unregister();
                 }
 
-                return ProtocolStatus();
+                return ProtocolStatus(session.DataRoot);
             });
     }
 
-    private static object ProtocolStatus()
+    private static object ProtocolStatus(string dataRoot)
     {
         var executable = Environment.ProcessPath ?? Application.ExecutablePath;
         return new
         {
             registered = ProtocolRegistration.IsRegistered(),
-            command = ProtocolRegistration.CommandFor(executable),
+            command = ProtocolRegistration.CommandFor(executable, dataRoot),
         };
     }
 

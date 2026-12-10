@@ -17,7 +17,7 @@ internal static class Program
         // 放在单实例判定之前，避免"程序已经开着时注册命令被当作转发请求"。
         if (args.Any(arg => arg.Equals("--register-nxm", StringComparison.OrdinalIgnoreCase)))
         {
-            ProtocolRegistration.Register(Environment.ProcessPath!);
+            ProtocolRegistration.Register(Environment.ProcessPath!, dataRoot);
             return 0;
         }
 

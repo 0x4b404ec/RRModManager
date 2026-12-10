@@ -46,6 +46,12 @@ internal static class WindowChrome
     [DllImport("dwmapi.dll")]
     private static extern int DwmExtendFrameIntoClientArea(IntPtr window, ref Margins margins);
 
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr window);
+
+    /// <summary>浏览器把链接交过来时把窗口拉到前台；系统可能拒绝，失败也无所谓。</summary>
+    internal static void BringToForeground(IntPtr window) => SetForegroundWindow(window);
+
     /// <summary>由网页标题栏调用：把鼠标按下转成"拖动标题栏"，交给系统移动窗口。</summary>
     internal static void BeginDrag(Form form)
     {

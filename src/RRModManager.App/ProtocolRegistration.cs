@@ -12,7 +12,10 @@ internal static class ProtocolRegistration
     private const string Scheme = "nxm";
     private const string Root = @"Software\Classes\" + Scheme;
 
-    public static string CommandFor(string executablePath) => $"\"{executablePath}\" --nxm \"%1\"";
+    public static string CommandFor(string executablePath, string? dataRoot = null) =>
+        string.IsNullOrWhiteSpace(dataRoot)
+            ? $"\"{executablePath}\" --nxm \"%1\""
+            : $"\"{executablePath}\" --root \"{dataRoot}\" --nxm \"%1\"";
 
     public static bool IsRegistered()
     {
@@ -28,7 +31,7 @@ internal static class ProtocolRegistration
         }
     }
 
-    public static void Register(string executablePath)
+    public static void Register(string executablePath, string? dataRoot = null)
     {
         using var root = Registry.CurrentUser.CreateSubKey(Root);
         root.SetValue(null, "URL:NXM Protocol");
@@ -38,7 +41,7 @@ internal static class ProtocolRegistration
         icon.SetValue(null, $"\"{executablePath}\",0");
 
         using var command = root.CreateSubKey(@"shell\open\command");
-        command.SetValue(null, CommandFor(executablePath));
+        command.SetValue(null, CommandFor(executablePath, dataRoot));
     }
 
     public static void Unregister()
