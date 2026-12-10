@@ -486,14 +486,6 @@ async function togglePinned(preset: PresetInfo) {
           便携存储：数据放在程序目录下的 data/，不写用户目录。
         </p>
       </div>
-
-      <div class="rounded-xl border border-dashed border-border/70 p-5">
-        <div class="text-sm font-medium">下一步</div>
-        <ul class="mt-2 list-disc space-y-1 pl-5 text-xs text-muted-foreground">
-          <li>Nexus 搜索与安装页（P3）</li>
-          <li>profile（多套启用集合）与拖拽导入</li>
-        </ul>
-      </div>
     </div>
   </section>
 </template>
