@@ -176,7 +176,7 @@ internal sealed class MainForm : Form
     }
 
     private static string SteamHeaderCachePath(string dataRoot, string appId) =>
-        Path.Combine(dataRoot, "cache", "steam", appId + ".img");
+        Path.Combine(dataRoot, "cache", "steam", appId + ".jpg");
 
     /// <summary>识别 Steam AppID，抓一次商店头图缓存起来（左栏图标优先用它）。</summary>
     private void RegisterSteamHandlers(RrmSession session, JsonRpcDispatcher dispatcher)
@@ -211,6 +211,12 @@ internal sealed class MainForm : Form
                 hasIcon = TryCacheImage(headerUrl, SteamHeaderCachePath(session.DataRoot, appId));
             }
 
+            if (!hasIcon && info?.IconUrl is { Length: > 0 } iconUrl)
+            {
+                // 头图拿不到就退到商店小图标（也是 jpg，同一份缓存）。
+                hasIcon = TryCacheImage(iconUrl, SteamHeaderCachePath(session.DataRoot, appId));
+            }
+
             return new
             {
                 found = true,
@@ -221,8 +227,55 @@ internal sealed class MainForm : Form
         });
     }
 
-    private static bool TryCacheImage(string url, string destination)
+    /// <summary>启动时补全 Steam AppID 与头图（已识别的跳过，失败静默）。</summary>
+    private async Task AutoDetectSteamAsync()
     {
+        if (session is null)
+        {
+            return;
+        }
+
+        var changed = false;
+        foreach (var game in session.Games.List().Where(game => string.IsNullOrWhiteSpace(game.SteamAppId)))
+        {
+            var appId = SteamAppLocator.DetectAppId(game.GameDirectory, SteamRoot());
+            if (string.IsNullOrWhiteSpace(appId))
+            {
+                continue;
+            }
+
+            game.SteamAppId = appId;
+            session.Games.Save(game);
+            changed = true;
+
+            try
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+                var info = await new SteamAppInfoClient(http).FetchAsync(appId).ConfigureAwait(false);
+                var cache = SteamHeaderCachePath(session.DataRoot, appId);
+
+                if (info?.HeaderImageUrl is { Length: > 0 } header)
+                {
+                    TryCacheImage(header, cache);
+                }
+                else if (info?.IconUrl is { Length: > 0 } icon)
+                {
+                    TryCacheImage(icon, cache);
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                // 网络失败就保持 exe 图标，下次启动再试。
+            }
+        }
+
+        if (changed && webView.CoreWebView2 is not null && !IsDisposed)
+        {
+            BeginInvoke((Action)(() => webView.ExecuteScriptAsync("window.dispatchEvent(new CustomEvent('rrm:changed'))")));
+        }
+    }
+
+    private static bool TryCacheImage(string url, string destination)    {
         try
         {
             if (Fs.FileExists(destination))
@@ -265,7 +318,11 @@ internal sealed class MainForm : Form
                     var cached = SteamHeaderCachePath(session.DataRoot, game.SteamAppId);
                     if (Fs.FileExists(cached))
                     {
-                        icons[game.Key] = "data:image/png;base64," +
+                        // 头图是 JPEG：data URL 的 MIME 必须配套，否则会解码失败退回字母块。
+                        var mime = Path.GetExtension(cached).Equals(".png", StringComparison.OrdinalIgnoreCase)
+                            ? "image/png"
+                            : "image/jpeg";
+                        icons[game.Key] = $"data:{mime};base64," +
                                           Convert.ToBase64String(File.ReadAllBytes(cached));
                         continue;
                     }
@@ -511,6 +568,8 @@ internal sealed class MainForm : Form
 
     private sealed class EntryProgress(MainForm form, DownloadEntry entry) : IProgress<OperationProgress>
     {
+        private DateTime lastPost;
+
         public void Report(OperationProgress value)
         {
             if (value.Operation != ActivityNames.Download)
@@ -528,7 +587,12 @@ internal sealed class MainForm : Form
                 entry.Label = name;
             }
 
-            form.PostDownloadsState();
+            // 进度回调很密，限制到 ~7 次/秒；状态变化由 Pump 单独推。
+            if (DateTime.UtcNow - lastPost >= TimeSpan.FromMilliseconds(150))
+            {
+                lastPost = DateTime.UtcNow;
+                form.PostDownloadsState();
+            }
         }
     }
 
@@ -765,8 +829,7 @@ internal sealed class MainForm : Form
             RegisterFileHandlers(dispatcher);
 
             var jobs = new JobRunner(webView, dispatcher);
-            dispatcher.On("jobs.run", jobs.Start);
-            RegisterGameHandlers(session, dispatcher);
+            dispatcher.On("jobs.run", jobs.Start);            RegisterGameHandlers(session, dispatcher);
             RegisterSteamHandlers(session, dispatcher);
             RegisterProtocolHandlers(dispatcher, session.DataRoot);
             RegisterTrayHandlers(dispatcher);
@@ -808,6 +871,9 @@ internal sealed class MainForm : Form
 
             core.Navigate($"http://{VirtualHost}/index.html{RouteHash()}");
             Log("navigating");
+
+            // 已注册但还没有 Steam 信息的游戏：后台自动识别一次，图标会自己升级。
+            _ = Task.Run(AutoDetectSteamAsync);
         }
         catch (Exception ex)
         {

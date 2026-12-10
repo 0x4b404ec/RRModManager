@@ -21,6 +21,13 @@ const downloads = ref<DownloadItem[]>([])
 const activeDownloads = computed(
   () => downloads.value.filter((item) => item.status === 'running' || item.status === 'queued').length,
 )
+
+const downloadPercent = computed(() => {
+  const running = downloads.value.find(
+    (item) => item.status === 'running' && item.total && item.total > 0,
+  )
+  return running ? Math.min(100, Math.round((running.received / running.total!) * 100)) : null
+})
 const info = ref<AppInfo | null>(null)
 const error = ref<string | null>(null)
 
@@ -120,6 +127,15 @@ function openDownloads() {
   page.value = 'downloads'
 }
 
+/** 设置/下载中心是全局页：从游戏上下文点进来时先切回 Home。 */
+function onNavigate(next: string) {
+  if (next === 'settings' || next === 'downloads') {
+    context.value = 'home'
+  }
+
+  page.value = next
+}
+
 /** 顶部 10px 是隐形拖动区：没有标题栏时仍要能移动窗口，双击等于最大化。 */
 function onDragStrip(event: MouseEvent) {
   if (event.detail === 2) {
@@ -145,6 +161,7 @@ function onDragStrip(event: MouseEvent) {
         :icons="icons"
         :download-active="activeDownloads > 0"
         :download-count="activeDownloads"
+        :download-percent="downloadPercent"
         :version="info?.version ?? null"
         :context="context"
         @select="selectContext"
@@ -156,7 +173,7 @@ function onDragStrip(event: MouseEvent) {
         :context="context"
         :page="page"
         :download-count="activeDownloads"
-        @navigate="page = $event"
+        @navigate="onNavigate"
       />
 
       <main class="flex min-w-0 flex-1 flex-col">

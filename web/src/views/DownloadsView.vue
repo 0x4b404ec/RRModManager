@@ -14,6 +14,21 @@ function percent(item: DownloadItem) {
   return Math.min(100, Math.round((item.received / item.total) * 100))
 }
 
+function formatBytes(bytes: number) {
+  if (bytes >= 1 << 30) return `${(bytes / (1 << 30)).toFixed(2)} GB`
+  if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`
+  if (bytes >= 1 << 10) return `${(bytes / (1 << 10)).toFixed(0)} KB`
+  return `${bytes} B`
+}
+
+function progressDetail(item: DownloadItem) {
+  if (item.status !== 'running') return ''
+  if (item.total) {
+    return `${formatBytes(item.received)} / ${formatBytes(item.total)}`
+  }
+  return item.received > 0 ? `已下载 ${formatBytes(item.received)}` : '连接中…'
+}
+
 function statusText(item: DownloadItem) {
   switch (item.status) {
     case 'queued':
@@ -70,11 +85,17 @@ async function clearFinished() {
           <span class="ml-auto text-xs text-muted-foreground">{{ statusText(item) }}</span>
         </div>
 
-        <div v-if="item.status === 'running'" class="mt-2 h-1 overflow-hidden rounded-full bg-border">
-          <div
-            class="h-full rounded-full bg-primary transition-all"
-            :style="{ width: percent(item) === null ? '35%' : `${percent(item)}%` }"
-          />
+        <div v-if="item.status === 'running'" class="mt-2">
+          <div class="h-1 overflow-hidden rounded-full bg-border">
+            <div
+              class="h-full rounded-full bg-primary transition-all"
+              :style="{ width: percent(item) === null ? '35%' : `${percent(item)}%` }"
+            />
+          </div>
+          <div class="mt-1 flex justify-between text-[11px] text-muted-foreground">
+            <span>{{ progressDetail(item) }}</span>
+            <span v-if="percent(item) !== null" class="text-primary">{{ percent(item) }}%</span>
+          </div>
         </div>
 
         <p v-if="item.error" class="mt-1.5 text-xs text-destructive">{{ item.error }}</p>

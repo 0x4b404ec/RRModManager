@@ -35,7 +35,10 @@ async function detectSteam(game: GameDefinition) {
       return
     }
 
-    steamNote.value = `AppID ${result.appId}${result.name ? ' · ' + result.name : ''}${result.hasIcon ? ' · 已获取头图' : ''}`
+    steamNote.value =
+      `AppID ${result.appId}` +
+      (result.name ? ' · ' + result.name : '') +
+      (result.hasIcon ? ' · 已获取商店头图' : ' · 头图下载失败（可能是网络），图标仍用 exe')
     await load()
     window.dispatchEvent(new CustomEvent('rrm:changed'))
   } catch (caught) {

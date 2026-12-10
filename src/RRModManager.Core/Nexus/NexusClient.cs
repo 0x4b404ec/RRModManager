@@ -280,8 +280,8 @@ public sealed class NexusClient
                 await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                 received += read;
 
-                // 每 256KB 推一次，避免每 128KB 一条消息把 UI 刷爆。
-                if (progress is not null && received - lastReported >= 256 * 1024)
+                // 首块就报一次（小文件也能看到进度），之后每 64KB 一次。
+                if (progress is not null && (lastReported == 0 || received - lastReported >= 64 * 1024))
                 {
                     lastReported = received;
                     progress.Report((received, total));

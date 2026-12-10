@@ -10,7 +10,6 @@ const homeItems = [
   { id: 'overview', label: '概览', icon: LayoutDashboard },
   { id: 'games', label: '游戏', icon: Gamepad2 },
   { id: 'downloads', label: '下载中心', icon: Download },
-  { id: 'settings', label: '设置', icon: Settings },
 ]
 
 const gameItems = [
@@ -58,6 +57,18 @@ const items = computed(() => (props.context === 'home' ? homeItems : gameItems))
       <p class="truncate font-mono text-[11px] leading-relaxed text-muted-foreground/80" :title="game.gameDirectory">
         {{ game.gameDirectory }}
       </p>
+    </div>
+
+    <!-- 设置固定在侧栏最下 -->
+    <div class="border-t border-border/70 p-2" :class="game ? '' : 'mt-auto'">
+      <button
+        class="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors"
+        :class="page === 'settings' ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/50'"
+        @click="emit('navigate', 'settings')"
+      >
+        <Settings class="size-4" />
+        设置
+      </button>
     </div>
   </aside>
 </template>

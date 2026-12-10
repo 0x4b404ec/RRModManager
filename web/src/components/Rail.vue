@@ -9,6 +9,7 @@ const props = defineProps<{
   icons: Record<string, string>
   downloadActive: boolean
   downloadCount: number
+  downloadPercent: number | null
   version: string | null
   context: string
 }>()
@@ -110,6 +111,9 @@ function hue(key: string) {
           {{ downloadCount }}
         </span>
       </button>
+      <div v-if="downloadActive && downloadPercent !== null" class="mb-1 text-center text-[10px] text-primary">
+        {{ downloadPercent }}%
+      </div>
 
       <div data-rrm-rail-version class="text-center text-[10px] text-muted-foreground/70">{{ version ? `v${version}` : '' }}</div>
     </div>
