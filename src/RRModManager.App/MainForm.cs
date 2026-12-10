@@ -39,6 +39,7 @@ internal sealed class MainForm : Form
     private bool allowExit;
     private NotifyIcon? trayIcon;
     private readonly List<DownloadEntry> downloads = [];
+    private readonly Dictionary<string, CancellationTokenSource> downloadTokens = [];
     private bool pumpingDownloads;
 
     public MainForm(
@@ -428,6 +429,9 @@ internal sealed class MainForm : Form
                 entry.Status = "running";
                 PostDownloadsState();
 
+                var cancellation = new CancellationTokenSource();
+                downloadTokens[entry.Id] = cancellation;
+
                 try
                 {
                     var apiKey = new NexusCredentialStore(dataRoot).Load();
@@ -449,7 +453,8 @@ internal sealed class MainForm : Form
                         entry.ModId,
                         entry.FileId,
                         enable: true,
-                        progress: new EntryProgress(this, entry));
+                        progress: new EntryProgress(this, entry),
+                        cancellationToken: cancellation.Token);
 
                     entry.Status = "done";
                     entry.Version = result.Version.Version;
@@ -461,10 +466,21 @@ internal sealed class MainForm : Form
                         await webView.ExecuteScriptAsync("window.dispatchEvent(new CustomEvent('rrm:changed'))");
                     }
                 }
+                catch (OperationCanceledException)
+                {
+                    entry.Status = "cancelled";
+                    entry.Error = "已取消并清理未完成的文件";
+                    CleanupPartialDownloads();
+                }
                 catch (Exception ex)
                 {
                     entry.Status = "failed";
                     entry.Error = ex.Message;
+                }
+                finally
+                {
+                    downloadTokens.Remove(entry.Id);
+                    cancellation.Dispose();
                 }
 
                 PostDownloadsState();
@@ -530,12 +546,56 @@ internal sealed class MainForm : Form
     {
         dispatcher
             .On("downloads.list", _ => new { items = DownloadsDto() })
+            .On("downloads.cancel", parameters =>
+            {
+                var id = RpcParams.RequireString(parameters, "id");
+                var entry = downloads.FirstOrDefault(item => item.Id == id);
+                if (entry is null)
+                {
+                    return new { items = DownloadsDto() };
+                }
+
+                if (entry.Status == "queued")
+                {
+                    entry.Status = "cancelled";
+                    entry.Error = "已取消（尚未开始下载）";
+                }
+                else if (entry.Status == "running" && downloadTokens.TryGetValue(id, out var token))
+                {
+                    token.Cancel();
+                }
+
+                PostDownloadsState();
+                return new { items = DownloadsDto() };
+            })
             .On("downloads.clear", _ =>
             {
-                downloads.RemoveAll(entry => entry.Status is "done" or "failed");
+                downloads.RemoveAll(entry => entry.Status is "done" or "failed" or "cancelled");
                 PostDownloadsState();
                 return new { items = DownloadsDto() };
             });
+    }
+
+    /// <summary>取消后清掉没下完的片段，避免下次误续传一份被放弃的文件。</summary>
+    private void CleanupPartialDownloads()
+    {
+        try
+        {
+            var temp = Path.Combine(dataRoot, "tmp", "nexus");
+            if (!Fs.DirectoryExists(temp))
+            {
+                return;
+            }
+
+            foreach (var file in Directory.EnumerateFiles(Fs.Long(temp), "*.part", SearchOption.TopDirectoryOnly))
+            {
+                Fs.DeleteFile(file);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 清理失败不影响主流程。
+        }
     }
 
     /// <summary>验证下载中心链路：塞一条假任务并推状态，页面应出现左栏下载图标。</summary>

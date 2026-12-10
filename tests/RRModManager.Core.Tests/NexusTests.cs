@@ -145,6 +145,47 @@ public class NexusClientTests
     }
 
     [Fact]
+    public async Task ResumesPartialDownloadWithRange()
+    {
+        using var workspace = new TempWorkspace();
+        var destination = Path.Combine(workspace.Path, "mod.zip");
+        File.WriteAllText(destination + ".part", "hello ");
+
+        var handler = new StubHandler(request =>
+        {
+            Assert.Equal("bytes=6-", request.Headers.Range?.ToString());
+            var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
+            {
+                Content = new ByteArrayContent("world"u8.ToArray()),
+            };
+            response.Content.Headers.ContentRange = new System.Net.Http.Headers.ContentRangeHeaderValue(6, 10, 11);
+            return response;
+        });
+
+        await Client(handler).DownloadAsync("https://cdn.example/mod.zip", destination);
+
+        Assert.Equal("hello world", File.ReadAllText(destination));
+        Assert.False(File.Exists(destination + ".part"));
+    }
+
+    [Fact]
+    public async Task RestartsWhenServerIgnoresRange()
+    {
+        using var workspace = new TempWorkspace();
+        var destination = Path.Combine(workspace.Path, "mod.zip");
+        File.WriteAllText(destination + ".part", "stale");
+
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent("fresh"u8.ToArray()),
+        });
+
+        await Client(handler).DownloadAsync("https://cdn.example/mod.zip", destination);
+
+        Assert.Equal("fresh", File.ReadAllText(destination));
+    }
+
+    [Fact]
     public async Task ResolvesSiteModIdBeforeListingFiles()
     {
         // nxm:// 链接里的 218 是站点号；全局 id 是 24146306138330。

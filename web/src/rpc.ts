@@ -312,6 +312,7 @@ class MockRpc implements RpcClient {
         return { closeToTray: Boolean(params?.closeToTray) } as T
       case 'downloads.list':
       case 'downloads.clear':
+      case 'downloads.cancel':
         return { items: [] } as T
       case 'steam.detect':
         return { found: false, appId: null, name: null, hasIcon: false } as T

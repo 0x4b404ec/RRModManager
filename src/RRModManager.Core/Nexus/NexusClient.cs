@@ -249,12 +249,30 @@ public sealed class NexusClient
         IProgress<(long Received, long? Total)>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        Io.Fs.EnsureDirectory(Path.GetDirectoryName(destination)!);
+
+        // 断点续传：上一次中断留下的 .part 接着下；服务器不支持 Range 会自动从头来。
+        var partPath = destination + ".part";
+        var existing = Io.Fs.FileExists(partPath) ? Io.Fs.FileLength(partPath) : 0;
+
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.ParseAdd($"{ApplicationName}/{applicationVersion}");
+        if (existing > 0)
+        {
+            request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(existing, null);
+        }
 
         using var response = await http
             .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
+
+        var resumed = existing > 0 && response.StatusCode == HttpStatusCode.PartialContent;
+        if (!resumed && existing > 0)
+        {
+            // 服务器忽略了 Range：丢弃旧片段，从头下。
+            Io.Fs.DeleteFile(partPath);
+            existing = 0;
+        }
 
         if (!response.IsSuccessStatusCode)
         {
@@ -263,15 +281,21 @@ public sealed class NexusClient
 
         var suggestedName = response.Content.Headers.ContentDisposition?.FileNameStar
                             ?? response.Content.Headers.ContentDisposition?.FileName?.Trim('"');
-        var total = response.Content.Headers.ContentLength;
-        Io.Fs.EnsureDirectory(Path.GetDirectoryName(destination)!);
-        var temp = destination + ".tmp";
-        long received = 0;
-        long lastReported = 0;
+
+        long? total = resumed
+            ? response.Content.Headers.ContentRange?.Length
+            : response.Content.Headers.ContentLength;
+
+        var received = existing;
+        var lastReported = existing;
 
         await using (var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
         await using (var output = new FileStream(
-            Io.Fs.Long(temp), FileMode.Create, FileAccess.Write, FileShare.None, 128 * 1024))
+            Io.Fs.Long(partPath),
+            resumed ? FileMode.Append : FileMode.Create,
+            FileAccess.Write,
+            FileShare.None,
+            128 * 1024))
         {
             var buffer = new byte[128 * 1024];
             int read;
@@ -290,7 +314,7 @@ public sealed class NexusClient
         }
 
         progress?.Report((received, total));
-        Io.Fs.Move(temp, destination, overwrite: true);
+        Io.Fs.Move(partPath, destination, overwrite: true);
         return new DownloadedFile(destination, suggestedName, received);
     }
 

@@ -37,9 +37,16 @@ function statusText(item: DownloadItem) {
       return percent(item) === null ? '下载中…' : `下载中 ${percent(item)}%`
     case 'done':
       return item.version ? `已完成 v${item.version}` : '已完成'
+    case 'cancelled':
+      return '已取消'
     default:
       return '失败'
   }
+}
+
+async function cancel(item: DownloadItem) {
+  await rpc.call('downloads.cancel', { id: item.id })
+  emit('changed')
 }
 
 async function clearFinished() {
@@ -83,6 +90,14 @@ async function clearFinished() {
 
           <span class="truncate text-sm font-medium">{{ item.label }}</span>
           <span class="ml-auto text-xs text-muted-foreground">{{ statusText(item) }}</span>
+          <button
+            v-if="item.status === 'running' || item.status === 'queued'"
+            class="rounded border border-border px-2 py-0.5 text-[11px] hover:bg-accent"
+            title="停止并清理未完成的文件"
+            @click="cancel(item)"
+          >
+            取消
+          </button>
         </div>
 
         <div v-if="item.status === 'running'" class="mt-2">

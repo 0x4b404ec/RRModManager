@@ -127,6 +127,11 @@ function openDownloads() {
   page.value = 'downloads'
 }
 
+function openSettings() {
+  context.value = 'home'
+  page.value = 'settings'
+}
+
 /** 设置/下载中心是全局页：从游戏上下文点进来时先切回 Home。 */
 function onNavigate(next: string) {
   if (next === 'settings' || next === 'downloads') {
@@ -167,6 +172,7 @@ function onDragStrip(event: MouseEvent) {
         @select="selectContext"
         @register-preset="registerPreset"
         @open-downloads="openDownloads"
+        @open-settings="openSettings"
       />
       <Sidebar
         :games="games"

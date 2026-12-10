@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { LayoutDashboard, Gamepad2, Settings, Layers, Activity, FolderOpen, Download } from '@lucide/vue'
+import { LayoutDashboard, Gamepad2, Layers, Activity, FolderOpen, Download } from '@lucide/vue'
 import type { GameDefinition } from '../types'
 
 const props = defineProps<{ context: string; page: string; games: GameDefinition[]; downloadCount: number }>()
@@ -57,18 +57,6 @@ const items = computed(() => (props.context === 'home' ? homeItems : gameItems))
       <p class="truncate font-mono text-[11px] leading-relaxed text-muted-foreground/80" :title="game.gameDirectory">
         {{ game.gameDirectory }}
       </p>
-    </div>
-
-    <!-- 设置固定在侧栏最下 -->
-    <div class="border-t border-border/70 p-2" :class="game ? '' : 'mt-auto'">
-      <button
-        class="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors"
-        :class="page === 'settings' ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/50'"
-        @click="emit('navigate', 'settings')"
-      >
-        <Settings class="size-4" />
-        设置
-      </button>
     </div>
   </aside>
 </template>

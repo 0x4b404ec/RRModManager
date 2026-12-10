@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { House, Plus, Loader2 } from '@lucide/vue'
+import { House, Plus, Loader2, Settings, RotateCcw } from '@lucide/vue'
 import type { GameDefinition, PresetInfo } from '../types'
 
 const props = defineProps<{
@@ -18,6 +18,7 @@ const emit = defineEmits<{
   (event: 'select', value: string): void
   (event: 'registerPreset', presetId: string): void
   (event: 'openDownloads'): void
+  (event: 'openSettings'): void
 }>()
 
 /** 预置但还没指定目录的游戏：出现在左栏，点了先选目录。 */
@@ -94,12 +95,20 @@ function hue(key: string) {
       </span>
     </button>
 
-    <!-- 底部：下载图标 + 版本号 -->
-    <div class="mt-auto w-full px-1.5 pb-1">
+    <!-- 底部：设置 / 下载图标 / 版本号 -->
+    <div class="mt-auto flex w-full flex-col items-center px-1.5 pb-1">
+      <button
+        class="mb-1 flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        title="设置"
+        @click="emit('openSettings')"
+      >
+        <Settings class="size-5" />
+      </button>
+
       <button
         v-if="downloadActive"
         data-rrm-download-icon
-        class="relative mx-auto mb-2 flex size-9 items-center justify-center rounded-lg bg-primary/15 text-primary transition-colors hover:bg-primary/25"
+        class="relative mb-1 flex size-9 items-center justify-center rounded-lg bg-primary/15 text-primary transition-colors hover:bg-primary/25"
         :title="`下载中 ${downloadCount} 项（点击打开下载中心）`"
         @click="emit('openDownloads')"
       >
@@ -111,6 +120,7 @@ function hue(key: string) {
           {{ downloadCount }}
         </span>
       </button>
+
       <div v-if="downloadActive && downloadPercent !== null" class="mb-1 text-center text-[10px] text-primary">
         {{ downloadPercent }}%
       </div>
