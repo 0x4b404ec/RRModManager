@@ -5,14 +5,45 @@ import { ref, onMounted } from 'vue'
 
 const games = ref<GameDefinition[]>([])
 const error = ref<string | null>(null)
+const steamBusy = ref<string | null>(null)
+const steamNote = ref<string | null>(null)
+
+async function load() {
+  games.value = await rpc.call<GameDefinition[]>('games.list')
+}
 
 onMounted(async () => {
   try {
-    games.value = await rpc.call<GameDefinition[]>('games.list')
+    await load()
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
   }
 })
+
+/** 从游戏目录反查 Steam AppID，抓商店头图当左栏图标。 */
+async function detectSteam(game: GameDefinition) {
+  steamBusy.value = game.key
+  steamNote.value = null
+  try {
+    const result = await rpc.call<{ found: boolean; appId?: string | null; name?: string | null; hasIcon?: boolean }>(
+      'steam.detect',
+      { gameKey: game.key },
+    )
+
+    if (!result.found) {
+      steamNote.value = `没找到 ${game.displayName} 的 AppID（目录里没有 steam_appid.txt，Steam 库清单也没匹配到）`
+      return
+    }
+
+    steamNote.value = `AppID ${result.appId}${result.name ? ' · ' + result.name : ''}${result.hasIcon ? ' · 已获取头图' : ''}`
+    await load()
+    window.dispatchEvent(new CustomEvent('rrm:changed'))
+  } catch (caught) {
+    steamNote.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    steamBusy.value = null
+  }
+}
 </script>
 
 <template>
@@ -48,7 +79,19 @@ onMounted(async () => {
           <span v-if="game.requiresReframework" class="rounded bg-primary/15 px-1.5 py-0.5 text-xs text-primary">
             需要 REFramework
           </span>
+          <button
+            class="rounded border border-border px-2 py-0.5 text-xs hover:bg-accent disabled:opacity-40"
+            :disabled="steamBusy === game.key"
+            @click="detectSteam(game)"
+          >
+            {{ steamBusy === game.key ? '识别中…' : '识别 Steam' }}
+          </button>
         </div>
+
+        <p v-if="game.steamAppId" class="mt-1 font-mono text-[11px] text-muted-foreground">
+          Steam AppID {{ game.steamAppId }}
+        </p>
+        <p v-if="steamNote" class="mt-1 text-[11px] text-muted-foreground">{{ steamNote }}</p>
       </article>
     </div>
   </section>

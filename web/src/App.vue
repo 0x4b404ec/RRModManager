@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import WindowControls from './components/WindowControls.vue'
 import Rail from './components/Rail.vue'
 import Sidebar from './components/Sidebar.vue'
@@ -8,34 +8,33 @@ import GamesView from './views/GamesView.vue'
 import ModsView from './views/ModsView.vue'
 import StatusView from './views/StatusView.vue'
 import SettingsView from './views/SettingsView.vue'
+import DownloadsView from './views/DownloadsView.vue'
 import { rpc, windowApi } from './rpc'
-import type { AppInfo, GameDefinition, PresetInfo } from './types'
+import type { AppInfo, DownloadItem, GameDefinition, PresetInfo } from './types'
 
 const context = ref('home')
 const page = ref('overview')
 const games = ref<GameDefinition[]>([])
 const presets = ref<PresetInfo[]>([])
 const icons = ref<Record<string, string>>({})
-const download = ref<{ label: string; received: number; total: number | null } | null>(null)
+const downloads = ref<DownloadItem[]>([])
+const activeDownloads = computed(
+  () => downloads.value.filter((item) => item.status === 'running' || item.status === 'queued').length,
+)
 const info = ref<AppInfo | null>(null)
 const error = ref<string | null>(null)
 
 onMounted(async () => {
   rpc.onNotification((notification) => {
-    if (notification.method === 'download.progress') {
-      download.value = {
-        label: String(notification.params.label ?? '下载'),
-        received: Number(notification.params.received ?? 0),
-        total: notification.params.total == null ? null : Number(notification.params.total),
-      }
-    } else if (notification.method === 'download.done') {
-      download.value = null
+    if (notification.method === 'downloads.state') {
+      downloads.value = (notification.params.items as DownloadItem[]) ?? []
     }
   })
 
   try {
     info.value = await rpc.call<AppInfo>('app.info')
     await reloadGames()
+    await reloadDownloads()
     // 窗口控制是宿主能力：这里顺带验证宿主注册了 window.*，缺了就是装配错误。
     await windowApi.state()
     applyHash()
@@ -46,7 +45,18 @@ onMounted(async () => {
     window.__rrmError = error.value
     window.__rrmReady = true
   }
+
+  // 导入/部署/下载完成都走这个事件：刷新游戏图标与下载状态。
+  window.addEventListener('rrm:changed', () => {
+    void reloadGames()
+    void reloadDownloads()
+  })
 })
+
+async function reloadDownloads() {
+  const result = await rpc.call<{ items: DownloadItem[] }>('downloads.list')
+  downloads.value = result.items
+}
 
 async function reloadGames() {
   games.value = await rpc.call<GameDefinition[]>('games.list')
@@ -83,6 +93,12 @@ function applyHash() {
     }
   }
 
+  if (parts[0] === 'downloads') {
+    context.value = 'home'
+    page.value = 'downloads'
+    return
+  }
+
   context.value = 'home'
   page.value = parts[0] === 'home' && parts[1] ? parts[1] : 'overview'
 }
@@ -97,6 +113,11 @@ watch([context, page], () => {
 function selectContext(key: string) {
   context.value = key
   page.value = key === 'home' ? 'overview' : 'mods'
+}
+
+function openDownloads() {
+  context.value = 'home'
+  page.value = 'downloads'
 }
 
 /** 顶部 10px 是隐形拖动区：没有标题栏时仍要能移动窗口，双击等于最大化。 */
@@ -122,13 +143,21 @@ function onDragStrip(event: MouseEvent) {
         :games="games"
         :presets="presets"
         :icons="icons"
-        :download="download"
+        :download-active="activeDownloads > 0"
+        :download-count="activeDownloads"
         :version="info?.version ?? null"
         :context="context"
         @select="selectContext"
         @register-preset="registerPreset"
+        @open-downloads="openDownloads"
       />
-      <Sidebar :games="games" :context="context" :page="page" @navigate="page = $event" />
+      <Sidebar
+        :games="games"
+        :context="context"
+        :page="page"
+        :download-count="activeDownloads"
+        @navigate="page = $event"
+      />
 
       <main class="flex min-w-0 flex-1 flex-col">
         <!-- 内容上方留出约 65px 的空白带：拖动窗口 + 放浮动按钮，不占用内容面板 -->
@@ -143,6 +172,7 @@ function onDragStrip(event: MouseEvent) {
             <template v-if="context === 'home'">
               <HomeView v-if="page === 'overview'" @select-game="selectContext" />
               <GamesView v-else-if="page === 'games'" />
+              <DownloadsView v-else-if="page === 'downloads'" :items="downloads" @changed="reloadDownloads" />
               <SettingsView
                 v-else
                 :info="info"
@@ -154,7 +184,8 @@ function onDragStrip(event: MouseEvent) {
             </template>
 
             <template v-else>
-              <ModsView v-if="page === 'mods'" :key="context" :game-key="context" />
+              <DownloadsView v-if="page === 'downloads'" :items="downloads" @changed="reloadDownloads" />
+              <ModsView v-else-if="page === 'mods'" :key="context" :game-key="context" />
               <StatusView v-else :key="context" :game-key="context" />
             </template>
           </div>

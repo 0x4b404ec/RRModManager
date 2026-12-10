@@ -7,9 +7,11 @@ using RRModManager.Core;
 using RRModManager.Core.Activities;
 using RRModManager.Core.Application;
 using RRModManager.Core.Games;
+using RRModManager.Core.Io;
 using RRModManager.Core.Nexus;
 using RRModManager.Core.Protocol;
 using RRModManager.Core.Serialization;
+using RRModManager.Core.Steam;
 
 namespace RRModManager.App;
 
@@ -33,6 +35,11 @@ internal sealed class MainForm : Form
     private readonly WebView2 webView;
     private readonly string? selfTestLogPath;
     private RrmSession? session;
+    private bool closeToTray;
+    private bool allowExit;
+    private NotifyIcon? trayIcon;
+    private readonly List<DownloadEntry> downloads = [];
+    private bool pumpingDownloads;
 
     public MainForm(
         string dataRoot,
@@ -146,6 +153,101 @@ internal sealed class MainForm : Form
     }
 
     private static readonly Dictionary<string, string> IconCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Steam 安装根（注册表里的 SteamPath；取不到就用默认安装目录）。</summary>
+    private static string? SteamRoot()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam");
+            if (key?.GetValue("SteamPath") is string path && !string.IsNullOrWhiteSpace(path))
+            {
+                return path;
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // 读不到注册表就退回默认路径。
+        }
+
+        var fallback = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Steam");
+        return Directory.Exists(fallback) ? fallback : null;
+    }
+
+    private static string SteamHeaderCachePath(string dataRoot, string appId) =>
+        Path.Combine(dataRoot, "cache", "steam", appId + ".img");
+
+    /// <summary>识别 Steam AppID，抓一次商店头图缓存起来（左栏图标优先用它）。</summary>
+    private void RegisterSteamHandlers(RrmSession session, JsonRpcDispatcher dispatcher)
+    {
+        dispatcher.On("steam.detect", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            var appId = SteamAppLocator.DetectAppId(game.GameDirectory, SteamRoot());
+
+            if (string.IsNullOrWhiteSpace(appId))
+            {
+                return new { found = false, appId = (string?)null, name = (string?)null, hasIcon = false };
+            }
+
+            game.SteamAppId = appId;
+            session.Games.Save(game);
+
+            SteamAppInfo? info;
+            try
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+                info = new SteamAppInfoClient(http).FetchAsync(appId).GetAwaiter().GetResult();
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                info = null;
+            }
+
+            var hasIcon = false;
+            if (info?.HeaderImageUrl is { Length: > 0 } headerUrl)
+            {
+                hasIcon = TryCacheImage(headerUrl, SteamHeaderCachePath(session.DataRoot, appId));
+            }
+
+            return new
+            {
+                found = true,
+                appId,
+                name = info?.Name,
+                hasIcon,
+            };
+        });
+    }
+
+    private static bool TryCacheImage(string url, string destination)
+    {
+        try
+        {
+            if (Fs.FileExists(destination))
+            {
+                return true;
+            }
+
+            Fs.EnsureDirectory(Path.GetDirectoryName(destination)!);
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+            var bytes = http.GetByteArrayAsync(url).GetAwaiter().GetResult();
+            if (bytes.Length == 0)
+            {
+                return false;
+            }
+
+            var temp = destination + ".tmp";
+            File.WriteAllBytes(temp, bytes);
+            File.Move(temp, destination, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
+        {
+            return false;
+        }
+    }
     /// <summary>
     /// 左栏图标：直接取游戏目录里最大那个 exe 的关联图标（RE 系与 UE 都适用）。
     /// 没有 exe 或取不到图标时返回空，页面会退回首字母色块。
@@ -157,6 +259,18 @@ internal sealed class MainForm : Form
             var icons = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var game in session.Games.List())
             {
+                // 有 Steam 头图缓存就优先用（比 exe 图标好看），否则退到 exe 图标。
+                if (!string.IsNullOrWhiteSpace(game.SteamAppId))
+                {
+                    var cached = SteamHeaderCachePath(session.DataRoot, game.SteamAppId);
+                    if (Fs.FileExists(cached))
+                    {
+                        icons[game.Key] = "data:image/png;base64," +
+                                          Convert.ToBase64String(File.ReadAllBytes(cached));
+                        continue;
+                    }
+                }
+
                 var icon = TryReadGameIcon(game.GameDirectory);
                 if (icon is not null)
                 {
@@ -209,49 +323,113 @@ internal sealed class MainForm : Form
         var confirm = MessageBox.Show(
             this,
             $"从 Nexus 下载 mod {link.ModId} 到「{game.DisplayName}」？{filePart}\r\n\r\n" +
-            "下载后会自动导入并加入启用集合；部署仍需在界面里确认。",
+            "任务会进入下载中心，按顺序执行；完成后可在 mod 库确认并部署。",
             "Nexus 下载",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Question);
 
         if (confirm == DialogResult.Yes)
         {
-            _ = InstallFromLinkAsync(game, link);
+            downloads.Add(new DownloadEntry
+            {
+                Label = $"Mod {link.ModId}",
+                GameKey = game.Key,
+                ModId = link.ModId,
+                FileId = link.FileId,
+                Key = link.Key,
+                Expires = link.Expires,
+            });
+
+            PostDownloadsState();
+            _ = PumpDownloadsAsync();
         }
     }
 
-    /// <summary>验证"左栏下载进度"链路：宿主推一条假进度，页面上必须出现进度条。</summary>
-    private async Task RunDownloadNotificationSelfTestAsync()
+    private void HandlePendingLink()
     {
-        // 故意从线程池调用：验证宿主把通知切回 UI 线程（否则会抛 CoreWebView2 UI thread 错误）。
-        await Task.Run(() => PostDownloadProgress("selftest.zip", new OperationProgress(
-            ActivityNames.Download, "download", 2 * 1024 * 1024, 4 * 1024 * 1024, "selftest.zip")));
+        if (pendingLink is null || linkHandled)
+        {
+            return;
+        }
 
-        await Task.Delay(600);
-
-        var present = await webView.ExecuteScriptAsync(
-            "document.querySelector('[data-rrm-download]') !== null");
-        var text = await webView.ExecuteScriptAsync(
-            "(document.querySelector('[data-rrm-download]')?.textContent || '').trim()");
-
-        PostDownloadFinished("selftest.zip", ok: true);
-        Log($"download-ui present={present} text={text}");
-        ExitCode = present == "true" && text.Contains("50", StringComparison.Ordinal) ? 0 : 1;
-        Close();
+        linkHandled = true;
+        HandleNexusLink(pendingLink);
     }
 
-    /// <summary>把后台下载进度推给页面：左栏底部显示进度条与文件名。</summary>
-    private void PostDownloadProgress(string label, OperationProgress progress)
+    /// <summary>顺序执行下载队列；进度与状态通过 downloads.state 推给页面。</summary>
+    private async Task PumpDownloadsAsync()    {
+        if (pumpingDownloads)
+        {
+            return;
+        }
+
+        pumpingDownloads = true;
+        try
+        {
+            while (downloads.FirstOrDefault(entry => entry.Status == "queued") is { } entry)
+            {
+                entry.Status = "running";
+                PostDownloadsState();
+
+                try
+                {
+                    var apiKey = new NexusCredentialStore(dataRoot).Load();
+                    if (string.IsNullOrWhiteSpace(apiKey))
+                    {
+                        throw new RrmException("还没有保存 Nexus API key（设置 → Nexus 账号）");
+                    }
+
+                    var client = new NexusClient(
+                        new HttpClient { Timeout = TimeSpan.FromMinutes(10) },
+                        apiKey,
+                        ReadVersion(),
+                        entry.Key,
+                        entry.Expires);
+
+                    var installer = new NexusInstaller(client, session!, Path.Combine(dataRoot, "tmp", "nexus"));
+                    var result = await installer.InstallAsync(
+                        entry.GameKey,
+                        entry.ModId,
+                        entry.FileId,
+                        enable: true,
+                        progress: new EntryProgress(this, entry));
+
+                    entry.Status = "done";
+                    entry.Version = result.Version.Version;
+                    entry.Note = result.Warning;
+                    entry.Received = entry.Total ?? entry.Received;
+
+                    if (webView.CoreWebView2 is not null)
+                    {
+                        await webView.ExecuteScriptAsync("window.dispatchEvent(new CustomEvent('rrm:changed'))");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    entry.Status = "failed";
+                    entry.Error = ex.Message;
+                }
+
+                PostDownloadsState();
+            }
+        }
+        finally
+        {
+            pumpingDownloads = false;
+            PostDownloadsState();
+        }
+    }
+
+    private void PostDownloadsState()
     {
         if (IsDisposed)
         {
             return;
         }
 
-        // 进度回调可能来自线程池（Core 里 Progress<T> 没捕获到 UI 上下文），必须切回 UI 线程。
         if (InvokeRequired)
         {
-            BeginInvoke((Action)(() => PostDownloadProgress(label, progress)));
+            BeginInvoke((Action)PostDownloadsState);
             return;
         }
 
@@ -264,13 +442,8 @@ internal sealed class MainForm : Form
         var message = JsonSerializer.Serialize(new
         {
             jsonrpc = "2.0",
-            method = "download.progress",
-            @params = new
-            {
-                label = progress.Message is { Length: > 0 } name ? name : label,
-                received = progress.Current ?? 0,
-                total = progress.Total,
-            },
+            method = "downloads.state",
+            @params = new { items = DownloadsDto() },
         }, JsonIo.Compact);
 
         try
@@ -283,125 +456,79 @@ internal sealed class MainForm : Form
         }
     }
 
-    private void PostDownloadFinished(string label, bool ok)
+    private object[] DownloadsDto() => downloads.Select(entry => (object)new
     {
-        if (IsDisposed)
-        {
-            return;
-        }
+        entry.Id,
+        entry.Label,
+        entry.GameKey,
+        entry.Status,
+        entry.Received,
+        entry.Total,
+        entry.Error,
+        entry.Note,
+        entry.Version,
+    }).ToArray();
 
-        if (InvokeRequired)
-        {
-            BeginInvoke((Action)(() => PostDownloadFinished(label, ok)));
-            return;
-        }
-
-        var core = webView.CoreWebView2;
-        if (core is null)
-        {
-            return;
-        }
-
-        var message = JsonSerializer.Serialize(new
-        {
-            jsonrpc = "2.0",
-            method = "download.done",
-            @params = new { label, ok },
-        }, JsonIo.Compact);
-
-        try
-        {
-            core.PostWebMessageAsJson(message);
-        }
-        catch (InvalidOperationException)
-        {
-        }
-    }
-
-    private void HandlePendingLink()    {
-        if (pendingLink is null || linkHandled)
-        {
-            return;
-        }
-
-        linkHandled = true;
-        HandleNexusLink(pendingLink);
-    }
-
-    private async Task InstallFromLinkAsync(GameDefinition game, NexusLink link)
+    private void RegisterDownloadHandlers(JsonRpcDispatcher dispatcher)
     {
-        UseWaitCursor = true;
-        try
-        {
-            var apiKey = new NexusCredentialStore(dataRoot).Load();
-            if (string.IsNullOrWhiteSpace(apiKey))
+        dispatcher
+            .On("downloads.list", _ => new { items = DownloadsDto() })
+            .On("downloads.clear", _ =>
             {
-                // 顺手把界面切到设置页，用户点一下就能去填 key。
-                if (webView.CoreWebView2 is not null)
-                {
-                    await webView.ExecuteScriptAsync("location.hash = '#/home/settings'");
-                }
-
-                MessageBox.Show(
-                    this,
-                    "还没有保存 Nexus API key。\r\n已帮你打开「设置 → Nexus 账号」，粘贴 key 保存后再点一次下载。",
-                    "Nexus 下载",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
-                return;
-            }
-
-            var client = new NexusClient(
-                new HttpClient { Timeout = TimeSpan.FromMinutes(10) },
-                apiKey,
-                ReadVersion(),
-                link.Key,
-                link.Expires);
-
-            var installer = new NexusInstaller(client, session!, Path.Combine(dataRoot, "tmp", "nexus"));
-            var result = await installer.InstallAsync(
-                game.Key,
-                link.ModId,
-                link.FileId,
-                enable: true,
-                progress: new PageProgress(this, $"Mod {link.ModId}"));
-            PostDownloadFinished($"Mod {link.ModId}", true);
-
-            if (webView.CoreWebView2 is not null)
-            {
-                await webView.ExecuteScriptAsync("window.dispatchEvent(new CustomEvent('rrm:changed'))");
-            }
-
-            var warningText = string.IsNullOrWhiteSpace(result.Warning)
-                ? string.Empty
-                : $"\r\n\r\n注意：{result.Warning}";
-
-            MessageBox.Show(
-                this,
-                $"已导入 {result.Mod.Name}（{result.Mod.Files.Count} 个文件），并加入启用集合。{warningText}\r\n到 mod 库确认后点部署。",
-                "Nexus 下载",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-        }
-        catch (Exception ex)
-        {
-            PostDownloadFinished($"Mod {link.ModId}", false);
-            MessageBox.Show(this, "下载失败：" + ex.Message, "Nexus 下载", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-        finally
-        {
-            UseWaitCursor = false;
-        }
+                downloads.RemoveAll(entry => entry.Status is "done" or "failed");
+                PostDownloadsState();
+                return new { items = DownloadsDto() };
+            });
     }
 
-    private sealed class PageProgress(MainForm form, string label) : IProgress<OperationProgress>
+    /// <summary>验证下载中心链路：塞一条假任务并推状态，页面应出现左栏下载图标。</summary>
+    private async Task RunDownloadNotificationSelfTestAsync()
+    {
+        downloads.Add(new DownloadEntry
+        {
+            Label = "selftest.zip",
+            GameKey = "selftest",
+            ModId = "0",
+            Status = "running",
+            Received = 2 * 1024 * 1024,
+            Total = 4 * 1024 * 1024,
+        });
+
+        await Task.Run(PostDownloadsState);
+        await Task.Delay(600);
+
+        var icon = await webView.ExecuteScriptAsync(
+            "document.querySelector('[data-rrm-download-icon]') !== null");
+        var text = await webView.ExecuteScriptAsync(
+            "(document.querySelector('[data-rrm-download-icon]')?.getAttribute('title') || '')");
+
+        downloads.Clear();
+        PostDownloadsState();
+        Log($"download-ui icon={icon} title={text}");
+        ExitCode = icon == "true" ? 0 : 1;
+        Close();
+    }
+
+    private sealed class EntryProgress(MainForm form, DownloadEntry entry) : IProgress<OperationProgress>
     {
         public void Report(OperationProgress value)
         {
-            if (value.Operation == ActivityNames.Download && value.Stage == "download")
+            if (value.Operation != ActivityNames.Download)
             {
-                form.PostDownloadProgress(label, value);
+                return;
             }
+
+            if (value.Stage == "download")
+            {
+                entry.Received = value.Current ?? entry.Received;
+                entry.Total = value.Total ?? entry.Total;
+            }
+            else if (value.Message is { Length: > 0 } name)
+            {
+                entry.Label = name;
+            }
+
+            form.PostDownloadsState();
         }
     }
 
@@ -416,6 +543,90 @@ internal sealed class MainForm : Form
         Show();
         Activate();
         WindowChrome.BringToForeground(Handle);
+    }
+
+    /// <summary>托盘：关闭到托盘后从这里恢复，或真正退出。</summary>
+    private void SetupTray()
+    {
+        if (trayIcon is not null)
+        {
+            return;
+        }
+
+        var icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? SystemIcons.Application;
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("打开 RRModManager", null, (_, _) => RestoreFromTray());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("退出", null, (_, _) =>
+        {
+            allowExit = true;
+            Close();
+        });
+
+        trayIcon = new NotifyIcon
+        {
+            Icon = icon,
+            Text = "RRModManager",
+            Visible = true,
+            ContextMenuStrip = menu,
+        };
+
+        trayIcon.DoubleClick += (_, _) => RestoreFromTray();
+    }
+
+    private void RestoreFromTray()
+    {
+        Show();
+        if (WindowState == FormWindowState.Minimized)
+        {
+            WindowState = FormWindowState.Normal;
+        }
+
+        Activate();
+        WindowChrome.BringToForeground(Handle);
+    }
+
+    /// <summary>关闭按钮：按设置决定缩到托盘还是退出。托盘菜单的"退出"会绕过这个判断。</summary>
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!allowExit && e.CloseReason == CloseReason.UserClosing && closeToTray)
+        {
+            e.Cancel = true;
+            Hide();
+            trayIcon?.ShowBalloonTip(1500, "RRModManager", "已最小化到托盘，双击图标可恢复。", ToolTipIcon.Info);
+            return;
+        }
+
+        base.OnFormClosing(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            trayIcon?.Dispose();
+            trayIcon = null;
+        }
+
+        base.Dispose(disposing);
+    }
+
+    /// <summary>页面切换"关闭到托盘"时同步给宿主。</summary>
+    private void RegisterTrayHandlers(JsonRpcDispatcher dispatcher)
+    {
+        dispatcher.On("window.setCloseBehavior", parameters =>
+        {
+            closeToTray = RpcParams.GetBool(parameters, "closeToTray") ?? false;
+
+            if (session is not null)
+            {
+                var settings = session.UiSettings.Get();
+                settings.CloseToTray = closeToTray;
+                session.UiSettings.Save(settings);
+            }
+
+            return new { closeToTray };
+        });
     }
 
     /// <summary>nxm:// 的注册状态与开关（HKCU，随时可撤销）。</summary>
@@ -542,6 +753,8 @@ internal sealed class MainForm : Form
             }
 
             var session = this.session = new RrmSession(dataRoot);
+            closeToTray = session.UiSettings.Get().CloseToTray;
+            SetupTray();
             var service = new RrmRpcService(session, new AppIdentity(
                 ReadVersion(),
                 ReadMetadata("Distribution") ?? "ui-dev",
@@ -554,7 +767,10 @@ internal sealed class MainForm : Form
             var jobs = new JobRunner(webView, dispatcher);
             dispatcher.On("jobs.run", jobs.Start);
             RegisterGameHandlers(session, dispatcher);
+            RegisterSteamHandlers(session, dispatcher);
             RegisterProtocolHandlers(dispatcher, session.DataRoot);
+            RegisterTrayHandlers(dispatcher);
+            RegisterDownloadHandlers(dispatcher);
 
             // WebView2 的用户数据（缓存/Cookie）也放在数据目录里，保持便携、不写用户目录。
             var environment = await CoreWebView2Environment.CreateAsync(
@@ -583,6 +799,12 @@ internal sealed class MainForm : Form
                 await CompleteSelfTestAsync();
                 HandlePendingLink();
             };
+
+            // 自检时把页面异常记到日志，避免只看到 timeout。
+            if (selfTest || selfTestJob || selfTestUpdate || selfTestDownload)
+            {
+                core.ProcessFailed += (_, args) => Log($"process-failed: {args.ProcessFailedKind}");
+            }
 
             core.Navigate($"http://{VirtualHost}/index.html{RouteHash()}");
             Log("navigating");
@@ -653,7 +875,8 @@ internal sealed class MainForm : Form
             await Task.Delay(250);
         }
 
-        Log("timeout");
+        Log("timeout " + await webView.ExecuteScriptAsync(
+            "JSON.stringify({error: window.__rrmRuntimeError || null, text: (document.body.innerText||'').slice(0,300)})"));
         ExitCode = 1;
         Close();
     }

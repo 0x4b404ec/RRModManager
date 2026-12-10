@@ -102,10 +102,23 @@ RRModManager.exe --self-test-update --root <目录>
 
 ## 设置页
 
+- 关闭按钮：最小化到托盘 / 直接退出（写 `ui.json` 的 `closeToTray`，托盘图标双击恢复）。
 - 支持的游戏：默认收起，展开后可「选择目录」注册、或用开关控制是否预置到左栏。
 - Nexus 账号：粘贴 API key 保存并校验（本地 DPAPI 加密，只存本机），也可清除。
 - Nexus 链接：nxm:// 开关与当前注册命令。
 - 关于：应用信息、检查更新/更新/重启、文档与仓库链接、第三方组件。
+
+## 下载中心
+
+- nxm 下载进入队列，按加入顺序逐个执行；每项显示排队/下载中（带百分比）/ 完成 / 失败。
+- 左栏下载时只显示一个旋转图标（多条任务显示数量角标），点击进入「下载中心」；侧栏也常驻入口并带角标。
+- 「清除已结束」移除 done/failed 项；正在下载的任务不会被清掉。
+
+## Steam 信息
+
+- 游戏页每张卡片有「识别 Steam」：先从 `steam_appid.txt` 读 AppID，否则扫 Steam 的 `libraryfolders.vdf` + `appmanifest_*.acf` 按安装目录匹配。
+- 命中后调 `api.steamcmd.net/v1/info/{appid}` 取名称与头图，头图缓存在 `<数据根>/cache/steam/<appid>.img`，左栏优先用它当图标。
+- 数据源与 SteamSideload 相同；不抓 steamdb.info 网页（无公开 API，抓取会被 Cloudflare 拦）。
 
 ## Nexus 链接（nxm://）
 

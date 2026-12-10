@@ -306,6 +306,15 @@ class MockRpc implements RpcClient {
         return { hasKey: true, valid: true, message: null } as T
       case 'nexus.clearKey':
         return { hasKey: false, valid: null, message: null } as T
+      case 'ui.settings.get':
+        return { closeToTray: false } as T
+      case 'window.setCloseBehavior':
+        return { closeToTray: Boolean(params?.closeToTray) } as T
+      case 'downloads.list':
+      case 'downloads.clear':
+        return { items: [] } as T
+      case 'steam.detect':
+        return { found: false, appId: null, name: null, hasIcon: false } as T
       default:
         throw new Error(`Mock 未实现方法: ${method}`)
     }

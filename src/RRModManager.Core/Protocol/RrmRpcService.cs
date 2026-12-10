@@ -235,6 +235,23 @@ public sealed class RrmRpcService
             };
         });
 
+        dispatcher.On("ui.settings.get", _ => new
+        {
+            closeToTray = session.UiSettings.Get().CloseToTray,
+        });
+
+        dispatcher.On("ui.settings.set", parameters =>
+        {
+            var settings = session.UiSettings.Get();
+            if (RpcParams.GetBool(parameters, "closeToTray") is { } closeToTray)
+            {
+                settings.CloseToTray = closeToTray;
+            }
+
+            session.UiSettings.Save(settings);
+            return new { closeToTray = settings.CloseToTray };
+        });
+
         dispatcher.On("nexus.status", _ =>
         {
             var store = new NexusCredentialStore(session.DataRoot);

@@ -9,6 +9,9 @@ namespace RRModManager.Core.State;
 public sealed class UiSettings
 {
     public List<string> PinnedPresets { get; set; } = ["sf6"];
+
+    /// <summary>点关闭按钮时：true = 最小化到托盘，false = 直接退出。</summary>
+    public bool CloseToTray { get; set; }
 }
 
 public sealed class UiSettingsStore(string dataRoot)

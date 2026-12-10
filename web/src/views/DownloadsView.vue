@@ -1,0 +1,85 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { ListChecks, Trash2, Loader2, CheckCircle2, AlertCircle, Clock } from '@lucide/vue'
+import { rpc } from '../rpc'
+import type { DownloadItem } from '../types'
+
+const props = defineProps<{ items: DownloadItem[] }>()
+const emit = defineEmits<{ (event: 'changed'): void }>()
+
+const active = computed(() => props.items.filter((item) => item.status === 'running' || item.status === 'queued'))
+
+function percent(item: DownloadItem) {
+  if (!item.total) return null
+  return Math.min(100, Math.round((item.received / item.total) * 100))
+}
+
+function statusText(item: DownloadItem) {
+  switch (item.status) {
+    case 'queued':
+      return '排队中'
+    case 'running':
+      return percent(item) === null ? '下载中…' : `下载中 ${percent(item)}%`
+    case 'done':
+      return item.version ? `已完成 v${item.version}` : '已完成'
+    default:
+      return '失败'
+  }
+}
+
+async function clearFinished() {
+  await rpc.call('downloads.clear')
+  emit('changed')
+}
+</script>
+
+<template>
+  <section class="flex h-full flex-col">
+    <header class="flex items-center gap-3 border-b border-border/70 px-8 py-5 pr-40">
+      <div class="flex size-11 items-center justify-center rounded-xl bg-muted">
+        <ListChecks class="size-6 text-muted-foreground" />
+      </div>
+      <div>
+        <h1 class="text-xl font-semibold">下载中心</h1>
+        <p class="text-sm text-muted-foreground">
+          共 {{ items.length }} 条 · 进行中 {{ active.length }} · 按加入顺序逐个下载
+        </p>
+      </div>
+      <button
+        class="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-40"
+        :disabled="items.length === 0"
+        @click="clearFinished"
+      >
+        <Trash2 class="size-3.5" /> 清除已结束
+      </button>
+    </header>
+
+    <div v-if="items.length === 0" class="px-8 py-12 text-sm text-muted-foreground">
+      还没有下载任务。在 Nexus 点「Mod manager download」或从 nxm:// 链接进来，任务会排到这里。
+    </div>
+
+    <div v-else class="flex-1 overflow-auto px-8 py-4">
+      <div v-for="item in items" :key="item.id" class="mb-2 rounded-lg border border-border/70 bg-card/40 p-3">
+        <div class="flex items-center gap-2">
+          <Loader2 v-if="item.status === 'running'" class="size-4 animate-spin text-primary" />
+          <Clock v-else-if="item.status === 'queued'" class="size-4 text-muted-foreground" />
+          <CheckCircle2 v-else-if="item.status === 'done'" class="size-4 text-primary" />
+          <AlertCircle v-else class="size-4 text-destructive" />
+
+          <span class="truncate text-sm font-medium">{{ item.label }}</span>
+          <span class="ml-auto text-xs text-muted-foreground">{{ statusText(item) }}</span>
+        </div>
+
+        <div v-if="item.status === 'running'" class="mt-2 h-1 overflow-hidden rounded-full bg-border">
+          <div
+            class="h-full rounded-full bg-primary transition-all"
+            :style="{ width: percent(item) === null ? '35%' : `${percent(item)}%` }"
+          />
+        </div>
+
+        <p v-if="item.error" class="mt-1.5 text-xs text-destructive">{{ item.error }}</p>
+        <p v-else-if="item.note" class="mt-1.5 text-xs text-muted-foreground">注意：{{ item.note }}</p>
+      </div>
+    </div>
+  </section>
+</template>

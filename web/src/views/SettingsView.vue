@@ -12,11 +12,11 @@ import {
   Link2,
   KeyRound,
   ChevronDown,
+  X,
 } from '@lucide/vue'
 import { rpc, windowApi, openExternal } from '../rpc'
 import { runJob, type JobProgress } from '../jobs'
 import type { AppInfo, GameDefinition, PresetInfo } from '../types'
-
 const props = defineProps<{ info: AppInfo | null; presets: PresetInfo[]; games: GameDefinition[] }>()
 const emit = defineEmits<{
   (event: 'changed'): void
@@ -25,6 +25,27 @@ const emit = defineEmits<{
 
 const pinnedCount = computed(() => props.presets.filter((preset) => preset.pinned && !preset.registered).length)
 const supportedExpanded = ref(false)
+
+const closeToTray = ref(false)
+
+onMounted(async () => {
+  try {
+    const settings = await rpc.call<{ closeToTray: boolean }>('ui.settings.get')
+    closeToTray.value = settings.closeToTray
+  } catch {
+    closeToTray.value = false
+  }
+})
+
+async function setCloseBehavior(value: boolean) {
+  closeToTray.value = value
+  try {
+    const result = await rpc.call<{ closeToTray: boolean }>('window.setCloseBehavior', { closeToTray: value })
+    closeToTray.value = result.closeToTray
+  } catch {
+    // 宿主未实现时保持本地值。
+  }
+}
 
 const repository = 'https://github.com/0x4b404ec/RRModManager'
 const links = [
@@ -271,6 +292,36 @@ async function togglePinned(preset: PresetInfo) {
               />
             </label>
           </div>
+        </div>
+      </div>
+
+      <!-- 关闭按钮行为 -->
+      <div class="rounded-xl border border-border/70 bg-card/50 p-5">
+        <div class="mb-2 flex items-center gap-2 text-sm font-medium">
+          <X class="size-4 text-muted-foreground" />
+          关闭按钮
+        </div>
+        <p class="text-xs text-muted-foreground">点窗口右上角关闭时的行为。</p>
+
+        <div class="mt-3 space-y-2 text-xs">
+          <label class="flex items-center gap-2">
+            <input
+              type="radio"
+              class="size-4 accent-[var(--primary)]"
+              :checked="closeToTray"
+              @change="setCloseBehavior(true)"
+            />
+            最小化到托盘（任务栏图标消失，可从托盘图标恢复）
+          </label>
+          <label class="flex items-center gap-2">
+            <input
+              type="radio"
+              class="size-4 accent-[var(--primary)]"
+              :checked="!closeToTray"
+              @change="setCloseBehavior(false)"
+            />
+            直接关闭程序
+          </label>
         </div>
       </div>
 

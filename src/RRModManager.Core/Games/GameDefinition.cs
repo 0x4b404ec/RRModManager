@@ -38,6 +38,9 @@ public sealed class GameDefinition
     /// <summary>Nexus Mods 的游戏域名（如 residentevil42023）；注册游戏时可从预设带入。</summary>
     public string? NexusDomain { get; set; }
 
+    /// <summary>Steam AppID（自动识别或手填）；有的话左栏优先用商店头图当图标。</summary>
+    public string? SteamAppId { get; set; }
+
     public bool IsManagedPath(string relativePath)
     {
         var key = PathNormalizer.ToKey(relativePath);

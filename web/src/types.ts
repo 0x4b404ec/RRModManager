@@ -9,6 +9,7 @@ export interface GameDefinition {
   presetId?: string | null
   requiresReframework: boolean
   nexusDomain?: string | null
+  steamAppId?: string | null
 }
 
 export interface StagedFile {
@@ -91,4 +92,16 @@ export interface PresetInfo {
   nexusDomain?: string | null
   registered: boolean
   pinned: boolean
+}
+
+export interface DownloadItem {
+  id: string
+  label: string
+  gameKey: string
+  status: 'queued' | 'running' | 'done' | 'failed'
+  received: number
+  total?: number | null
+  error?: string | null
+  note?: string | null
+  version?: string | null
 }

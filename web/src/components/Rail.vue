@@ -1,32 +1,22 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { House, Plus } from '@lucide/vue'
+import { House, Plus, Loader2 } from '@lucide/vue'
 import type { GameDefinition, PresetInfo } from '../types'
 
 const props = defineProps<{
   games: GameDefinition[]
   presets: PresetInfo[]
   icons: Record<string, string>
-  download: { label: string; received: number; total: number | null } | null
+  downloadActive: boolean
+  downloadCount: number
   version: string | null
   context: string
 }>()
 
-const percent = computed(() => {
-  const item = props.download
-  if (!item) {
-    return 0
-  }
-
-  if (!item.total) {
-    return 0
-  }
-
-  return Math.min(100, Math.round((item.received / item.total) * 100))
-})
 const emit = defineEmits<{
   (event: 'select', value: string): void
   (event: 'registerPreset', presetId: string): void
+  (event: 'openDownloads'): void
 }>()
 
 /** 预置但还没指定目录的游戏：出现在左栏，点了先选目录。 */
@@ -103,19 +93,23 @@ function hue(key: string) {
       </span>
     </button>
 
-    <!-- 底部：下载进度 + 版本号 -->
+    <!-- 底部：下载图标 + 版本号 -->
     <div class="mt-auto w-full px-1.5 pb-1">
-      <div v-if="download" data-rrm-download class="mb-2 rounded-md border border-border/60 bg-card/70 p-1.5">
-        <div class="mb-1 truncate text-[10px] text-muted-foreground" :title="download.label">
-          {{ download.label }}
-        </div>
-        <div class="h-1 overflow-hidden rounded-full bg-border">
-          <div class="h-full rounded-full bg-primary transition-all" :style="{ width: `${percent}%` }" />
-        </div>
-        <div class="mt-0.5 text-right text-[10px] text-muted-foreground">
-          {{ download.total ? `${percent}%` : '连接中…' }}
-        </div>
-      </div>
+      <button
+        v-if="downloadActive"
+        data-rrm-download-icon
+        class="relative mx-auto mb-2 flex size-9 items-center justify-center rounded-lg bg-primary/15 text-primary transition-colors hover:bg-primary/25"
+        :title="`下载中 ${downloadCount} 项（点击打开下载中心）`"
+        @click="emit('openDownloads')"
+      >
+        <Loader2 class="size-5 animate-spin" />
+        <span
+          v-if="downloadCount > 1"
+          class="absolute -right-1 -top-1 flex size-4 items-center justify-center rounded-full bg-primary text-[9px] text-primary-foreground"
+        >
+          {{ downloadCount }}
+        </span>
+      </button>
 
       <div data-rrm-rail-version class="text-center text-[10px] text-muted-foreground/70">{{ version ? `v${version}` : '' }}</div>
     </div>

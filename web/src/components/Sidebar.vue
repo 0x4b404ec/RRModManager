@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { LayoutDashboard, Gamepad2, Settings, Layers, Activity, FolderOpen } from '@lucide/vue'
+import { LayoutDashboard, Gamepad2, Settings, Layers, Activity, FolderOpen, Download } from '@lucide/vue'
 import type { GameDefinition } from '../types'
 
-const props = defineProps<{ context: string; page: string; games: GameDefinition[] }>()
+const props = defineProps<{ context: string; page: string; games: GameDefinition[]; downloadCount: number }>()
 const emit = defineEmits<{ (event: 'navigate', page: string): void }>()
 
 const homeItems = [
   { id: 'overview', label: '概览', icon: LayoutDashboard },
   { id: 'games', label: '游戏', icon: Gamepad2 },
+  { id: 'downloads', label: '下载中心', icon: Download },
   { id: 'settings', label: '设置', icon: Settings },
 ]
 
@@ -40,6 +41,12 @@ const items = computed(() => (props.context === 'home' ? homeItems : gameItems))
       >
         <component :is="item.icon" class="size-4" />
         {{ item.label }}
+        <span
+          v-if="item.id === 'downloads' && downloadCount > 0"
+          class="ml-auto rounded-full bg-primary px-1.5 py-0.5 text-[10px] text-primary-foreground"
+        >
+          {{ downloadCount }}
+        </span>
       </button>
     </nav>
 
