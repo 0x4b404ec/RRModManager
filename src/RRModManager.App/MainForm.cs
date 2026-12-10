@@ -223,8 +223,9 @@ internal sealed class MainForm : Form
     /// <summary>验证"左栏下载进度"链路：宿主推一条假进度，页面上必须出现进度条。</summary>
     private async Task RunDownloadNotificationSelfTestAsync()
     {
-        PostDownloadProgress("selftest.zip", new OperationProgress(
-            ActivityNames.Download, "download", 2 * 1024 * 1024, 4 * 1024 * 1024, "selftest.zip"));
+        // 故意从线程池调用：验证宿主把通知切回 UI 线程（否则会抛 CoreWebView2 UI thread 错误）。
+        await Task.Run(() => PostDownloadProgress("selftest.zip", new OperationProgress(
+            ActivityNames.Download, "download", 2 * 1024 * 1024, 4 * 1024 * 1024, "selftest.zip")));
 
         await Task.Delay(600);
 
@@ -242,6 +243,18 @@ internal sealed class MainForm : Form
     /// <summary>把后台下载进度推给页面：左栏底部显示进度条与文件名。</summary>
     private void PostDownloadProgress(string label, OperationProgress progress)
     {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        // 进度回调可能来自线程池（Core 里 Progress<T> 没捕获到 UI 上下文），必须切回 UI 线程。
+        if (InvokeRequired)
+        {
+            BeginInvoke((Action)(() => PostDownloadProgress(label, progress)));
+            return;
+        }
+
         var core = webView.CoreWebView2;
         if (core is null)
         {
@@ -272,6 +285,17 @@ internal sealed class MainForm : Form
 
     private void PostDownloadFinished(string label, bool ok)
     {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            BeginInvoke((Action)(() => PostDownloadFinished(label, ok)));
+            return;
+        }
+
         var core = webView.CoreWebView2;
         if (core is null)
         {

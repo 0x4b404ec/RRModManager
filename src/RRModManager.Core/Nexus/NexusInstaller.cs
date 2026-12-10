@@ -68,15 +68,10 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
         {
             progress?.Report(new OperationProgress(ActivityNames.Download, "download", null, null, fileName));
 
-            // 把下载字节数折成同一套 OperationProgress，界面/CLI 都能显示百分比。
+            // 把下载字节数折成同一套 OperationProgress；直接同步转发，避免 Progress<T> 丢失上下文。
             var byteProgress = progress is null
                 ? null
-                : new Progress<(long Received, long? Total)>(value => progress.Report(new OperationProgress(
-                    ActivityNames.Download,
-                    "download",
-                    (int)Math.Min(value.Received, int.MaxValue),
-                    value.Total is { } total ? (int)Math.Min(total, int.MaxValue) : null,
-                    fileName)));
+                : new ByteProgress(progress, fileName);
 
             var download = await client.DownloadAsync(url, downloadPath, byteProgress, cancellationToken)
                 .ConfigureAwait(false);
@@ -109,6 +104,18 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
                 Fs.DeleteFile(archivePath);
             }
         }
+    }
+
+    /// <summary>下载字节数 → OperationProgress（stage=download）。同步转发，线程由宿主负责切。</summary>
+    private sealed class ByteProgress(IProgress<OperationProgress> sink, string fileName)
+        : IProgress<(long Received, long? Total)>
+    {
+        public void Report((long Received, long? Total) value) => sink.Report(new OperationProgress(
+            ActivityNames.Download,
+            "download",
+            (int)Math.Min(value.Received, int.MaxValue),
+            value.Total is { } total ? (int)Math.Min(total, int.MaxValue) : null,
+            fileName));
     }
 
     /// <summary>
