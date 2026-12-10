@@ -532,8 +532,9 @@ async function openPlan() {
 
 function openMenu(event: MouseEvent, row: ModRow) {
   // 先按菜单尺寸夹住坐标，避免贴近窗口右下角时被裁掉。
+  // 合集始终提供资源页：有 Nexus 来源就开原页，没有就按合集名在 Nexus 搜索。
   const hasNexus = row.kind === 'bundle'
-    ? row.members.some((member) => member.nexus)
+    ? true
     : Boolean(row.mod.nexus)
   const width = 176
   const height = hasNexus ? 160 : 128
@@ -556,10 +557,18 @@ function menuNexusMod() {
 }
 
 function menuOpenNexus() {
+  if (!menu.value) return
+
   const mod = menuNexusMod()
   if (mod?.nexus) {
     void rpc.call('shell.openModPage', { modId: mod.id })
+  } else if (menu.value.row.kind === 'bundle' && props.gameKey) {
+    void rpc.call('shell.openNexusSearch', {
+      gameKey: props.gameKey,
+      query: menu.value.row.name,
+    })
   }
+
   closeMenu()
 }
 
@@ -829,7 +838,7 @@ const progressFraction = computed(() => {
       :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
       @click.stop
     >
-      <button v-if="menuNexusMod()?.nexus" class="menu-item" @click="menuOpenNexus">
+      <button v-if="menu.row.kind === 'bundle' || menuNexusMod()?.nexus" class="menu-item" @click="menuOpenNexus">
         <ExternalLink class="size-3.5" /> 打开资源网页
       </button>
       <button class="menu-item" @click="menuRename">

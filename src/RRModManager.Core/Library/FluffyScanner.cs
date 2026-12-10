@@ -58,7 +58,17 @@ public sealed class FluffyScanner(string dataRoot)
 
         var hasModInfo = names.Any(name =>
             Path.GetFileName(name).Equals(ModInfoParser.ModInfoFileName, StringComparison.OrdinalIgnoreCase));
+        var rootHasModInfo = names.Any(name =>
+            name.Equals(ModInfoParser.ModInfoFileName, StringComparison.OrdinalIgnoreCase));
+        var hasChildModInfo = names.Any(name =>
+            name.EndsWith("/" + ModInfoParser.ModInfoFileName, StringComparison.OrdinalIgnoreCase));
         var variantFolders = VariantFolders(names);
+
+        // 根上也有 modinfo 时通常是"包级说明"，实际变体/子 mod 在子目录里：
+        // 有子 modinfo 就按子 mod 导入，有多个普通顶层文件夹就按文件夹名拆变体。
+        var useChildModRoots = rootHasModInfo && hasChildModInfo;
+        var useVariantFolders = variantFolders.Count >= 2 &&
+                                (!hasModInfo || (rootHasModInfo && !hasChildModInfo));
 
         if (!hasModInfo && variantFolders.Count < 2)
         {
@@ -66,9 +76,9 @@ public sealed class FluffyScanner(string dataRoot)
         }
 
         var root = ResolveRoot(full);
-        var candidates = hasModInfo
-            ? FromModInfoRoots(root)
-            : FromVariantFolders(root, variantFolders);
+        var candidates = useVariantFolders
+            ? FromVariantFolders(root, variantFolders)
+            : FromModInfoRoots(root, preferChildren: useChildModRoots);
 
         if (candidates.Count == 0)
         {
@@ -79,11 +89,11 @@ public sealed class FluffyScanner(string dataRoot)
         return candidates;
     }
 
-    private static IReadOnlyList<FluffyCandidate> FromModInfoRoots(string root)
+    private static IReadOnlyList<FluffyCandidate> FromModInfoRoots(string root, bool preferChildren = false)
     {
         var candidates = new List<FluffyCandidate>();
 
-        foreach (var directory in FindModRoots(root))
+        foreach (var directory in FindModRoots(root, preferChildren))
         {
             var info = ModInfoParser.ParseFile(directory);
             var fallbackName = new DirectoryInfo(directory).Name;
@@ -253,7 +263,7 @@ public sealed class FluffyScanner(string dataRoot)
     /// 找 mod 根。已有父级 mod 根时跳过嵌套的 modinfo（导入父级时已经包含它），
     /// 避免同一个文件被算进两个 mod。
     /// </summary>
-    private static IReadOnlyList<string> FindModRoots(string root)
+    private static IReadOnlyList<string> FindModRoots(string root, bool preferChildren = false)
     {
         var found = new List<string>();
         if (Fs.FileExists(Path.Combine(root, ModInfoParser.ModInfoFileName)))
@@ -270,6 +280,11 @@ public sealed class FluffyScanner(string dataRoot)
                     found.Add(directory);
                 }
             }
+        }
+
+        if (preferChildren)
+        {
+            found.RemoveAll(directory => directory.Equals(root, StringComparison.OrdinalIgnoreCase));
         }
 
         var selected = new List<string>();

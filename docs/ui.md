@@ -128,12 +128,13 @@ RRModManager.exe --self-test-update --root <目录>
 - 大小用服务端 `totalBytes` 汇总，避免前端累加旧数据时显示错。
 - **Fluffy 导入**：导入压缩包/目录时先扫描 `modinfo.ini`，所有候选都会入库；同一来源的多个变体共享 `bundleId`，**在 mod 库里只显示一行合集**。启用这个合集时弹出选择窗口，可勾选多个变体，悬停右侧显示预览图与 `modinfo.ini` 说明；停用合集会一次停用全部变体。
 - **多文件夹包**：压缩包/目录没有 `modinfo.ini`，但有 ≥2 个非游戏根目录的顶层文件夹（如 `Red/`、`Blue/`），按文件夹名拆成变体合集；`natives/reframework/Polaris` 等游戏根目录不参与分组。
+- 如果 `modinfo.ini` 在压缩包根、实际文件都在单个子目录（如 `1) xxx files/`），会剥掉该子目录并从根读取 modinfo；`sb/1.jpg` 之类预览图不会进入部署计划。
 - 扫描与导入都是后台任务（`fluffy.scan`/`fluffy.import`/`mods.import`），大包只影响进度，不卡住界面。
 - **拖拽导入**：把压缩包/目录拖进窗口，宿主拦截 WebView2 的 file:// 打开/下载拿到真实路径，再按当前游戏的 mod 库导入。
 - 右键 mod 行弹出自定义菜单：打开资源网页（Nexus 页面）、重命名、打开文件夹；右键其它区域不弹菜单（宿主已关闭 WebView2 默认菜单）。
 - SF6 这类受管路径含 `*.pak` 的 `pakMods` 游戏：根目录 `.pak` 部署时改名为 `re_chunk_000.pak.patch_NNN.pak`（按启用顺序，已有 patch 文件会跳过其编号）；manifest 记录源路径，重复部署复用同一编号，卸载删除。
 - 「计划」仍可预览写入/删除/冲突；「卸载」按 manifest 还原并清空该游戏的部署。
-- 右键 mod 行可删除 staging 里的 mod；仍被任何游戏启用时会拒绝，先停用再删。
+- 右键 mod 行可删除 staging 里的 mod；仍被任何游戏启用时会拒绝，先停用再删。合集行右键始终有「打开资源网页」：有 Nexus 来源开原页，没有则按合集名在 Nexus 搜索。
 
 ## 下载中心
 

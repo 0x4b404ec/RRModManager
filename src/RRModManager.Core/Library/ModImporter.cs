@@ -135,21 +135,23 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
     private static ModInfo ReadModInfo(string contentDirectory, string root)
     {
         var rootDirectory = root == "." ? contentDirectory : Path.Combine(contentDirectory, root.Replace('/', Path.DirectorySeparatorChar));
-        if (!Fs.DirectoryExists(rootDirectory))
+
+        // 有些包 modinfo.ini 在压缩包根、文件却在剥出来的子目录里：两处都找一次。
+        var candidates = new List<string>();
+        if (root != ".")
+        {
+            candidates.Add(Path.Combine(rootDirectory, ModInfoParser.ModInfoFileName));
+        }
+
+        candidates.Add(Path.Combine(contentDirectory, ModInfoParser.ModInfoFileName));
+
+        var file = candidates.FirstOrDefault(Fs.FileExists);
+        if (file is null)
         {
             return ModInfo.Empty;
         }
 
-        var candidates = new[] { ModInfoParser.ModInfoFileName }
-            .Select(file => Path.Combine(rootDirectory, file))
-            .FirstOrDefault(Fs.FileExists);
-
-        if (candidates is null)
-        {
-            return ModInfo.Empty;
-        }
-
-        var lines = File.ReadAllLines(candidates);
+        var lines = File.ReadAllLines(file);
         return ModInfoParser.Parse(lines);
     }
 

@@ -406,6 +406,7 @@ class MockRpc implements RpcClient {
       case 'shell.openDownloads':
       case 'shell.openGameFolder':
       case 'shell.openModPage':
+      case 'shell.openNexusSearch':
         return null as T
       case 'steam.detect':
         return { found: false, appId: null, name: null, hasIcon: false } as T

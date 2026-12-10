@@ -7,6 +7,24 @@ public class RootDetectorTests
     private static readonly string[] ProtectedRoots = ["natives", "nativePC", "reframework", "pak_mods", "dinput8.dll"];
 
     [Fact]
+    public void RootModInfoWithSingleUnprotectedDirectoryStripsIt()
+    {
+        var result = RootDetector.Detect(
+            [
+                "modinfo.ini",
+                "1) eve suitMai Main files/ChunLi.pak",
+                "1) eve suitMai Main files/sb/1.jpg",
+            ],
+            "eve-suit",
+            ProtectedRoots,
+            ["natives", "reframework", "*.pak"]);
+
+        Assert.Equal("1) eve suitMai Main files", result.Root);
+        Assert.Equal(RootKind.ModInfoDirectory, result.Kind);
+        Assert.Contains(result.Warnings, warning => warning.Contains("已剥掉"));
+    }
+
+    [Fact]
     public void RootWithModInfoStaysAtPackageRoot()
     {
         var result = RootDetector.Detect(

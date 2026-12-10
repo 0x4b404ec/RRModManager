@@ -74,6 +74,17 @@ public static class RootDetector
         // 1) 根上有 modinfo.ini。
         if (paths.Contains(ModInfoFileName, StringComparer.OrdinalIgnoreCase))
         {
+            // 有些包把 modinfo.ini 放在压缩包根，实际文件却统一在一个子目录里
+            // （常见于 "1) xxx files/" 这种 Fluffy 布局）。根上只有元数据时剥掉它，
+            // 否则文件会全部落在受管路径之外。
+            var single = SingleDirectoryIgnoringRootMetadata(paths);
+            if (single is not null &&
+                !IsProtectedOrManagedRoot(single, protectedRootNames, managedPatterns))
+            {
+                warnings.Add($"modinfo.ini 在根上，但可部署文件都在 '{single}/' 下，已剥掉该目录");
+                return new RootDetection(single, RootKind.ModInfoDirectory, warnings);
+            }
+
             return new RootDetection(".", RootKind.ModInfoDirectory, warnings);
         }
 
@@ -145,8 +156,7 @@ public static class RootDetector
         return new RootDetection(stripped, RootKind.PackageRoot, warnings);
     }
 
-    private static int ScoreManaged(string root, IReadOnlyCollection<string> paths, IReadOnlyCollection<string> managedPatterns)
-    {
+    private static int ScoreManaged(string root, IReadOnlyCollection<string> paths, IReadOnlyCollection<string> managedPatterns)    {
         var count = 0;
         foreach (var path in paths)
         {
@@ -172,6 +182,81 @@ public static class RootDetector
             .Select(p => p.Split('/')[0])
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+
+    /// <summary>
+    /// 根上只有 metadata（modinfo/预览图/说明）且所有实际文件都在同一个顶层目录下时，返回该目录。
+    /// 用于 <c>modinfo.ini + 1) xxx files/...</c> 这种包，避免把整包当成部署根。
+    /// </summary>
+    private static string? SingleDirectoryIgnoringRootMetadata(IReadOnlyCollection<string> paths)
+    {
+        var top = TopLevelDirectories(paths);
+        if (top.Count != 1)
+        {
+            return null;
+        }
+
+        var directory = top[0];
+        return paths.All(path =>
+            path.StartsWith(directory + "/", StringComparison.OrdinalIgnoreCase) ||
+            IsRootMetadata(path))
+            ? directory
+            : null;
+    }
+
+    private static bool IsRootMetadata(string path)
+    {
+        if (path.Contains('/'))
+        {
+            return false;
+        }
+
+        if (path.Equals(ModInfoFileName, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (path.StartsWith("screenshot.", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("preview.", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("thumbnail.", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("readme", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("license", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return Path.GetExtension(path).ToLowerInvariant() is
+            ".url" or ".md" or ".txt" or ".jpg" or ".jpeg" or ".png" or ".webp" or ".gif";
+    }
+
+    private static bool IsProtectedOrManagedRoot(
+        string name,
+        IReadOnlyCollection<string>? protectedRootNames,
+        IReadOnlyCollection<string>? managedPatterns)
+    {
+        var key = PathNormalizer.ToKey(name);
+
+        if (protectedRootNames is not null &&
+            protectedRootNames.Any(root => PathNormalizer.ToKey(root) == key))
+        {
+            return true;
+        }
+
+        if (managedPatterns is null)
+        {
+            return false;
+        }
+
+        foreach (var pattern in managedPatterns)
+        {
+            var managed = PathNormalizer.ToKey(pattern);
+            if (managed == key || managed.StartsWith(key + "/", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>所有文件都在该目录下，且根上没有任何散落文件。</summary>
     private static bool IsSingleTopLevelDirectory(IReadOnlyCollection<string> paths, string directory) =>

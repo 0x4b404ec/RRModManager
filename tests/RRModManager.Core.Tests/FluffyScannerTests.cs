@@ -134,6 +134,25 @@ public class FluffyScannerTests
     }
 
     [Fact]
+    public void RootModInfoWithMultipleVariantFoldersUsesFolderNames()
+    {
+        using var env = new TestEnv();
+        var zip = TestEnv.CreateZip(Path.Combine(env.SourcesDirectory, "package.zip"),
+        [
+            ("modinfo.ini", "name=Package"),
+            ("1) Eve Suit/natives/a.txt", "a"),
+            ("2) Eve Suit/natives/b.txt", "b"),
+        ]);
+
+        var candidates = env.Session.ScanFluffy(zip);
+
+        Assert.Equal(2, candidates.Count);
+        Assert.Equal(
+            ["1) Eve Suit", "2) Eve Suit"],
+            candidates.Select(candidate => candidate.Name).OrderBy(name => name).ToArray());
+    }
+
+    [Fact]
     public void DoesNotGroupKnownGameRootsAsVariants()
     {
         using var env = new TestEnv();

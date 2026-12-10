@@ -1,4 +1,5 @@
 using RRModManager.Core.Archives;
+using RRModManager.Core.Games;
 
 namespace RRModManager.Core.Tests;
 
@@ -41,6 +42,36 @@ public class ImportTests
 
         Assert.Equal(first.Mod.Id, second.Mod.Id);
         Assert.True(second.AlreadyStaged);
+    }
+
+    [Fact]
+    public void ZipWithRootModInfoAndSingleContentDirectoryStripsFolderAndIgnoresPreviews()
+    {
+        using var env = new TestEnv();
+        env.Session.RegisterGame(
+            "sf6",
+            env.GameDirectory,
+            "Street Fighter 6",
+            DeploymentMode.PakMods,
+            ["natives", "reframework", "*.pak"]);
+
+        var zip = TestEnv.CreateZip(Path.Combine(env.SourcesDirectory, "eve-suit.zip"),
+        [
+            ("modinfo.ini", "name=Eve Suit Mai\nversion=1.0"),
+            ("1) eve suitMai Main files/ChunLi.pak", "pak-bytes"),
+            ("1) eve suitMai Main files/sb/1.jpg", "preview"),
+        ]);
+
+        var result = env.Session.Import(zip, "sf6");
+
+        Assert.Equal("Eve Suit Mai", result.Mod.Name);
+        Assert.Equal(["ChunLi.pak"], result.Mod.Files.Select(file => file.Path).ToArray());
+        Assert.DoesNotContain(result.Mod.Files, file => file.Path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase));
+
+        env.Session.Selections.Enable("sf6", result.Mod.Id);
+        var plan = env.Session.Plan("sf6");
+        Assert.False(plan.HasBlockers);
+        Assert.Contains(plan.Writes, write => write.Path == "re_chunk_000.pak.patch_001.pak");
     }
 
     [Fact]

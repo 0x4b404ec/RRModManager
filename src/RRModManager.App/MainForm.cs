@@ -893,6 +893,26 @@ internal sealed class MainForm : Form
 
                 Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
                 return null;
+            })
+            .On("shell.openNexusSearch", parameters =>
+            {
+                var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+                var query = RpcParams.RequireString(parameters, "query");
+                if (string.IsNullOrWhiteSpace(game.NexusDomain))
+                {
+                    throw new UsageException("这个游戏没有配置 Nexus 域名，无法打开资源页");
+                }
+
+                var url = $"https://www.nexusmods.com/{Uri.EscapeDataString(game.NexusDomain)}/search/?gsearch={Uri.EscapeDataString(query)}";
+                if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+                    !uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ||
+                    !uri.Host.Equals("www.nexusmods.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new UsageException("Nexus 搜索地址不合法");
+                }
+
+                Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+                return null;
             });
     }
 
