@@ -30,7 +30,7 @@ $rrm = "src/RRModManager.Cli/bin/Debug/net8.0/rrm.exe"
 - [测试与已知限制](docs/verification.md)
   怎么跑测试、覆盖了什么、7z/rar 与预设路径的手工验证步骤、M1 的边界。
 - [发布与更新](docs/release.md)
-  tag 触发 CI 出两个单文件包 + SHA256SUMS；`rrm update` 的下载校验、替换重启与失败回滚。
+  tag 触发 GitHub Release 出两个单文件包 + SHA256SUMS（只在 `v*` tag 跑，其余提交不跑 Actions）。
 - [设计文档](docs/superpowers/specs/2026-12-09-rrmodmanager-design.md)
   部署模型（staging + manifest + 事务日志）、路径白名单、顶层目录判定、CLI 契约与验收标准。
 

@@ -9,7 +9,8 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
-CI 会 `test → 两次 publish → 打包 → 写校验文件 → 建 Release`。`main` 与 PR 只跑 `test`（`ci.yml`）。
+Release 工作流只在 **推 `v*` tag** 时触发：`test → 两次 publish → 打包 → 写校验文件 → 建 Release`。
+`main` / PR 不再跑任何 GitHub Actions（2026-12-10 起关闭），提交前请本地执行 `dotnet test` 与 `dotnet build src/RRModManager.App`。
 
 ### 资产契约（改名字等于改协议）
 
