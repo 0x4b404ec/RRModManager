@@ -63,7 +63,7 @@ jobs:
         shell: pwsh
         run: |
           dotnet publish src/RRModManager.App -c Release -r win-x64 --self-contained true `
-            -p:Distribution=ui -p:Version=$env:VERSION -p:DebugType=none `
+            -p:Distribution=ui-selfcontained -p:Version=$env:VERSION -p:DebugType=none `
             -o out/ui-selfcontained
           Compress-Archive -Path out/ui-selfcontained/* -DestinationPath "out/RRModManager-$env:VERSION-win-x64-ui-selfcontained.zip"
 
@@ -71,7 +71,7 @@ jobs:
         shell: pwsh
         run: |
           dotnet publish src/RRModManager.App -c Release -r win-x64 --self-contained false `
-            -p:Distribution=ui -p:Version=$env:VERSION -p:DebugType=none `
+            -p:Distribution=ui-frameworkdependent -p:Version=$env:VERSION -p:DebugType=none `
             -o out/ui-frameworkdependent
           Compress-Archive -Path out/ui-frameworkdependent/* -DestinationPath "out/RRModManager-$env:VERSION-win-x64-ui-frameworkdependent.zip"
 

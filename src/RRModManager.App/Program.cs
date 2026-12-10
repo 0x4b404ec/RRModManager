@@ -10,8 +10,17 @@ internal static class Program
     {
         ApplicationConfiguration.Initialize();
 
+        // 更新后新进程会带这个参数启动：先删旧文件，再正常开界面。
+        // 必须在拿数据目录锁之前——旧实例可能还没释放。
+        if (ReadOption(args, "--post-update-cleanup") is { } cleanupTarget)
+        {
+            Core.Updates.FolderReplacer.TryCleanup(cleanupTarget);
+            return 0;
+        }
+
         var selfTest = args.Any(arg => arg.Equals("--self-test", StringComparison.OrdinalIgnoreCase));
         var selfTestJob = args.Any(arg => arg.Equals("--self-test-job", StringComparison.OrdinalIgnoreCase));
+        var selfTestUpdate = args.Any(arg => arg.Equals("--self-test-update", StringComparison.OrdinalIgnoreCase));
         var route = ReadOption(args, "--route");
         var dataRoot = ResolveDataRoot(args);
 
@@ -21,7 +30,7 @@ internal static class Program
             // GUI 全程持有写锁：CLI 的写命令会明确提示"被占用"，而不是和界面抢 state。
             writeLock = DataRootLock.Acquire(dataRoot);
 
-            using var form = new MainForm(dataRoot, selfTest || selfTestJob, route, selfTestJob);
+            using var form = new MainForm(dataRoot, selfTest || selfTestJob || selfTestUpdate, route, selfTestJob, selfTestUpdate);
             Application.Run(form);
             return form.ExitCode;
         }

@@ -40,7 +40,7 @@ public sealed class UpdateService
 
     /// <summary>能不能自更新：必须是发布版（有分发形态），且进程本身是 exe（不是 dotnet run 的 dll）。</summary>
     public bool CanSelfUpdate =>
-        Distribution is UpdateAssets.SelfContained or UpdateAssets.FrameworkDependent &&
+        UpdateAssets.IsKnownDistribution(Distribution) &&
         Environment.ProcessPath is { } path &&
         path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
 
@@ -52,7 +52,8 @@ public sealed class UpdateService
     public Task<StagedUpdate> StageAsync(UpdateCheckResult check, CancellationToken cancellationToken = default) =>
         new UpdateDownloader(Http).StageAsync(check, Distribution, StagingDirectory, cancellationToken);
 
-    public string Apply(StagedUpdate staged)
+    /// <summary>CLI 包替换单文件；UI 包替换整个安装目录（跳过 data/）。</summary>
+    public AppliedUpdate Apply(StagedUpdate staged)
     {
         if (!CanSelfUpdate)
         {
@@ -61,7 +62,13 @@ public sealed class UpdateService
                 "请手动下载 Release 里的压缩包替换。");
         }
 
-        return ExeReplacer.Replace(Environment.ProcessPath!, staged.StagedExePath);
+        if (staged.IsFolder)
+        {
+            return FolderReplacer.Apply(staged.PayloadDirectory, AppContext.BaseDirectory);
+        }
+
+        var backup = ExeReplacer.Replace(Environment.ProcessPath!, staged.ExecutablePath);
+        return new AppliedUpdate(backup, 1, 1, IsFolder: false);
     }
 
     private string ResolveRepository(string? explicitRepository)

@@ -22,7 +22,8 @@ Release 工作流只在 **推 `v*` tag** 时触发：`test → 两次 publish �
 | `RRModManager-<ver>-win-x64-ui-frameworkdependent.zip` | 桌面界面（需 .NET 8 **Desktop** 运行时，~1.5MB） |
 | `SHA256SUMS.txt` | 每行 `<sha256>  <文件名>`（sha256sum 格式） |
 
-两个 UI 包解压后直接运行 `RRModManager.exe`；数据仍落在 exe 旁边的 `data/`。当前 GUI 不支持自更新，升级请下载新包覆盖（保留 `data/`）。
+两个 UI 包解压后直接运行 `RRModManager.exe`；数据仍落在 exe 旁边的 `data/`。
+GUI 也支持自更新：设置页「更新」检查 → 下载整包 → 逐文件改名替换（`.old`）→ 重启后清理旧文件；失败整体回滚，`data/` 永远不参与替换。
 
 `<ver>` 由 tag 去掉 `v` 得到，必须 `major.minor.patch`。压缩包内只有 `rrm.exe`。
 

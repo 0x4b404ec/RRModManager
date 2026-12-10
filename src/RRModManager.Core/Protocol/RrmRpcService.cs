@@ -2,6 +2,7 @@ using RRModManager.Core.Activities;
 using RRModManager.Core.Application;
 using RRModManager.Core.Games;
 using RRModManager.Core.Protocol;
+using RRModManager.Core.Updates;
 
 namespace RRModManager.Core.Protocol;
 
@@ -229,6 +230,46 @@ public sealed class RrmRpcService
                 result.Removed,
                 result.Restored,
                 result.Preserved,
+            };
+        });
+
+        dispatcher.On("update.check", _ =>
+        {
+            var service = new UpdateService(session.DataRoot);
+            var check = service.CheckAsync().GetAwaiter().GetResult();
+
+            return new
+            {
+                Current = check.Current.ToString(),
+                Latest = check.Latest.ToString(),
+                check.IsNewer,
+                check.TagName,
+                check.ReleaseUrl,
+                check.Notes,
+                service.Distribution,
+                service.CanSelfUpdate,
+            };
+        });
+
+        // 只下载+替换文件；重启由页面显式触发（window.restart），避免任务线程里关窗口。
+        dispatcher.On("update.apply", _ =>
+        {
+            var service = new UpdateService(session.DataRoot);
+            var check = service.CheckAsync().GetAwaiter().GetResult();
+            if (!check.IsNewer)
+            {
+                return new { Updated = false, Version = check.Current.ToString(), FilesWritten = 0, CleanupTarget = string.Empty };
+            }
+
+            var staged = service.StageAsync(check).GetAwaiter().GetResult();
+            var applied = service.Apply(staged);
+
+            return new
+            {
+                Updated = true,
+                Version = staged.Version,
+                applied.FilesWritten,
+                applied.CleanupTarget,
             };
         });
 

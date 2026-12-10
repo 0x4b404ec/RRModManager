@@ -1,6 +1,5 @@
 using System.Diagnostics;
-using System.Reflection;
-using Microsoft.Web.WebView2.Core;
+using System.Reflection;using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using RRModManager.Core;
 using RRModManager.Core.Application;
@@ -19,19 +18,21 @@ internal sealed class MainForm : Form
     private readonly string dataRoot;
     private readonly bool selfTest;
     private readonly bool selfTestJob;
+    private readonly bool selfTestUpdate;
     private readonly string? route;
     private readonly string? selfTestGame;
     private readonly WebView2 webView;
     private readonly string? selfTestLogPath;
 
-    public MainForm(string dataRoot, bool selfTest, string? route = null, bool selfTestJob = false)
+    public MainForm(string dataRoot, bool selfTest, string? route = null, bool selfTestJob = false, bool selfTestUpdate = false)
     {
         this.dataRoot = dataRoot;
         this.selfTest = selfTest;
         this.selfTestJob = selfTestJob;
+        this.selfTestUpdate = selfTestUpdate;
         this.route = route;
         selfTestGame = ParseGameKey(route);
-        selfTestLogPath = selfTest || selfTestJob ? Path.Combine(dataRoot, "ui-self-test.log") : null;
+        selfTestLogPath = selfTest || selfTestJob || selfTestUpdate ? Path.Combine(dataRoot, "ui-self-test.log") : null;
 
         Text = "RRModManager";
         FormBorderStyle = FormBorderStyle.None;
@@ -107,7 +108,22 @@ internal sealed class MainForm : Form
                 WindowChrome.BeginDrag(this);
                 return null;
             })
-            .On("window.state", _ => new { maximized = WindowState == FormWindowState.Maximized });
+            .On("window.state", _ => new { maximized = WindowState == FormWindowState.Maximized })
+            .On("window.restart", _ =>
+            {
+                // 更新后由页面调用：起新进程（顺带清理 *.old），再关掉当前窗口。
+                // 用 ArgumentList：安装目录以反斜杠结尾，拼字符串会让引号被逃逸。
+                var startInfo = new ProcessStartInfo(Environment.ProcessPath!)
+                {
+                    UseShellExecute = false,
+                };
+                startInfo.ArgumentList.Add("--post-update-cleanup");
+                startInfo.ArgumentList.Add(AppContext.BaseDirectory);
+
+                Process.Start(startInfo);
+                Close();
+                return null;
+            });
     }
 
     /// <summary>WebView2 拿不到本地文件路径，导入必须由宿主弹系统对话框。</summary>
@@ -201,7 +217,7 @@ internal sealed class MainForm : Form
     /// </summary>
     private async Task CompleteSelfTestAsync()
     {
-        if (!selfTest && !selfTestJob)
+        if (!selfTest && !selfTestJob && !selfTestUpdate)
         {
             return;
         }
@@ -217,6 +233,12 @@ internal sealed class MainForm : Form
                     Log("page-error: " + error);
                     ExitCode = 1;
                     Close();
+                    return;
+                }
+
+                if (selfTestUpdate)
+                {
+                    await RunUpdateSelfTestAsync();
                     return;
                 }
 
@@ -310,6 +332,51 @@ internal sealed class MainForm : Form
         return parts.Length >= 2 && parts[0].Equals("game", StringComparison.OrdinalIgnoreCase)
             ? parts[1]
             : null;
+    }
+
+    /// <summary>
+    /// 端到端验证自更新：通过真实桥执行 update.apply（下载→校验→整目录替换）。
+    /// 需要外部把 RRM_UPDATE_API 指向 mock/镜像源。
+    /// </summary>
+    private async Task RunUpdateSelfTestAsync()
+    {
+        var script = """
+            (() => {
+              window.__rrmUpdateResult = 'running';
+              window.chrome.webview.addEventListener('message', (e) => {
+                const m = e.data || {};
+                if (m.method === 'job.done') window.__rrmUpdateResult = m.params;
+              });
+              window.chrome.webview.postMessage({
+                jsonrpc: '2.0', id: 902, method: 'jobs.run',
+                params: { method: 'update.apply', params: {} }
+              });
+            })();
+            """;
+
+        await webView.ExecuteScriptAsync(script);
+
+        for (var attempt = 0; attempt < 120; attempt++)
+        {
+            var state = await webView.ExecuteScriptAsync(
+                "window.__rrmUpdateResult === 'running' ? 'running' : JSON.stringify(window.__rrmUpdateResult)");
+
+            if (state is not "\"running\"")
+            {
+                var ok = state.Contains("filesWritten", StringComparison.Ordinal) &&
+                         !state.Contains("error", StringComparison.Ordinal);
+                Log($"update-done result={state}");
+                ExitCode = ok ? 0 : 1;
+                Close();
+                return;
+            }
+
+            await Task.Delay(250);
+        }
+
+        Log("update-timeout");
+        ExitCode = 1;
+        Close();
     }
 
     private void ShowFatal(string message)

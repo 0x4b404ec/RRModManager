@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.2.2
+
+- GUI 支持自更新：设置页检查/更新，下载整包后逐文件替换并保留 `*.old` 备份，重启后清理；失败整体回滚，`data/` 不参与替换。
+- 修复：GUI 进程原先不认识 `--post-update-cleanup`，重启后会当作普通启动（还占着数据目录锁）。现在启动前先清理，且不再抢锁；重启/CLI 改用它 `ArgumentList` 传参，避免安装目录结尾反斜杠吃掉引号。
+- 新增 `--self-test-update`（配合 `RRM_UPDATE_API` 的 mock 源）可无人工点击验证整条更新链路。
+
 ## 0.2.1
 
 - Release 现在同时提供桌面界面：`...-ui-selfcontained.zip`（自带运行时）与 `...-ui-frameworkdependent.zip`（需 .NET 8 Desktop 运行时）。

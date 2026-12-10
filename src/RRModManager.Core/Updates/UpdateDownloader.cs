@@ -12,10 +12,25 @@ public static class UpdateAssets
     public const string ChecksumsName = "SHA256SUMS.txt";
     public const string SelfContained = "selfcontained";
     public const string FrameworkDependent = "frameworkdependent";
+    public const string UiSelfContained = "ui-selfcontained";
+    public const string UiFrameworkDependent = "ui-frameworkdependent";
     public const string Development = "dev";
 
-    public static string PackageName(string version, string distribution) =>
-        $"RRModManager-{version}-win-x64-{distribution}.zip";
+    public static string PackageName(string version, string distribution) => distribution switch
+    {
+        SelfContained => $"RRModManager-{version}-win-x64-selfcontained.zip",
+        FrameworkDependent => $"RRModManager-{version}-win-x64-frameworkdependent.zip",
+        UiSelfContained => $"RRModManager-{version}-win-x64-ui-selfcontained.zip",
+        UiFrameworkDependent => $"RRModManager-{version}-win-x64-ui-frameworkdependent.zip",
+        _ => throw new RrmException($"未知分发形态: {distribution}"),
+    };
+
+    /// <summary>UI 包是"整目录替换"，CLI 包是"单文件替换"。</summary>
+    public static bool IsFolderDistribution(string distribution) =>
+        distribution is UiSelfContained or UiFrameworkDependent;
+
+    public static bool IsKnownDistribution(string distribution) =>
+        distribution is SelfContained or FrameworkDependent or UiSelfContained or UiFrameworkDependent;
 
     public static bool TrySelect(
         UpdateCheckResult check,
@@ -28,7 +43,7 @@ public static class UpdateAssets
         checksums = null;
         error = null;
 
-        if (distribution is not (SelfContained or FrameworkDependent))
+        if (!IsKnownDistribution(distribution))
         {
             error = $"当前包的分发形态是 '{distribution}'（本地构建），没有可自动更新的发布资产";
             return false;
@@ -52,15 +67,22 @@ public static class UpdateAssets
     }
 }
 
-public sealed record StagedUpdate(string Version, string PackageName, string StagedExePath);
+public sealed record StagedUpdate(
+    string Version,
+    string PackageName,
+    string PayloadDirectory,
+    string ExecutablePath,
+    bool IsFolder);
 
 /// <summary>
-/// 下载 → SHA256 校验 → 解出 rrm.exe 到 staging。
+/// 下载 → SHA256 校验 → 解包到 staging。
+/// CLI 包只取 rrm.exe；UI 包解整目录（跳过 data/），因为界面还带 wwwroot 与依赖 DLL。
 /// 任何一步不成立都失败退出，绝不"校验失败也装上"。
 /// </summary>
 public sealed class UpdateDownloader(HttpClient http)
 {
-    private const string ExecutableName = "rrm.exe";
+    private const string CliExecutableName = "rrm.exe";
+    private const string UiExecutableName = "RRModManager.exe";
 
     public async Task<StagedUpdate> StageAsync(
         UpdateCheckResult check,
@@ -101,13 +123,20 @@ public sealed class UpdateDownloader(HttpClient http)
                 $"  期望 {expectedSha}{Environment.NewLine}  实际 {actualSha}");
         }
 
-        var targetDirectory = Path.Combine(stagingRoot, version);
-        Fs.DeleteDirectory(targetDirectory);
-        var stagedExe = Path.Combine(targetDirectory, ExecutableName);
-        ExtractExecutable(packagePath, stagedExe);
+        var isFolder = UpdateAssets.IsFolderDistribution(distribution);
+        var executableName = isFolder ? UiExecutableName : CliExecutableName;
+        var payloadDirectory = Path.Combine(stagingRoot, version, "payload");
+        ExtractPayload(packagePath, payloadDirectory, executableName, isFolder);
 
         Fs.DeleteFile(packagePath);
-        return new StagedUpdate(version, package.Name, stagedExe);
+
+        var executablePath = Path.Combine(payloadDirectory, executableName);
+        if (!Fs.FileExists(executablePath))
+        {
+            throw new RrmException($"更新包里没有 {executableName}，拒绝安装");
+        }
+
+        return new StagedUpdate(version, package.Name, payloadDirectory, executablePath, isFolder);
     }
 
     private async Task<string> DownloadWhileHashingAsync(
@@ -139,38 +168,64 @@ public sealed class UpdateDownloader(HttpClient http)
     }
 
     /// <summary>
-    /// 只取包里的 rrm.exe，不整包解压到磁盘：更新包只需要一个文件，少一步就少一类路径风险。
+    /// 单文件包只解目标 exe；UI 包解整目录（跳过 data/），并做路径校验防越界。
     /// </summary>
-    private static void ExtractExecutable(string packagePath, string destination)
+    private static void ExtractPayload(string packagePath, string payloadDirectory, string executableName, bool includeAll)
     {
-        Fs.EnsureDirectory(Path.GetDirectoryName(destination)!);
+        Fs.DeleteDirectory(payloadDirectory);
+        Fs.EnsureDirectory(payloadDirectory);
 
         using var archive = ArchiveFactory.Open(packagePath, new ReaderOptions());
-        var entries = archive.Entries
-            .Where(e => !e.IsDirectory && !string.IsNullOrEmpty(e.Key))
-            .Select(e => (Entry: e, Key: e.Key!.Replace('\\', '/')))
-            .Where(x => x.Key.EndsWith("/" + ExecutableName, StringComparison.OrdinalIgnoreCase) ||
-                        x.Key.Equals(ExecutableName, StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        var extracted = 0;
 
-        if (entries.Count != 1)
+        foreach (var entry in archive.Entries)
         {
-            throw new RrmException($"更新包里应当恰好有一个 {ExecutableName}，实际找到 {entries.Count} 个");
+            if (entry.IsDirectory || string.IsNullOrEmpty(entry.Key))
+            {
+                continue;
+            }
+
+            var key = entry.Key.Replace('\\', '/');
+            while (key.StartsWith("./", StringComparison.Ordinal))
+            {
+                key = key[2..];
+            }
+
+            if (!PathNormalizer.TryNormalize(key, out var relative, out var pathError))
+            {
+                throw new RrmException($"更新包内路径非法：{entry.Key}（{pathError}）");
+            }
+
+            if (!includeAll)
+            {
+                var fileName = relative.Split('/')[^1];
+                if (!fileName.Equals(executableName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+            }
+            else if (relative.StartsWith("data/", StringComparison.OrdinalIgnoreCase))
+            {
+                // 更新包永远不该带用户数据；带了也绝不覆盖本地 data/。
+                continue;
+            }
+
+            var destination = Path.Combine(payloadDirectory, relative.Replace('/', Path.DirectorySeparatorChar));
+            Fs.EnsureDirectory(Path.GetDirectoryName(destination)!);
+
+            using (var input = entry.OpenEntryStream())
+            using (var output = new FileStream(Fs.Long(destination), FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                input.CopyTo(output);
+            }
+
+            extracted++;
         }
 
-        if (!PathNormalizer.TryNormalize(entries[0].Key, out _, out var pathError))
+        if (extracted == 0)
         {
-            throw new RrmException($"更新包内路径非法：{pathError}");
+            throw new RrmException($"更新包里没有可安装的文件（期望 {executableName}）");
         }
-
-        var temp = destination + ".tmp";
-        using (var input = entries[0].Entry.OpenEntryStream())
-        using (var output = new FileStream(Fs.Long(temp), FileMode.Create, FileAccess.Write, FileShare.None))
-        {
-            input.CopyTo(output);
-        }
-
-        Fs.Move(temp, destination, overwrite: true);
     }
 }
 

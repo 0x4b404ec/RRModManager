@@ -86,9 +86,19 @@ RRModManager.exe --self-test --root <目录>
 
 # 后台任务：真实发起 deploy.run，校验进度通知与 job.done
 RRModManager.exe --self-test-job --root <目录> --route /game/re4/mods
+
+# 自更新：把 RRM_UPDATE_API 指向 mock 后，执行 update.apply（下载→校验→整目录替换）
+RRModManager.exe --self-test-update --root <目录>
 ```
 
-结果写入 `<数据根>/ui-self-test.log`，退出码 0/1。`--self-test-job` 会真的往游戏目录写文件，请用测试数据根。
+结果写入 `<数据根>/ui-self-test.log`，退出码 0/1。`--self-test-job` / `--self-test-update` 会真实改文件，请用测试数据根。
+
+## 更新
+
+- 设置页「更新」：`update.check` 查最新版；`update.apply` 走后台任务（下载整包 → SHA256 校验 → 逐文件替换）。
+- UI 包是整目录替换：旧文件改名为 `*.old` → 放新文件；失败则整体回滚。`data/` 永远跳过。
+- 替换完成后页面显示「重启生效」，`window.restart` 起新进程并关闭当前窗口；新进程用 `--post-update-cleanup <安装目录>` 删掉 `*.old`。
+- 本地构建（`Distribution=ui-dev`）不能自更新，只会提示手动下载。
 
 ## 已知限制
 

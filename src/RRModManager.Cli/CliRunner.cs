@@ -35,7 +35,7 @@ public static class CliRunner
         // 必须放在帮助判断之前——这个调用没有任何位置参数。
         if (parsed.Value("post-update-cleanup") is { } cleanupPath)
         {
-            Core.Updates.ExeReplacer.TryCleanup(cleanupPath);
+            Core.Updates.FolderReplacer.TryCleanup(cleanupPath);
             return 0;
         }
 
@@ -632,8 +632,8 @@ public static class CliRunner
                                    Environment.NewLine + "  可手动下载 Release 压缩包替换 rrm.exe。");
         }
 
-        var backupPath = service.Apply(staged);
-        stdout.WriteLine($"已替换为 {staged.Version}，旧版本备份: {Path.GetFileName(backupPath)}");
+        var applied = service.Apply(staged);
+        stdout.WriteLine($"已替换为 {staged.Version}（{applied.FilesWritten} 个文件，备份 {applied.FilesBackedUp} 个）");
 
         if (parsed.Has("no-restart"))
         {
@@ -643,12 +643,14 @@ public static class CliRunner
 
         try
         {
-            var startInfo = new System.Diagnostics.ProcessStartInfo(
-                Environment.ProcessPath!,
-                $"--post-update-cleanup \"{backupPath}\"")
+            // 用 ArgumentList：路径以反斜杠结尾时，拼字符串会让 \" 逃逸掉引号。
+            var startInfo = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
             {
                 UseShellExecute = false,
             };
+            startInfo.ArgumentList.Add("--post-update-cleanup");
+            startInfo.ArgumentList.Add(applied.CleanupTarget);
+
             System.Diagnostics.Process.Start(startInfo);
             stdout.WriteLine("正在重启新版本…");
             return 0;

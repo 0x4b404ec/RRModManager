@@ -61,6 +61,8 @@ public class UpdateAssetsTests
             "v0.2.0",
             "RRModManager-0.2.0-win-x64-selfcontained.zip",
             "RRModManager-0.2.0-win-x64-frameworkdependent.zip",
+            "RRModManager-0.2.0-win-x64-ui-selfcontained.zip",
+            "RRModManager-0.2.0-win-x64-ui-frameworkdependent.zip",
             "SHA256SUMS.txt");
 
         Assert.True(UpdateAssets.TrySelect(check, UpdateAssets.SelfContained, out var package, out var sums, out _));
@@ -69,6 +71,11 @@ public class UpdateAssetsTests
 
         Assert.True(UpdateAssets.TrySelect(check, UpdateAssets.FrameworkDependent, out var fd, out _, out _));
         Assert.Equal("RRModManager-0.2.0-win-x64-frameworkdependent.zip", fd.Name);
+
+        Assert.True(UpdateAssets.TrySelect(check, UpdateAssets.UiSelfContained, out var ui, out _, out _));
+        Assert.Equal("RRModManager-0.2.0-win-x64-ui-selfcontained.zip", ui.Name);
+        Assert.True(UpdateAssets.IsFolderDistribution(UpdateAssets.UiSelfContained));
+        Assert.False(UpdateAssets.IsFolderDistribution(UpdateAssets.SelfContained));
     }
 
     [Fact]
@@ -180,8 +187,9 @@ public class UpdateDownloaderTests
             workspace.Path);
 
         Assert.Equal("0.2.0", staged.Version);
-        Assert.True(File.Exists(staged.StagedExePath));
-        Assert.Equal("new-binary", File.ReadAllText(staged.StagedExePath));
+        Assert.True(File.Exists(staged.ExecutablePath));
+        Assert.Equal("new-binary", File.ReadAllText(staged.ExecutablePath));
+        Assert.False(staged.IsFolder);
     }
 
     [Fact]

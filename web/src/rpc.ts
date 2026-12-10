@@ -275,6 +275,21 @@ class MockRpc implements RpcClient {
         return null as T
       case 'window.toggleMaximize':
         return { maximized: false } as T
+      case 'window.restart':
+        return null as T
+      case 'update.check':
+        return {
+          current: '0.2.0',
+          latest: '0.2.1',
+          isNewer: true,
+          tagName: 'v0.2.1',
+          releaseUrl: 'https://example.invalid/releases/tag/v0.2.1',
+          notes: 'mock release notes',
+          distribution: 'ui-dev',
+          canSelfUpdate: false,
+        } as T
+      case 'update.apply':
+        return { updated: false, version: '0.2.0', filesWritten: 0, cleanupTarget: '' } as T
       default:
         throw new Error(`Mock 未实现方法: ${method}`)
     }
@@ -293,4 +308,5 @@ export const windowApi = {
   close: () => rpc.call<null>('window.close'),
   drag: () => rpc.call<null>('window.drag'),
   state: () => rpc.call<{ maximized: boolean }>('window.state'),
+  restart: () => rpc.call<null>('window.restart'),
 }

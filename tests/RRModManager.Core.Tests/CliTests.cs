@@ -213,8 +213,7 @@ public class CliTests
     }
 
     [Fact]
-    public void PostUpdateCleanupRunsWithoutAnyCommand()
-    {
+    public void PostUpdateCleanupRunsWithoutAnyCommand()    {
         using var env = new TestEnv();
         var backup = Path.Combine(env.BaseDirectory, "rrm.exe.old-20261209");
         File.WriteAllText(backup, "old");
@@ -225,6 +224,22 @@ public class CliTests
         Assert.Equal(0, result.Code);
         Assert.False(File.Exists(backup));
         Assert.DoesNotContain("RRModManager", result.Output);
+    }
+
+    [Fact]
+    public void PostUpdateCleanupRemovesOldFilesInsideDirectory()
+    {
+        using var env = new TestEnv();
+        var install = Path.Combine(env.BaseDirectory, "install");
+        Directory.CreateDirectory(Path.Combine(install, "sub"));
+        File.WriteAllText(Path.Combine(install, "RRModManager.exe.old"), "old");
+        File.WriteAllText(Path.Combine(install, "sub", "Core.dll.old-20261210"), "old");
+
+        // 带结尾反斜杠：模拟安装目录（曾因参数拼接把引号吃掉，进程退化成启动 GUI）
+        var result = Run("--root", Path.Combine(env.BaseDirectory, "c-data2"), "--post-update-cleanup", install + "\\");
+
+        Assert.Equal(0, result.Code);
+        Assert.Empty(Directory.EnumerateFiles(install, "*.old*", SearchOption.AllDirectories));
     }
 
     [Fact]

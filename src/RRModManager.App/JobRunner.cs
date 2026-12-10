@@ -19,6 +19,7 @@ internal sealed class JobRunner
         "mods.import",
         "deploy.run",
         "purge.run",
+        "update.apply",
     };
 
     private readonly WebView2 webView;
