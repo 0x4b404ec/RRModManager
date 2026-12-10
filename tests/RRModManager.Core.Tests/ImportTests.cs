@@ -1,5 +1,7 @@
 using RRModManager.Core.Archives;
 using RRModManager.Core.Games;
+using RRModManager.Core.Library;
+using RRModManager.Core.Planning;
 
 namespace RRModManager.Core.Tests;
 
@@ -24,7 +26,7 @@ public class ImportTests
         Assert.Single(result.Mod.Files);
         Assert.Contains(result.Mod.Files, f => f.Path == "natives/STM/alice.pfb.16");
         Assert.Equal(".", result.Mod.RootPath);
-        Assert.Contains(result.Mod.Warnings, w => w.Contains("受管路径之外"));
+        Assert.DoesNotContain(result.Mod.Files, file => file.Path == "README.txt");
 
         // 解出来的内容真的在 staging 库里
         var staged = Path.Combine(env.Session.Library.FilesDirectory(result.Mod.Id), "natives", "STM", "alice.pfb.16");
@@ -42,6 +44,43 @@ public class ImportTests
 
         Assert.Equal(first.Mod.Id, second.Mod.Id);
         Assert.True(second.AlreadyStaged);
+    }
+
+    [Fact]
+    public void StaleSelectionIsPrunedBeforePlanning()
+    {
+        using var env = new TestEnv();
+        var mod = env.ImportMod("Keep", ("natives/a.txt", "a"));
+        env.Session.Selections.Enable("test", mod.Id);
+        env.Session.Selections.Enable("test", "missing-mod-123");
+
+        var plan = env.Session.Plan("test");
+
+        Assert.DoesNotContain(plan.Problems, problem => problem.Kind == PlanProblemKind.MissingMod);
+        Assert.DoesNotContain(
+            env.Session.Selections.Get("test").ModIds,
+            id => id.Equals("missing-mod-123", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void RootPreviewFilesInLegacyStagingDoNotBlockDeploy()
+    {
+        using var env = new TestEnv();
+        var mod = new StagedMod
+        {
+            Id = "legacy-preview",
+            Name = "Legacy",
+            RootPath = ".",
+            InstalledAt = DateTimeOffset.Now,
+            Files = [new StagedFile { Path = "1.jpg", Sha256 = "x", Size = 3 }],
+        };
+        env.Session.Library.Save(mod);
+        env.Session.Selections.Enable("test", mod.Id);
+
+        var plan = env.Session.Plan("test");
+
+        Assert.False(plan.HasBlockers);
+        Assert.DoesNotContain(plan.Problems, problem => problem.Path == "1.jpg");
     }
 
     [Fact]

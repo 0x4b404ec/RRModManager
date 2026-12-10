@@ -47,6 +47,37 @@ public static class RootDetector
         return JunkFileNames.Contains(segments[^1]);
     }
 
+    /// <summary>
+    /// 根目录的说明/预览文件（modinfo、screenshot、readme、1.jpg 等）不参与部署。
+    /// 这类文件常被 mod 作者放在包里，算作 out-of-scope 会把整个 mod 卡死。
+    /// </summary>
+    public static bool IsLooseMetadata(string relativePath)
+    {
+        var path = relativePath.Replace('\\', '/');
+        if (path.Contains('/'))
+        {
+            return false;
+        }
+
+        if (path.Equals(ModInfoFileName, StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("screenshot.", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("preview.", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("thumbnail.", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("readme", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("license", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return IsImageAsset(path) || Path.GetExtension(path).ToLowerInvariant() is
+            ".txt" or ".md" or ".pdf" or ".url";
+    }
+
+    /// <summary>图片文件；RE/SF6 等游戏不靠它们加载，部署时直接忽略。</summary>
+    public static bool IsImageAsset(string relativePath) =>
+        Path.GetExtension(relativePath).ToLowerInvariant() is
+            ".jpg" or ".jpeg" or ".png" or ".webp" or ".gif" or ".bmp";
+
     public static IReadOnlyList<string> FilterJunk(IEnumerable<string> relativePaths) =>
         relativePaths.Where(p => !IsJunk(p)).ToList();
 

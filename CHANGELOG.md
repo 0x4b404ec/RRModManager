@@ -9,6 +9,8 @@
 - mod 库右键新增「删除 mod」；仍被任何游戏启用时拒绝删除。
 - 合集行右键新增「打开资源网页」：有 Nexus 来源开原页，没有则按合集名在 Nexus 搜索。
 - 修复 `modinfo.ini` 在压缩包根、文件都在单个子目录时整包被判 out-of-scope：会剥掉子目录并从根读取 modinfo；预览图不再阻塞部署。
+- 修复删除 mod 后 selection 留下 `missing-mod`：计划前自动清掉 staging 里不存在的 id。
+- 非 `basic` 模式忽略图片文件（`1.jpg` 等），旧 staging 里的图片也不会再阻塞部署。
 - 支持把压缩包/目录拖入窗口导入当前游戏的 mod 库；改为拦截 WebView2 的 file:// 打开/下载获取真实路径，修复 zip 拖入不生效。
 - 没有 `modinfo.ini` 的多个顶层文件夹（如 `Red/`、`Blue/`）按文件夹名拆成变体合集；`natives/reframework/Polaris` 等游戏根目录不参与分组。
 - 导入前的扫描移到后台任务，大压缩包不再卡住界面。

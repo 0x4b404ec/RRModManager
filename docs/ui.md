@@ -133,6 +133,8 @@ RRModManager.exe --self-test-update --root <目录>
 - **拖拽导入**：把压缩包/目录拖进窗口，宿主拦截 WebView2 的 file:// 打开/下载拿到真实路径，再按当前游戏的 mod 库导入。
 - 右键 mod 行弹出自定义菜单：打开资源网页（Nexus 页面）、重命名、打开文件夹；右键其它区域不弹菜单（宿主已关闭 WebView2 默认菜单）。
 - SF6 这类受管路径含 `*.pak` 的 `pakMods` 游戏：根目录 `.pak` 部署时改名为 `re_chunk_000.pak.patch_NNN.pak`（按启用顺序，已有 patch 文件会跳过其编号）；manifest 记录源路径，重复部署复用同一编号，卸载删除。
+- 计划前会自动清掉 selection 里 staging 已不存在的 mod id（`missing-mod`），避免删过 mod 后永远卡住部署。
+- 非 `basic` 模式下，图片文件（`1.jpg`/预览图）不参与部署，旧 staging 里的图片也不会再触发 `out-of-scope`。
 - 「计划」仍可预览写入/删除/冲突；「卸载」按 manifest 还原并清空该游戏的部署。
 - 右键 mod 行可删除 staging 里的 mod；仍被任何游戏启用时会拒绝，先停用再删。合集行右键始终有「打开资源网页」：有 Nexus 来源开原页，没有则按合集名在 Nexus 搜索。
 

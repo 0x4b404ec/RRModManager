@@ -50,6 +50,21 @@ public sealed class SelectionStore(string dataRoot)
         Save(selection);
     }
 
+    /// <summary>清掉 staging 库里已经不存在的 mod id（删除文件夹/外部清理后 selection 会留脏数据）。</summary>
+    public bool PruneMissing(string gameKey, Func<string, bool> exists)
+    {
+        var selection = Get(gameKey);
+        var kept = selection.ModIds.Where(exists).ToList();
+        if (kept.Count == selection.ModIds.Count)
+        {
+            return false;
+        }
+
+        selection.ModIds = kept;
+        Save(selection);
+        return true;
+    }
+
     /// <summary>调整加载顺序（靠后的覆盖靠前的），越界时不动。</summary>
     public bool Move(string gameKey, string modId, int offset)
     {

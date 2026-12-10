@@ -427,6 +427,10 @@ public sealed class RrmSession
     public DeployPlan Plan(string gameKey, bool allowOverwrite = false)
     {
         var game = Games.GetRequired(gameKey);
+
+        // 删掉 staging 里已经不存在的选择项，避免 missing-mod 永远卡住部署。
+        Selections.PruneMissing(gameKey, Library.Exists);
+
         var planner = new DeployPlanner(Library, game);
         return planner.Build(Selections.Get(gameKey).ModIds, Manifests.Read(gameKey), allowOverwrite);
     }
@@ -473,6 +477,7 @@ public sealed class RrmSession
     public StatusReport Status(string gameKey)
     {
         var game = Games.GetRequired(gameKey);
+        Selections.PruneMissing(gameKey, Library.Exists);
         var manifest = Manifests.Read(gameKey);
         var selection = Selections.Get(gameKey);
         var files = new List<TrackedFile>();

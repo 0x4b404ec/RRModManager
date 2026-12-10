@@ -207,9 +207,8 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
 
             var deployable = root == "." ? relative : relative[(root.Length + 1)..];
 
-            // 元数据不参与部署：modinfo.ini 与根目录截图只用于列表展示。
-            if (deployable.Equals("modinfo.ini", StringComparison.OrdinalIgnoreCase) ||
-                (!deployable.Contains('/') && deployable.StartsWith("screenshot.", StringComparison.OrdinalIgnoreCase)))
+            // 元数据不参与部署：modinfo.ini、根目录截图/说明（含 1.jpg 这类预览图）只用于列表展示。
+            if (RootDetector.IsLooseMetadata(deployable))
             {
                 continue;
             }

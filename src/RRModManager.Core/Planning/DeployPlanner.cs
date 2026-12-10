@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using RRModManager.Core.Archives;
 using RRModManager.Core.Deployment;
 using RRModManager.Core.Games;
 using RRModManager.Core.Io;
@@ -84,6 +85,14 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
 
             foreach (var file in mod.Files)
             {
+                // 旧数据里可能还留着根目录预览图（1.jpg/readme.txt）或任意位置的图片/说明：
+                // 这些不是 RE/SF6 的可部署文件，直接忽略，避免整单 out-of-scope。
+                if (game.Mode != DeploymentMode.Basic &&
+                    (RootDetector.IsLooseMetadata(file.Path) || RootDetector.IsImageAsset(file.Path)))
+                {
+                    continue;
+                }
+
                 if (!game.IsManagedPath(file.Path))
                 {
                     problems.Add(new PlanProblem(
