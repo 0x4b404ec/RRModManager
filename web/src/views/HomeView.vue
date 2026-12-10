@@ -57,7 +57,7 @@ onMounted(async () => {
           <Layers class="mx-auto size-6 text-muted-foreground" />
           <p class="mt-3 text-sm">还没有注册游戏</p>
           <p class="mt-1 text-xs text-muted-foreground">
-            命令行执行 <code class="rounded bg-muted px-1.5 py-0.5">rrm game add re4 --dir &lt;目录&gt; --preset re4</code>
+            到「设置 → 支持的游戏」选择目录即可添加
           </p>
         </div>
 

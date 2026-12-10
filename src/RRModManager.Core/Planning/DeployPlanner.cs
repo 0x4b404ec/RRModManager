@@ -131,17 +131,25 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                 var key = PathNormalizer.ToKey(targetRelative);
                 if (desired.TryGetValue(key, out var previous))
                 {
-                    // 靠后的 mod 覆盖靠前的：胜者最后写入，败者全部记账，plan 里要能看到。
+                    // 冲突不再自动"后者胜出"：同一目标文件被两个 mod 写入时整单阻塞，
+                    // 让用户先停用其中一个，避免部署结果取决于启用顺序。
                     if (!superseded.TryGetValue(key, out var losers))
                     {
                         losers = [];
                         superseded[key] = losers;
                     }
 
-                    if (!losers.Contains(previous.ModId, StringComparer.OrdinalIgnoreCase))
+                    if (!losers.Contains(mod.Id, StringComparer.OrdinalIgnoreCase))
                     {
-                        losers.Add(previous.ModId);
+                        losers.Add(mod.Id);
                     }
+
+                    problems.Add(new PlanProblem(
+                        PlanProblemKind.Conflict,
+                        targetRelative,
+                        mod.Id,
+                        $"与 mod '{previous.ModId}' 冲突：同一文件被多个 mod 写入，请先停用其中一个"));
+                    continue;
                 }
 
                 desired[key] = new DesiredFile(targetRelative, file.Path, mod.Id, source, target, file.Sha256, file.Size);
@@ -198,7 +206,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                         PlanProblemKind.Blocked,
                         file.Path,
                         file.ModId,
-                        "目标已存在同路径文件且不属于本工具（加 --allow-overwrite 会先备份再覆盖）"));
+                        "目标已存在同路径文件且不属于本工具，未做任何改动；确认可覆盖后再试"));
                     continue;
                 }
 

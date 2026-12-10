@@ -80,7 +80,7 @@ async function detectSteam(game: GameDefinition) {
 
     <div v-if="error" class="px-6 py-10 text-sm text-destructive">{{ error }}</div>
     <div v-else-if="games.length === 0" class="px-6 py-10 text-sm text-muted-foreground">
-      还没有注册游戏。命令行：<code class="rounded bg-muted px-1.5 py-0.5">rrm game add re4 --dir &lt;目录&gt; --preset re4</code>
+      还没有注册游戏。到「设置 → 支持的游戏」选择目录添加。
     </div>
 
     <div v-else class="flex-1 space-y-3 overflow-auto px-6 py-4">

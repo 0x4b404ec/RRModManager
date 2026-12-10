@@ -10,6 +10,7 @@ import {
   Pencil,
   RefreshCw,
   RotateCcw,
+  Trash2,
   X,
 } from '@lucide/vue'
 import { rpc } from '../rpc'
@@ -33,8 +34,14 @@ const editingName = ref('')
 /** mod 行右键菜单（宿主已关闭 WebView2 默认菜单）。 */
 const menu = ref<{ x: number; y: number; mod: StagedMod } | null>(null)
 
-/** Fluffy 合集里一次扫出多个 mod 时，先让用户勾选要导入哪些。 */
-const fluffyPicker = ref<{ path: string; candidates: FluffyCandidate[]; selected: string[] } | null>(null)
+/** Fluffy 合集：启用某个变体时弹窗勾选要启用的变体（不再在导入时选）。 */
+const bundlePicker = ref<{
+  bundleName: string
+  members: StagedMod[]
+  selected: string[]
+  previews: Record<string, string>
+  hovered: StagedMod | null
+} | null>(null)
 
 /** Nexus 更新检查结果（只在用户点「检查更新」后填充）。 */
 const updates = ref<Record<string, ModUpdateInfo>>({})
@@ -44,6 +51,21 @@ const updateSummary = ref<string | null>(null)
 const updateCount = computed(
   () => Object.values(updates.value).filter((item) => item.hasUpdate).length,
 )
+
+/** 宿主把外部拖入的文件路径转成事件；页面只负责导入。 */
+const dragActive = ref(false)
+
+function onFilesDropped(event: Event) {
+  dragActive.value = false
+  const paths = (event as CustomEvent<{ paths?: string[] }>).detail?.paths ?? []
+  for (const path of paths) {
+    void importSourcePath(path)
+  }
+}
+
+function onDragState(event: Event) {
+  dragActive.value = Boolean((event as CustomEvent<{ active?: boolean }>).detail?.active)
+}
 
 async function load() {
   if (!props.gameKey) {
@@ -141,11 +163,32 @@ async function commitRename(mod: StagedMod) {
 }
 
 async function toggle(mod: StagedMod) {
-  const next = !mod.enabled
+  if (mod.enabled) {
+    // 停用不弹窗：只关掉当前这个变体。
+    await setEnabled(mod, false)
+    return
+  }
+
+  const members = bundleMembers(mod)
+  if (members.length > 1) {
+    openBundlePicker(mod)
+    return
+  }
+
+  await setEnabled(mod, true)
+}
+
+function bundleMembers(mod: StagedMod) {
+  return mod.bundleId
+    ? mods.value.filter((item) => item.bundleId === mod.bundleId)
+    : [mod]
+}
+
+async function setEnabled(mod: StagedMod, enabled: boolean) {
   error.value = null
 
   try {
-    await rpc.call('mods.enable', { gameKey: props.gameKey, modId: mod.id, enabled: next })
+    await rpc.call('mods.enable', { gameKey: props.gameKey, modId: mod.id, enabled })
     await load()
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
@@ -153,7 +196,70 @@ async function toggle(mod: StagedMod) {
   }
 
   // 开关本身就是"应用"：不再要求用户额外点一次部署。
-  await applyChanges(next ? `启用 ${mod.name}` : `停用 ${mod.name}`)
+  await applyChanges(enabled ? `启用 ${mod.name}` : `停用 ${mod.name}`)
+}
+
+function openBundlePicker(mod: StagedMod) {
+  const members = bundleMembers(mod)
+  bundlePicker.value = {
+    bundleName: mod.bundleName ?? mod.name,
+    members,
+    selected: members.filter((member) => member.enabled).map((member) => member.id),
+    previews: {},
+    hovered: members[0] ?? null,
+  }
+
+  for (const member of members) {
+    void loadPreview(member.id)
+  }
+}
+
+async function loadPreview(modId: string) {
+  try {
+    const result = await rpc.call<{ preview?: string | null }>('mods.preview', { modId })
+    if (bundlePicker.value && result.preview) {
+      bundlePicker.value.previews[modId] = result.preview
+    }
+  } catch {
+    // 预览图缺失不影响选择。
+  }
+}
+
+function toggleBundleMember(modId: string) {
+  if (!bundlePicker.value) {
+    return
+  }
+
+  const selected = bundlePicker.value.selected
+  bundlePicker.value.selected = selected.includes(modId)
+    ? selected.filter((item) => item !== modId)
+    : [...selected, modId]
+}
+
+async function confirmBundleSelection() {
+  if (!bundlePicker.value) {
+    return
+  }
+
+  const picker = bundlePicker.value
+  bundlePicker.value = null
+
+  try {
+    for (const member of picker.members) {
+      await rpc.call('mods.enable', {
+        gameKey: props.gameKey,
+        modId: member.id,
+        enabled: picker.selected.includes(member.id),
+      })
+    }
+
+    await load()
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+    return
+  }
+
+  await applyChanges(`应用 ${picker.bundleName} 的变体`)
 }
 
 async function move(mod: StagedMod, direction: 'up' | 'down') {
@@ -196,25 +302,25 @@ async function runWithProgress<T>(label: string, method: string, params: Record<
 }
 
 async function importFromFile() {
-  await importSource('file.pickArchive')
+  const path = await rpc.call<string | null>('file.pickArchive')
+  if (path) {
+    await importSourcePath(path)
+  }
 }
 
 async function importFromFolder() {
-  await importSource('file.pickFolder')
+  const path = await rpc.call<string | null>('file.pickFolder')
+  if (path) {
+    await importSourcePath(path)
+  }
 }
 
 /**
- * 先扫描 Fluffy 的 modinfo.ini：
+ * 扫描 Fluffy 的 modinfo.ini：
  * - 0 个：普通 mod，沿用 mods.import；
- * - 1 个：直接导入；
- * - 多个：弹勾选窗口，避免把整个合集当成一个 root 不明的 mod。
+ * - 有 modinfo：全部导入；多个变体共享 bundleId，启用时才弹窗让用户选。
  */
-async function importSource(picker: string) {
-  const path = await rpc.call<string | null>(picker)
-  if (!path) {
-    return
-  }
-
+async function importSourcePath(path: string) {
   error.value = null
   try {
     const scan = await rpc.call<{ candidates: FluffyCandidate[] }>('fluffy.scan', { path })
@@ -224,61 +330,18 @@ async function importSource(picker: string) {
       return
     }
 
-    if (scan.candidates.length === 1) {
-      await importFluffy(path, [scan.candidates[0].key])
-      return
-    }
-
-    fluffyPicker.value = {
-      path,
-      candidates: scan.candidates,
-      selected: scan.candidates.map((candidate) => candidate.key),
-    }
+    await importFluffy(path, scan.candidates.map((candidate) => candidate.key))
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
   }
 }
 
 async function importFluffy(path: string, keys: string[]) {
-  const result = await runWithProgress<{ imported: Array<{ name: string }> }>(
+  await runWithProgress<{ imported: Array<{ name: string }> }>(
     '导入 Fluffy',
     'fluffy.import',
     { gameKey: props.gameKey, path, keys },
   )
-
-  if (result) {
-    fluffyPicker.value = null
-  }
-}
-
-function toggleCandidate(key: string) {
-  if (!fluffyPicker.value) {
-    return
-  }
-
-  const selected = fluffyPicker.value.selected
-  fluffyPicker.value.selected = selected.includes(key)
-    ? selected.filter((item) => item !== key)
-    : [...selected, key]
-}
-
-function toggleAllCandidates() {
-  if (!fluffyPicker.value) {
-    return
-  }
-
-  fluffyPicker.value.selected =
-    fluffyPicker.value.selected.length === fluffyPicker.value.candidates.length
-      ? []
-      : fluffyPicker.value.candidates.map((candidate) => candidate.key)
-}
-
-async function confirmFluffyImport() {
-  if (!fluffyPicker.value || fluffyPicker.value.selected.length === 0) {
-    return
-  }
-
-  await importFluffy(fluffyPicker.value.path, fluffyPicker.value.selected)
 }
 
 /** 只比较版本号是否变化，不自动下载；真正更新仍走 Nexus/拖动压缩包。 */
@@ -344,7 +407,7 @@ async function openPlan() {
 function openMenu(event: MouseEvent, mod: StagedMod) {
   // 先按菜单尺寸夹住坐标，避免贴近窗口右下角时被裁掉。
   const width = 176
-  const height = mod.nexus ? 132 : 96
+  const height = mod.nexus ? 160 : 128
   menu.value = {
     x: Math.min(event.clientX, window.innerWidth - width - 8),
     y: Math.min(event.clientY, window.innerHeight - height - 8),
@@ -375,6 +438,24 @@ function menuOpenFolder() {
   closeMenu()
 }
 
+async function menuDelete() {
+  if (!menu.value) return
+  const mod = menu.value.mod
+  closeMenu()
+
+  if (!window.confirm(`确定从 mod 库删除「${mod.name}」？\n\n仍在游戏中启用时请先停用，否则会被拒绝。`)) {
+    return
+  }
+
+  try {
+    await rpc.call('mods.delete', { modId: mod.id })
+    await load()
+    notifyChanged()
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     closeMenu()
@@ -385,12 +466,16 @@ onMounted(() => {
   window.addEventListener('click', closeMenu)
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('scroll', closeMenu, true)
+  window.addEventListener('rrm:drop', onFilesDropped)
+  window.addEventListener('rrm:drag', onDragState)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('click', closeMenu)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('scroll', closeMenu, true)
+  window.removeEventListener('rrm:drop', onFilesDropped)
+  window.removeEventListener('rrm:drag', onDragState)
 })
 
 function formatSize(bytes: number) {
@@ -483,8 +568,7 @@ const progressFraction = computed(() => {
 
     <div v-if="loading" class="px-6 py-10 text-sm text-muted-foreground">加载中…</div>
     <div v-else-if="visible.length === 0" class="px-6 py-10 text-sm text-muted-foreground">
-      还没有导入 mod。用「导入压缩包 / 导入目录」，或命令行
-      <code class="rounded bg-muted px-1.5 py-0.5">rrm import &lt;压缩包&gt; --game {{ gameKey ?? '&lt;key&gt;' }}</code>。
+      还没有导入 mod。用「导入压缩包 / 导入目录」，或把压缩包拖进窗口。
     </div>
 
     <div v-else class="flex-1 overflow-auto">
@@ -545,7 +629,7 @@ const progressFraction = computed(() => {
                 {{ mod.name }}
               </div>
               <div class="truncate text-[11px] text-muted-foreground" :title="resourceName(mod)">
-                {{ resourceName(mod) }}
+                <span v-if="mod.bundleId" class="text-primary/80">合集 {{ mod.bundleName }} · </span>{{ resourceName(mod) }}
               </div>
             </td>
             <td class="px-3 py-2 text-muted-foreground">
@@ -597,63 +681,102 @@ const progressFraction = computed(() => {
       <button class="menu-item" @click="menuOpenFolder">
         <FolderOpen class="size-3.5" /> 打开文件夹
       </button>
+      <button class="menu-item text-destructive" @click="menuDelete">
+        <Trash2 class="size-3.5" /> 删除 mod
+      </button>
     </div>
 
-    <!-- Fluffy 合集：一次扫描出多个 mod 时，让用户勾选要导入哪些 -->
+    <!-- Fluffy 合集：启用变体时弹窗选择；悬停右侧看预览与说明 -->
     <div
-      v-if="fluffyPicker"
+      v-if="bundlePicker"
       class="absolute inset-0 z-40 flex items-center justify-center bg-black/60 p-6"
-      @click.self="fluffyPicker = null"
+      @click.self="bundlePicker = null"
     >
-      <div class="flex max-h-full w-[560px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
+      <div class="flex max-h-full w-[720px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
         <div class="flex items-center gap-2 border-b border-border px-5 py-3">
-          <h2 class="text-sm font-semibold">导入 Fluffy mod</h2>
-          <span class="text-xs text-muted-foreground">找到 {{ fluffyPicker.candidates.length }} 个，勾选要导入的</span>
-          <button class="icon-button ml-auto" @click="fluffyPicker = null"><X class="size-4" /></button>
+          <h2 class="text-sm font-semibold">选择要启用的变体</h2>
+          <span class="truncate text-xs text-muted-foreground">{{ bundlePicker.bundleName }}</span>
+          <button class="icon-button ml-auto" @click="bundlePicker = null"><X class="size-4" /></button>
         </div>
 
-        <div class="flex-1 overflow-auto px-5 py-3">
-          <div class="mb-2 flex items-center justify-between text-xs text-muted-foreground">
-            <span>每个 mod 会单独出现在列表里，各自有启用开关</span>
-            <button class="rounded border border-border px-2 py-0.5 hover:bg-accent" @click="toggleAllCandidates">
-              {{ fluffyPicker.selected.length === fluffyPicker.candidates.length ? '全不选' : '全选' }}
-            </button>
+        <div class="flex min-h-0 flex-1">
+          <div class="w-[380px] shrink-0 overflow-auto border-r border-border p-3">
+            <p class="mb-2 px-1 text-[11px] text-muted-foreground">勾选要启用的变体；悬停查看右侧预览与说明</p>
+            <label
+              v-for="member in bundlePicker.members"
+              :key="member.id"
+              class="mb-1 flex cursor-pointer items-center gap-3 rounded-md px-2 py-2 transition-colors"
+              :class="bundlePicker.hovered?.id === member.id ? 'bg-accent' : 'hover:bg-accent/50'"
+              @mouseenter="bundlePicker.hovered = member"
+            >
+              <input
+                type="checkbox"
+                class="size-4 accent-[var(--primary)]"
+                :checked="bundlePicker.selected.includes(member.id)"
+                @change="toggleBundleMember(member.id)"
+              />
+              <img
+                v-if="bundlePicker.previews[member.id]"
+                :src="bundlePicker.previews[member.id]"
+                alt=""
+                class="h-8 w-12 shrink-0 rounded object-cover"
+              />
+              <div class="min-w-0 flex-1">
+                <div class="truncate text-sm">
+                  {{ member.variantName ?? member.name }}
+                  <span v-if="displayVersion(member)" class="text-xs text-muted-foreground">v{{ displayVersion(member) }}</span>
+                </div>
+                <div class="truncate text-[11px] text-muted-foreground">
+                  {{ member.files.length }} 文件 · {{ formatSize(modBytes(member)) }}
+                </div>
+              </div>
+            </label>
           </div>
 
-          <label
-            v-for="candidate in fluffyPicker.candidates"
-            :key="candidate.key"
-            class="mb-1 flex cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 hover:bg-accent/50"
-          >
-            <input
-              type="checkbox"
-              class="size-4 accent-[var(--primary)]"
-              :checked="fluffyPicker.selected.includes(candidate.key)"
-              @change="toggleCandidate(candidate.key)"
-            />
-            <div class="min-w-0 flex-1">
-              <div class="truncate text-sm">
-                {{ candidate.name }}
-                <span v-if="candidate.version" class="text-xs text-muted-foreground">v{{ candidate.version }}</span>
+          <div class="flex w-[300px] shrink-0 flex-col overflow-auto p-4">
+            <template v-if="bundlePicker.hovered">
+              <img
+                v-if="bundlePicker.previews[bundlePicker.hovered.id]"
+                :src="bundlePicker.previews[bundlePicker.hovered.id]"
+                alt=""
+                class="mb-3 w-full rounded-md border border-border object-cover"
+              />
+              <div
+                v-else
+                class="mb-3 flex h-36 items-center justify-center rounded-md border border-dashed border-border text-xs text-muted-foreground"
+              >
+                没有预览图
               </div>
-              <div class="truncate font-mono text-[11px] text-muted-foreground">{{ candidate.key }}</div>
-            </div>
-            <div class="shrink-0 text-right text-[11px] text-muted-foreground">
-              {{ candidate.fileCount }} 文件<br />{{ formatSize(candidate.totalBytes) }}
-            </div>
-          </label>
+
+              <div class="text-sm font-semibold">{{ bundlePicker.hovered.variantName ?? bundlePicker.hovered.name }}</div>
+              <div class="mt-0.5 text-xs text-muted-foreground">
+                <span v-if="displayVersion(bundlePicker.hovered)">v{{ displayVersion(bundlePicker.hovered) }} · </span>
+                {{ bundlePicker.hovered.files.length }} 文件 · {{ formatSize(modBytes(bundlePicker.hovered)) }}
+              </div>
+              <p class="mt-3 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+                {{ bundlePicker.hovered.description || '没有说明' }}
+              </p>
+            </template>
+          </div>
         </div>
 
-        <div class="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
-          <button class="toolbar-button" @click="fluffyPicker = null">取消</button>
-          <button
-            class="toolbar-button primary"
-            :disabled="fluffyPicker.selected.length === 0"
-            @click="confirmFluffyImport"
-          >
-            导入选中（{{ fluffyPicker.selected.length }}）
-          </button>
+        <div class="flex items-center justify-between border-t border-border px-5 py-3">
+          <span class="text-[11px] text-muted-foreground">已选 {{ bundlePicker.selected.length }} 个</span>
+          <div class="flex items-center gap-2">
+            <button class="toolbar-button" @click="bundlePicker = null">取消</button>
+            <button class="toolbar-button primary" @click="confirmBundleSelection">应用选择</button>
+          </div>
         </div>
+      </div>
+    </div>
+
+    <!-- 拖入压缩包/目录：松开即导入当前游戏的 mod 库 -->
+    <div
+      v-if="dragActive"
+      class="pointer-events-none absolute inset-0 z-50 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-primary/10"
+    >
+      <div class="rounded-lg bg-card px-5 py-3 text-sm font-medium text-primary shadow-xl">
+        松开以导入 mod
       </div>
     </div>
 
@@ -684,8 +807,8 @@ const progressFraction = computed(() => {
             </ul>
           </div>
 
-          <div v-if="plan.conflicts.length" class="rounded-md border border-primary/30 bg-primary/10 p-3">
-            <div class="mb-1 font-medium text-primary">冲突 {{ plan.conflicts.length }} 处（靠后启用的胜出）</div>
+          <div v-if="plan.conflicts.length" class="rounded-md border border-destructive/40 bg-destructive/10 p-3">
+            <div class="mb-1 font-medium text-destructive">冲突 {{ plan.conflicts.length }} 处（会阻塞部署，请先停用其中一个）</div>
             <ul class="space-y-1">
               <li v-for="conflict in plan.conflicts.slice(0, 20)" :key="conflict.path">
                 {{ conflict.path }} ← {{ conflict.winnerModId }}

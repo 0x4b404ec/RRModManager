@@ -33,8 +33,7 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
         if (string.IsNullOrWhiteSpace(domain))
         {
             throw new RrmException(
-                $"游戏 '{gameKey}' 没有配置 Nexus 域名。用 --preset 注册（如 --preset re4），" +
-                "或 rrm game add ... --nexus-domain <domain>");
+                $"游戏 '{gameKey}' 没有配置 Nexus 域名，请在游戏配置里补上 Nexus 域名（或按预设重新注册）");
         }
 
         // nxm:// 里的 mod id 是站点号（game_scoped_id）；换成全局 id 才能查文件。
@@ -178,7 +177,7 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
 
         var extension = ArchiveExtractor.DetectExtension(download.Path)
             ?? throw new RrmException(
-                "下载回来的文件不是可识别的压缩格式（zip/7z/rar），请在网页手动下载后用 rrm import 导入");
+                "下载回来的文件不是可识别的压缩格式（zip/7z/rar），请在网页手动下载后再导入");
 
         var baseName = Path.GetFileNameWithoutExtension(download.SuggestedFileName ?? currentName);
         if (string.IsNullOrWhiteSpace(baseName))
@@ -268,7 +267,7 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
         }
 
         var chosen = primary ?? pool.OrderByDescending(file => file.LastUploadedAt ?? DateTimeOffset.MinValue).First();
-        var warning = $"该 mod 有 {pool.Count} 个可用文件{missingNote}，已默认选择 «{chosen.Name}»；如需其它文件请用 --file 指定";
+        var warning = $"该 mod 有 {pool.Count} 个可用文件{missingNote}，已默认选择 «{chosen.Name}»；如需其它文件请在下载时指定";
         return new FileSelection(chosen, null, warning);
     }
 

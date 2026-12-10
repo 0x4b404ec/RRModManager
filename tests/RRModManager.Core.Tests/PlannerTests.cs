@@ -7,7 +7,7 @@ namespace RRModManager.Core.Tests;
 public class PlannerTests
 {
     [Fact]
-    public void LaterEnabledModWinsConflict()
+    public void ConflictingModsBlockDeployInsteadOfOverwriting()
     {
         using var env = new TestEnv();
         var first = env.ImportMod("First", ("natives/shared.txt", "first"), ("natives/only1.txt", "a"));
@@ -18,13 +18,16 @@ public class PlannerTests
 
         var plan = env.Session.Plan("test");
 
+        Assert.True(plan.HasBlockers);
+        Assert.Contains(plan.Problems, problem => problem.Kind == PlanProblemKind.Conflict);
         var conflict = Assert.Single(plan.Conflicts);
         Assert.Equal("natives/shared.txt", conflict.Path);
-        Assert.Equal(second.Id, conflict.WinnerModId);
-        Assert.Contains(first.Id, conflict.LoserModIds);
+        Assert.Equal(first.Id, conflict.WinnerModId);
+        Assert.Contains(second.Id, conflict.LoserModIds);
 
-        var write = Assert.Single(plan.Writes, w => w.Path == "natives/shared.txt");
-        Assert.Equal(second.Id, write.ModId);
+        // 先到者留在计划里，但整单被阻塞，Deploy 不会真的覆盖任何一个版本。
+        Assert.Equal(first.Id, Assert.Single(plan.Writes, write => write.Path == "natives/shared.txt").ModId);
+        Assert.Throws<NeedsAttentionException>(() => env.Session.Deploy("test"));
     }
 
     [Fact]

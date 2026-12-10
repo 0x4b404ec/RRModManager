@@ -179,14 +179,14 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
             // 保留全部文件并在部署计划里暴露越界问题，让用户决定是改路径还是放弃。
             warnings.Add(
                 "压缩包内的文件都不在受管路径内，已保留全部文件；" +
-                "部署前请确认目标路径，或用 rrm game add 扩大 --managed");
+                "部署前请确认目标路径，或在游戏配置里扩大受管路径");
             return;
         }
 
         // mod 里常带 README / 截图 / 说明文件：落在受管路径外的不入库，避免部署时整单被阻塞。
         warnings.Add(
             $"忽略 {ignored.Count} 个受管路径之外的文件（首个：{ignored[0].Path}）；" +
-            "如确需部署，请用 rrm game add 扩大 --managed");
+            "如确需部署，请在游戏配置里扩大受管路径");
 
         files.RemoveAll(file => ignored.Contains(file));
     }

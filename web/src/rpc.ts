@@ -115,6 +115,10 @@ class MockRpc implements RpcClient {
       files: [{ path: 'natives/STM/alice.pfb.16', sha256: 'x', size: 1024 }],
       totalBytes: 1024,
       warnings: [],
+      bundleId: 'fluffy-demo',
+      bundleName: 'Outfit Pack',
+      variantName: 'HD Alice',
+      description: '示例说明：高清 Alice 服装替换。',
       nexus: {
         version: '1.2',
         modId: '900001',
@@ -135,7 +139,12 @@ class MockRpc implements RpcClient {
         { path: 'natives/STM/weapon/a.pfb.16', sha256: 'y', size: 2048 },
         { path: 'natives/STM/weapon/b.pfb.16', sha256: 'z', size: 4096 },
       ],
+      totalBytes: 6144,
       warnings: [],
+      bundleId: 'fluffy-demo',
+      bundleName: 'Outfit Pack',
+      variantName: 'Weapon Pack',
+      description: '示例说明：武器外观替换。',
     },
   ]
 
@@ -255,11 +264,23 @@ class MockRpc implements RpcClient {
         mod.name = name
         return { id: mod.id, name } as T
       }
+      case 'mods.delete': {
+        const modId = String(params?.modId)
+        const index = this.mods.findIndex((item) => item.id === modId)
+        if (index < 0) {
+          throw new Error('staging 库里没有这个 mod')
+        }
+        this.mods.splice(index, 1)
+        this.selection = this.selection.filter((id) => id !== modId)
+        return { modId } as T
+      }
+      case 'mods.preview':
+        return { preview: null } as T
       case 'fluffy.scan':
         return {
           candidates: [
-            { key: 'Variant A', name: 'Variant A', version: '1.0', author: 'alice', fileCount: 1, totalBytes: 1024 },
-            { key: 'Variant B', name: 'Variant B', version: '1.0', author: 'alice', fileCount: 1, totalBytes: 2048 },
+            { key: 'Variant A', name: 'Variant A', version: '1.0', author: 'alice', description: '变体 A', hasPreview: false, fileCount: 1, totalBytes: 1024 },
+            { key: 'Variant B', name: 'Variant B', version: '1.0', author: 'alice', description: '变体 B', hasPreview: false, fileCount: 1, totalBytes: 2048 },
           ],
         } as T
       case 'fluffy.import':

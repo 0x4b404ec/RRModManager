@@ -91,7 +91,7 @@ public sealed class RrmSession
             throw new RrmException(
                 $"程序目录不可写，无法把数据放在 {dataRoot}{Environment.NewLine}" +
                 $"  原因: {ex.Message}{Environment.NewLine}" +
-                "  换到可写目录: rrm --root <目录> <命令>（或把程序解压到用户可写的位置）");
+                "  换到可写目录（或把程序解压到用户可写的位置）");
         }
     }
 
@@ -130,7 +130,7 @@ public sealed class RrmSession
 
         if (managed.Count == 0)
         {
-            throw new UsageException("basic 模式必须用 --managed 显式给出受管路径（如 --managed data,mods）");
+            throw new UsageException("basic 模式必须在游戏配置里显式给出受管路径（例如 data、mods）");
         }
 
         var definition = new GameDefinition
@@ -203,6 +203,32 @@ public sealed class RrmSession
         return Importer.Import(new ImportRequest(sourcePath, displayName), protectedRoots, game.ManagedPaths, progress);
     }
 
+    /// <summary>
+    /// 从 staging 删除 mod。仍被任何游戏启用时拒绝——直接删会让已部署文件失去记账，
+    /// 卸载时无法还原；先停用（会走部署移除文件）再删。
+    /// </summary>
+    public void RemoveMod(string modId)
+    {
+        var id = ResolveModId(modId);
+        if (Library.Get(id) is null)
+        {
+            throw new UsageException($"staging 库里没有 mod '{modId}'");
+        }
+
+        var enabledIn = Games.List()
+            .Where(game => Selections.Get(game.Key).ModIds.Contains(id, StringComparer.OrdinalIgnoreCase))
+            .Select(game => game.DisplayName)
+            .ToList();
+
+        if (enabledIn.Count > 0)
+        {
+            throw new NeedsAttentionException(
+                $"mod 仍在以下游戏中启用，请先停用：{string.Join("、", enabledIn)}");
+        }
+
+        Library.Delete(id);
+    }
+
     /// <summary>扫描 Fluffy 来源（目录/压缩包）里的所有 mod；没有 modinfo.ini 时返回空集合。</summary>
     public IReadOnlyList<FluffyCandidate> ScanFluffy(string sourcePath) => Fluffy.Scan(sourcePath);
 
@@ -235,6 +261,10 @@ public sealed class RrmSession
             .ToList();
 
         var results = new List<ImportResult>();
+        var isBundle = candidates.Count > 1;
+        var bundleId = isBundle ? FluffyScanner.BundleKey(sourcePath) : null;
+        var bundleName = isBundle ? FluffyScanner.BundleName(sourcePath) : null;
+
         try
         {
             foreach (var candidate in candidates)
@@ -243,11 +273,45 @@ public sealed class RrmSession
                     "import", "fluffy", results.Count, candidates.Count, candidate.Name));
 
                 // 候选目录根上就是 modinfo.ini，RootDetector 会返回 "."，名称/版本由 modinfo 提供。
-                results.Add(Importer.Import(
+                var result = Importer.Import(
                     new ImportRequest(candidate.Directory),
                     protectedRoots,
                     game.ManagedPaths,
-                    progress));
+                    progress);
+
+                var mod = result.Mod;
+                var changed = false;
+
+                if (isBundle)
+                {
+                    mod.BundleId = bundleId;
+                    mod.BundleName = bundleName;
+                    mod.VariantName = candidate.Name;
+                    changed = true;
+                }
+
+                if (!string.IsNullOrWhiteSpace(candidate.Description))
+                {
+                    mod.Description = candidate.Description;
+                    changed = true;
+                }
+
+                if (candidate.PreviewPath is { Length: > 0 } preview)
+                {
+                    var previewFile = Library.SavePreview(mod.Id, preview);
+                    if (previewFile is not null)
+                    {
+                        mod.PreviewFile = previewFile;
+                        changed = true;
+                    }
+                }
+
+                if (changed)
+                {
+                    Library.Save(mod);
+                }
+
+                results.Add(result);
             }
         }
         finally

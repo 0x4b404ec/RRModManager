@@ -34,7 +34,7 @@ public class NexusCredentialTests
         File.WriteAllText(store.CredentialPath, json);
 
         var ex = Assert.Throws<RrmException>(() => store.Load());
-        Assert.Contains("重新执行", ex.Message);
+        Assert.Contains("重新保存", ex.Message);
     }
 
     [Fact]
@@ -142,6 +142,23 @@ public class NexusClientTests
         var downloaded = await Client(handler).DownloadAsync("https://cdn.example/mod.zip", path);
         Assert.Equal(path, downloaded.Path);
         Assert.Equal("payload", File.ReadAllText(downloaded.Path));
+    }
+
+    [Fact]
+    public void SelectLatestVersionIgnoresOldVersions()
+    {
+        var versions = new[]
+        {
+            new NexusFileVersion("1", "10", "file", "1.0", "old_version", DateTimeOffset.Now, 1, true, null),
+            new NexusFileVersion("2", "11", "file", "1.1", "main", DateTimeOffset.Now.AddDays(-1), 1, false, null),
+            new NexusFileVersion("3", "12", "file", "1.2", "main", DateTimeOffset.Now, 1, true, null),
+        };
+
+        var latest = NexusClient.SelectLatestVersion(versions);
+
+        Assert.NotNull(latest);
+        Assert.Equal("1.2", latest!.Version);
+        Assert.Equal("12", latest.GameScopedId);
     }
 
     [Fact]

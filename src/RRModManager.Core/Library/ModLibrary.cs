@@ -55,6 +55,21 @@ public sealed class StagedMod
     /// <summary>若来自 Nexus 直接下载，记录来源 id；手工导入为 null。</summary>
     public NexusSource? Nexus { get; set; }
 
+    /// <summary>Fluffy 合集里的一次导入：多个变体共享同一个 BundleId（普通 mod 为 null）。</summary>
+    public string? BundleId { get; set; }
+
+    /// <summary>合集显示名（来源目录/压缩包名）。</summary>
+    public string? BundleName { get; set; }
+
+    /// <summary>变体名（Fluffy 候选 mod 的 modinfo name）。</summary>
+    public string? VariantName { get; set; }
+
+    /// <summary>modinfo.ini 的说明，启用时的变体选择窗口用。</summary>
+    public string? Description { get; set; }
+
+    /// <summary>预览图文件名（存在 &lt;library&gt;/&lt;modId&gt;/ 下），没有则为 null。</summary>
+    public string? PreviewFile { get; set; }
+
     public long TotalBytes => Files.Sum(f => f.Size);
 }
 
@@ -96,6 +111,29 @@ public sealed class ModLibrary(string dataRoot)
     public string FilesDirectory(string modId) => Path.Combine(LibraryDirectory, modId, "files");
 
     public string MetaPath(string modId) => Path.Combine(LibraryDirectory, modId, "meta.json");
+
+    public string PreviewPath(string modId, string fileName) => Path.Combine(LibraryDirectory, modId, fileName);
+
+    /// <summary>把 mod 的预览图复制进 staging（放在 meta.json 旁边，不参与部署）。</summary>
+    public string? SavePreview(string modId, string sourcePath)
+    {
+        var extension = Path.GetExtension(sourcePath).ToLowerInvariant();
+        if (extension is not (".jpg" or ".jpeg" or ".png" or ".webp" or ".gif"))
+        {
+            return null;
+        }
+
+        if (!Io.Fs.FileExists(sourcePath) || Io.Fs.FileLength(sourcePath) is 0 or > 8 * 1024 * 1024)
+        {
+            return null;
+        }
+
+        var fileName = "preview" + extension;
+        var destination = PreviewPath(modId, fileName);
+        Io.Fs.EnsureDirectory(Path.GetDirectoryName(destination)!);
+        Io.Fs.Copy(sourcePath, destination, overwrite: true);
+        return fileName;
+    }
 
     public bool Exists(string modId) => Io.Fs.FileExists(MetaPath(modId));
 

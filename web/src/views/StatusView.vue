@@ -90,7 +90,7 @@ function stateClass(state: string) {
         v-if="status.pendingTransaction"
         class="mt-4 rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
       >
-        存在未完成事务。命令行执行 <code class="font-mono">rrm recover --game {{ status.game.key }}</code> 回滚。
+        存在未完成事务，请先恢复后再操作。
       </div>
 
       <p class="mt-4 text-xs text-muted-foreground">

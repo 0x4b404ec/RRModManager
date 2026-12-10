@@ -39,7 +39,7 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
         if (journals.Exists(gameKey))
         {
             throw new NeedsAttentionException(
-                $"游戏 '{gameKey}' 存在未完成的事务，请先执行: rrm recover --game {gameKey}");
+                $"游戏 '{gameKey}' 存在未完成的事务，请先恢复再操作");
         }
 
         if (plan.HasBlockers)

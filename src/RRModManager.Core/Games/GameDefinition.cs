@@ -86,7 +86,7 @@ public sealed class GameRegistry(string dataRoot)
     }
 
     public GameDefinition GetRequired(string key) =>
-        Get(key) ?? throw new RrmException($"未找到游戏 '{key}'，先用 rrm game add 注册");
+        Get(key) ?? throw new RrmException($"未找到游戏 '{key}'，请先在设置里注册");
 
     public IReadOnlyList<GameDefinition> List()
     {

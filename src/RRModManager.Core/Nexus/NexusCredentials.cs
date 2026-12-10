@@ -55,7 +55,7 @@ public sealed class NexusCredentialStore(string dataRoot)
 
         if (!stored.Protection.Equals(Protection, StringComparison.Ordinal) || string.IsNullOrEmpty(stored.Payload))
         {
-            throw new RrmException("Nexus 凭据文件格式不认识，请重新执行 rrm nexus key <api-key>");
+            throw new RrmException("Nexus 凭据文件格式不认识，请重新保存 API key");
         }
 
         try
@@ -71,7 +71,7 @@ public sealed class NexusCredentialStore(string dataRoot)
         {
             throw new RrmException(
                 "无法解密已保存的 Nexus API key（数据目录被拷到了别的机器或别的 Windows 用户）。" +
-                "请重新执行 rrm nexus key <api-key>");
+                "请重新保存 API key");
         }
     }
 

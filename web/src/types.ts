@@ -37,6 +37,11 @@ export interface StagedMod {
     gameScopedId?: string | null
     name?: string | null
   } | null
+  bundleId?: string | null
+  bundleName?: string | null
+  variantName?: string | null
+  description?: string | null
+  previewFile?: string | null
   enabled?: boolean
   order?: number
 }
@@ -121,6 +126,8 @@ export interface FluffyCandidate {
   name: string
   version?: string | null
   author?: string | null
+  description?: string | null
+  hasPreview?: boolean
   fileCount: number
   totalBytes: number
 }

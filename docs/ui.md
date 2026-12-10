@@ -47,6 +47,8 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 | `games.setDirectory` `{gameKey, directory}` | 目录被移动/换盘后更新游戏路径 |
 | `mods.enable` `{gameKey, modId, enabled}` | 开关启用/禁用（界面随后自动 `deploy.run`） |
 | `mods.rename` `{modId, name}` | 改 mod 显示名（只改 meta） |
+| `mods.delete` `{modId}` | 从 staging 删除（仍启用时拒绝） |
+| `mods.preview` `{modId}` | 取 mod 预览图（data URL） |
 | `mods.move` `{gameKey, modId, direction}` | 调整加载顺序 |
 | `mods.checkUpdates` | 查 Nexus 来源的 mod 最新版本（返回 local/latest/hasUpdate） |
 | `deploy.run` / `purge.run` `{gameKey}` | 部署 / 卸载 |
@@ -121,12 +123,15 @@ RRModManager.exe --self-test-update --root <目录>
 
 - 每个 mod 一个**启用开关**；打开/关闭立即应用（内部走 `deploy.run`），不需要再点"部署"。顺序用 ↑ ↓ 调整，调整后也会立即应用。
 - 白色标题是显示名，**双击可重命名**（写 `mods.rename`，只改 `meta.json`，不重新部署）；下面灰色一行显示资源名（Nexus 标题或导入的压缩包名）。
-- 版本列优先显示 modinfo.ini 的版本，没有则显示 Nexus 文件版本；点「检查更新」会逐个查 Nexus 最新版本，有更新时显示 `1.2 → 1.3` 并在筛选栏上方汇总。
+- 版本列优先显示 modinfo.ini 的版本，没有则显示 Nexus 文件版本；点「检查更新」会逐个查 Nexus 文件版本（不是 mod 详情里的 version 字段），有更新时显示 `1.2 → 1.3` 并在筛选栏上方汇总。
+- 多 mod 冲突**不再自动后者覆盖**：同一目标文件被两个启用的 mod 写入时整单阻塞，计划里标 `conflict`，要求先停用其中一个。
 - 大小用服务端 `totalBytes` 汇总，避免前端累加旧数据时显示错。
-- **Fluffy 导入**：导入压缩包/目录时先扫描 `modinfo.ini`。0 个按普通 mod 导入；1 个直接导入；多个会弹出勾选窗口（每个 mod 单独入库、各自有开关）。CLI 对应 `rrm import-fluffy <目录|压缩包> --game <key> [--list] [--select <key,...>] [--all] [--enable]`。
+- **Fluffy 导入**：导入压缩包/目录时先扫描 `modinfo.ini`，所有候选都会入库；同一来源的多个变体共享 `bundleId`。启用其中任一未启用变体时弹出选择窗口，可勾选多个变体，悬停右侧显示预览图与 `modinfo.ini` 说明。
+- **拖拽导入**：把压缩包/目录拖进窗口，松开后按当前游戏的 mod 库导入（宿主取真实路径，WebView2 不接外部 drop）。
 - 右键 mod 行弹出自定义菜单：打开资源网页（Nexus 页面）、重命名、打开文件夹；右键其它区域不弹菜单（宿主已关闭 WebView2 默认菜单）。
 - SF6 这类受管路径含 `*.pak` 的 `pakMods` 游戏：根目录 `.pak` 部署时改名为 `re_chunk_000.pak.patch_NNN.pak`（按启用顺序，已有 patch 文件会跳过其编号）；manifest 记录源路径，重复部署复用同一编号，卸载删除。
 - 「计划」仍可预览写入/删除/冲突；「卸载」按 manifest 还原并清空该游戏的部署。
+- 右键 mod 行可删除 staging 里的 mod；仍被任何游戏启用时会拒绝，先停用再删。
 
 ## 下载中心
 
@@ -161,7 +166,7 @@ RRModManager.exe --self-test-update --root <目录>
 
 ## 已知限制
 
-- 计划预览目前只能看，不能勾选单条写入；冲突处理仍是"后者胜出 + 阻塞项阻止整单"。
-- 还没有 profile、Nexus 下载页、拖拽导入（需等 WebView2 的文件路径方案）。
+- 计划预览目前只能看，不能勾选单条写入。
+- 冲突处理是阻塞整单（冲突文件不会写入任何一个版本），需要手动停用一个 mod。
 - 前端没有 `vue-tsc` 类型检查脚本，靠 `vite build` 兜底。
 - 打包仍只有 CLI 两个资产，GUI 资产在 P4。

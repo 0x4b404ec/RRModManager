@@ -48,9 +48,12 @@ public static class PlanProblemKind
     public const string Blocked = "blocked";
     public const string GameDirectoryMissing = "game-directory-missing";
 
+    /// <summary>两个启用的 mod 要写同一个目标文件；不再自动"后者覆盖"，必须人工停用其中一个。</summary>
+    public const string Conflict = "conflict";
+
     public static readonly IReadOnlySet<string> Blocking = new HashSet<string>(StringComparer.Ordinal)
     {
-        OutOfScope, MissingSource, MissingMod, Blocked, GameDirectoryMissing,
+        OutOfScope, MissingSource, MissingMod, Blocked, GameDirectoryMissing, Conflict,
     };
 }
 

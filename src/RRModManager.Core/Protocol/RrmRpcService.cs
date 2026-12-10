@@ -110,6 +110,8 @@ public sealed class RrmRpcService
                     candidate.Name,
                     candidate.Version,
                     candidate.Author,
+                    candidate.Description,
+                    HasPreview = !string.IsNullOrWhiteSpace(candidate.PreviewPath),
                     candidate.FileCount,
                     candidate.TotalBytes,
                 }),
@@ -179,6 +181,11 @@ public sealed class RrmRpcService
                 TotalBytes = mod.TotalBytes,
                 Warnings = mod.Warnings,
                 Nexus = mod.Nexus,
+                BundleId = mod.BundleId,
+                BundleName = mod.BundleName,
+                VariantName = mod.VariantName,
+                Description = mod.Description,
+                PreviewFile = mod.PreviewFile,
                 Enabled = enabled.ContainsKey(mod.Id),
                 Order = enabled.TryGetValue(mod.Id, out var order) ? order : -1,
             });
@@ -267,6 +274,41 @@ public sealed class RrmRpcService
             return new { mod.Id, mod.Name };
         });
 
+        dispatcher.On("mods.delete", parameters =>
+        {
+            var modId = RpcParams.RequireString(parameters, "modId");
+            session.RemoveMod(modId);
+            return new { modId };
+        });
+
+        dispatcher.On("mods.preview", parameters =>
+        {
+            var mod = session.Library.Get(session.ResolveModId(RpcParams.RequireString(parameters, "modId")));
+            if (mod?.PreviewFile is not { Length: > 0 } previewFile)
+            {
+                return new { preview = (string?)null };
+            }
+
+            var path = session.Library.PreviewPath(mod.Id, previewFile);
+            if (!Io.Fs.FileExists(path))
+            {
+                return new { preview = (string?)null };
+            }
+
+            var mime = Path.GetExtension(path).ToLowerInvariant() switch
+            {
+                ".png" => "image/png",
+                ".webp" => "image/webp",
+                ".gif" => "image/gif",
+                _ => "image/jpeg",
+            };
+
+            return new
+            {
+                preview = $"data:{mime};base64," + Convert.ToBase64String(File.ReadAllBytes(path)),
+            };
+        });
+
         // 只查 Nexus 来源的 mod 最新版本；下载/替换仍走 nxm 流程，这里只负责提示。
         dispatcher.On("mods.checkUpdates", _ =>
         {
@@ -295,22 +337,72 @@ public sealed class RrmRpcService
 
                 try
                 {
-                    var scopedId = string.IsNullOrWhiteSpace(source.GameScopedId)
-                        ? source.ModId
-                        : source.GameScopedId;
-                    var summary = client.TryGetModAsync(source.GameDomain, scopedId).GetAwaiter().GetResult();
-                    var latest = summary?.Version;
+                    // 先看"当前安装的那个文件"的最新版本：这才是本地版本该对比的对象，
+                    // 不拿 mod 详情里的 version 字段（可能落后），也不被其它可选文件干扰。
+                    NexusFileVersion? latestVersion = null;
+                    if (!string.IsNullOrWhiteSpace(source.FileId))
+                    {
+                        try
+                        {
+                            latestVersion = NexusClient.SelectLatestVersion(
+                                client.GetVersionsAsync(source.FileId).GetAwaiter().GetResult());
+                        }
+                        catch (RrmException)
+                        {
+                            // 文件被删除/编号失效：走下面的"全部文件"回退。
+                        }
+                    }
+
+                    if (latestVersion is null)
+                    {
+                        var scopedId = string.IsNullOrWhiteSpace(source.GameScopedId)
+                            ? source.ModId
+                            : source.GameScopedId;
+
+                        // 新版数据 ModId 是全局 id；旧数据可能是站点号，查不到再回退解析一次。
+                        IReadOnlyList<NexusModFile> files;
+                        try
+                        {
+                            files = client.GetFilesAsync(source.ModId).GetAwaiter().GetResult();
+                        }
+                        catch (RrmException)
+                        {
+                            var summary = client.TryGetModAsync(source.GameDomain, scopedId).GetAwaiter().GetResult();
+                            if (summary is null)
+                            {
+                                throw;
+                            }
+
+                            files = client.GetFilesAsync(summary.Id).GetAwaiter().GetResult();
+                        }
+
+                        foreach (var file in files.Where(file => file.IsActive))
+                        {
+                            var candidate = NexusClient.SelectLatestVersion(
+                                client.GetVersionsAsync(file.Id).GetAwaiter().GetResult());
+                            if (candidate is not null &&
+                                (latestVersion is null ||
+                                 (candidate.UploadedAt ?? DateTimeOffset.MinValue) >
+                                 (latestVersion.UploadedAt ?? DateTimeOffset.MinValue)))
+                            {
+                                latestVersion = candidate;
+                            }
+                        }
+                    }
+
+                    var latest = latestVersion?.Version;
+                    var local = string.IsNullOrWhiteSpace(mod.Version) ? source.Version : mod.Version;
                     var hasUpdate = !string.IsNullOrWhiteSpace(latest) &&
-                                    !SameVersion(source.Version, latest);
+                                    !SameVersion(local, latest);
 
                     updates.Add(new
                     {
                         modId = mod.Id,
                         mod.Name,
-                        Local = source.Version,
+                        Local = local,
                         Latest = latest,
                         HasUpdate = hasUpdate,
-                        Error = (string?)null,
+                        Error = latestVersion is null ? "Nexus 上没有可用版本" : (string?)null,
                     });
                 }
                 catch (Exception ex) when (ex is RrmException or HttpRequestException or TaskCanceledException)
@@ -319,7 +411,7 @@ public sealed class RrmRpcService
                     {
                         modId = mod.Id,
                         mod.Name,
-                        Local = source.Version,
+                        Local = string.IsNullOrWhiteSpace(mod.Version) ? source.Version : mod.Version,
                         Latest = (string?)null,
                         HasUpdate = false,
                         Error = ex.Message,

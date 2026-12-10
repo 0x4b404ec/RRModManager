@@ -67,6 +67,66 @@ public class FluffyScannerTests
     }
 
     [Fact]
+    public void ReadsDescriptionAndPreviewFromModInfoAndScreenshot()
+    {
+        using var env = new TestEnv();
+        var source = env.CreateModSource(
+            "Preview Mod",
+            ("modinfo.ini", "name=Preview Mod\ndescription=Nice outfit\nscreenshot=screenshot.png"),
+            ("natives/STM/a.pfb.16", "a"),
+            ("screenshot.png", "png-bytes"));
+
+        var candidate = Assert.Single(env.Session.ScanFluffy(source));
+
+        Assert.Equal("Nice outfit", candidate.Description);
+        Assert.NotNull(candidate.PreviewPath);
+        Assert.True(File.Exists(candidate.PreviewPath!));
+
+        var imported = Assert.Single(env.Session.ImportFluffy("test", source, null));
+        Assert.Equal("Nice outfit", imported.Mod.Description);
+        Assert.NotNull(imported.Mod.PreviewFile);
+        Assert.True(File.Exists(env.Session.Library.PreviewPath(imported.Mod.Id, imported.Mod.PreviewFile!)));
+    }
+
+    [Fact]
+    public void MultiModSourceTagsVariantsAsOneBundle()
+    {
+        using var env = new TestEnv();
+        env.CreateModSource(
+            "Outfit A",
+            ("modinfo.ini", "name=Outfit A\nversion=1.1\ndescription=A"),
+            ("natives/STM/a.pfb.16", "a"));
+        env.CreateModSource(
+            "Outfit B",
+            ("modinfo.ini", "name=Outfit B\nversion=2.0\ndescription=B"),
+            ("natives/STM/b.pfb.16", "b"));
+
+        var results = env.Session.ImportFluffy("test", env.SourcesDirectory, null);
+        var mods = results.Select(result => env.Session.Library.Get(result.Mod.Id)!).ToList();
+
+        Assert.Equal(2, mods.Count);
+        Assert.All(mods, mod => Assert.False(string.IsNullOrWhiteSpace(mod.BundleId)));
+        Assert.Single(mods.Select(mod => mod.BundleId).Distinct());
+        Assert.Equal("Outfit A", mods.Single(mod => mod.Name == "Outfit A").VariantName);
+        Assert.All(mods, mod => Assert.False(string.IsNullOrWhiteSpace(mod.Description)));
+    }
+
+    [Fact]
+    public void RemoveModRejectsEnabledModAndDeletesDisabledOne()
+    {
+        using var env = new TestEnv();
+        var mod = env.ImportMod("Trash", ("natives/a.txt", "a"));
+        env.Session.Selections.Enable("test", mod.Id);
+
+        Assert.Throws<NeedsAttentionException>(() => env.Session.RemoveMod(mod.Id));
+        Assert.True(env.Session.Library.Exists(mod.Id));
+
+        env.Session.Selections.Disable("test", mod.Id);
+        env.Session.RemoveMod(mod.Id);
+        Assert.False(env.Session.Library.Exists(mod.Id));
+    }
+
+    [Fact]
     public void SetGameDirectoryUpdatesConfigAndRejectsMissingPath()
     {
         using var env = new TestEnv();

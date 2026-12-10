@@ -392,9 +392,6 @@ async function togglePinned(preset: PresetInfo) {
           <span class="text-xs">接管 nxm://（写入当前用户注册表，可随时取消）</span>
         </div>
 
-        <p v-if="protocol?.command" class="mt-2 break-all font-mono text-[11px] text-muted-foreground/80">
-          {{ protocol.command }}
-        </p>
         <p v-if="protocolError" class="mt-2 text-xs text-destructive">{{ protocolError }}</p>
       </div>
 
@@ -486,7 +483,7 @@ async function togglePinned(preset: PresetInfo) {
         </div>
         <p class="break-all font-mono text-xs text-muted-foreground">{{ info?.dataRoot ?? '—' }}</p>
         <p class="mt-2 text-xs text-muted-foreground">
-          便携存储：数据放在程序目录下的 data/，不写用户目录；命令行可用 --root 指定其它位置。
+          便携存储：数据放在程序目录下的 data/，不写用户目录。
         </p>
       </div>
 

@@ -12,6 +12,8 @@ public sealed record FluffyCandidate(
     string Name,
     string? Version,
     string? Author,
+    string? Description,
+    string? PreviewPath,
     string Directory,
     int FileCount,
     long TotalBytes);
@@ -55,6 +57,8 @@ public sealed class FluffyScanner(string dataRoot)
                 Name: FirstNonEmpty(info.Name, fallbackName) ?? "mod",
                 Version: info.Version,
                 Author: info.Author,
+                Description: info.Description,
+                PreviewPath: FindPreview(directory, info),
                 Directory: directory,
                 FileCount: fileCount,
                 TotalBytes: totalBytes));
@@ -212,4 +216,59 @@ public sealed class FluffyScanner(string dataRoot)
 
     private static string? FirstNonEmpty(params string?[] values) =>
         values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
+
+    /// <summary>同一来源的多个变体共享一个稳定 bundle id；来源路径变了就是新的合集。</summary>
+    public static string BundleKey(string sourcePath)
+    {
+        var hash = Convert.ToHexString(
+            SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(sourcePath))))[..12].ToLowerInvariant();
+        return "fluffy-" + hash;
+    }
+
+    public static string BundleName(string sourcePath) =>
+        Fs.DirectoryExists(sourcePath)
+            ? new DirectoryInfo(sourcePath).Name
+            : Path.GetFileNameWithoutExtension(sourcePath);
+
+    private static readonly string[] PreviewNames =
+    [
+        "screenshot.jpg", "screenshot.jpeg", "screenshot.png",
+        "preview.jpg", "preview.jpeg", "preview.png",
+        "thumbnail.jpg", "thumbnail.jpeg", "thumbnail.png",
+    ];
+
+    /// <summary>预览图：先看 modinfo.ini 的 screenshot/preview 字段，再找常见文件名。</summary>
+    private static string? FindPreview(string directory, ModInfo info)
+    {
+        var root = Path.GetFullPath(directory);
+        var rootPrefix = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+        if (info.Extra is not null)
+        {
+            foreach (var key in new[] { "screenshot", "preview", "previewimage", "image", "thumbnail" })
+            {
+                if (!info.Extra.TryGetValue(key, out var value) || string.IsNullOrWhiteSpace(value))
+                {
+                    continue;
+                }
+
+                var candidate = Path.GetFullPath(Path.Combine(root, value.Replace('\\', Path.DirectorySeparatorChar)));
+                if (candidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) && Fs.FileExists(candidate))
+                {
+                    return candidate;
+                }
+            }
+        }
+
+        foreach (var name in PreviewNames)
+        {
+            var candidate = Path.Combine(root, name);
+            if (Fs.FileExists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
 }

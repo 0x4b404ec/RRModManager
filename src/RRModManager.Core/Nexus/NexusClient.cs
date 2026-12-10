@@ -390,7 +390,7 @@ public sealed class NexusClient
         return status switch
         {
             HttpStatusCode.Unauthorized =>
-                new RrmException("Nexus API key 无效或已过期；用 rrm nexus key <api-key> 重新设置" + suffix),
+                new RrmException("Nexus API key 无效或已过期，请在设置里重新保存" + suffix),
             HttpStatusCode.Forbidden =>
                 new RrmException(
                     "Nexus 拒绝下载：该文件需要 Premium、未开启直连下载，或缺少免费用户的下载键。" +
@@ -430,6 +430,26 @@ public sealed class NexusClient
 
     public static bool IsInactiveVersion(string category) =>
         InactiveVersionCategories.Contains(category, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 从文件的所有版本里挑"当前可用"的最新版本：优先 is_primary，其次上传时间。
+    /// 检查更新要用文件版本，而不是 mod 详情里的 version 字段——后者可能落后于实际文件。
+    /// </summary>
+    public static NexusFileVersion? SelectLatestVersion(IEnumerable<NexusFileVersion> versions)
+    {
+        var usable = versions.Where(version => !IsInactiveVersion(version.Category)).ToList();
+        if (usable.Count == 0)
+        {
+            return null;
+        }
+
+        var primary = usable
+            .Where(version => version.IsPrimary)
+            .OrderByDescending(version => version.UploadedAt)
+            .FirstOrDefault();
+
+        return primary ?? usable.OrderByDescending(version => version.UploadedAt).First();
+    }
 
     private sealed class SearchEnvelope
     {
