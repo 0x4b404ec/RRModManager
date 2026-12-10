@@ -22,7 +22,7 @@ onMounted(async () => {
 
 <template>
   <section class="flex h-full flex-col">
-    <header class="border-b border-border/70 px-8 py-6">
+    <header class="border-b border-border/70 px-8 py-6 pr-40">
       <div class="flex items-center gap-3">
         <div class="flex size-11 items-center justify-center rounded-xl bg-primary/15">
           <Gamepad2 class="size-6 text-primary" />

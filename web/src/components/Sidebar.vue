@@ -48,7 +48,7 @@ const items = computed(() => (props.context === 'home' ? homeItems : gameItems))
         <FolderOpen class="size-3.5" />
         <span class="truncate">游戏目录</span>
       </div>
-      <p class="break-all font-mono text-[11px] leading-relaxed text-muted-foreground/80">
+      <p class="truncate font-mono text-[11px] leading-relaxed text-muted-foreground/80" :title="game.gameDirectory">
         {{ game.gameDirectory }}
       </p>
     </div>

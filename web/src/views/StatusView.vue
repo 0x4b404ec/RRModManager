@@ -43,7 +43,7 @@ function stateClass(state: string) {
 
 <template>
   <section class="flex h-full flex-col">
-    <header class="flex items-center gap-3 border-b border-border px-6 py-4">
+    <header class="flex items-center gap-3 border-b border-border px-6 py-4 pr-40">
       <div>
         <h1 class="text-lg font-semibold">部署状态</h1>
         <p class="text-xs text-muted-foreground">受管文件与磁盘的差异；被改动过的文件卸载时不会被删</p>

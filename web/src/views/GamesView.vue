@@ -17,7 +17,7 @@ onMounted(async () => {
 
 <template>
   <section class="flex h-full flex-col">
-    <header class="border-b border-border px-6 py-4">
+    <header class="border-b border-border px-6 py-4 pr-40">
       <h1 class="text-lg font-semibold">游戏</h1>
       <p class="text-xs text-muted-foreground">受管路径决定 mod 能写到哪里；越界会在部署前被整单拒绝</p>
     </header>

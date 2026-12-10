@@ -7,7 +7,7 @@ defineProps<{ info: AppInfo | null }>()
 
 <template>
   <section class="flex h-full flex-col">
-    <header class="border-b border-border/70 px-8 py-6">
+    <header class="border-b border-border/70 px-8 py-6 pr-40">
       <div class="flex items-center gap-3">
         <div class="flex size-11 items-center justify-center rounded-xl bg-muted">
           <Settings class="size-6 text-muted-foreground" />

@@ -47,7 +47,7 @@ function formatSize(bytes: number) {
 
 <template>
   <section class="flex h-full flex-col">
-    <header class="flex items-center gap-3 border-b border-border px-6 py-4">
+    <header class="flex items-center gap-3 border-b border-border px-6 py-4 pr-40">
       <div>
         <h1 class="text-lg font-semibold">mod 库</h1>
         <p class="text-xs text-muted-foreground">

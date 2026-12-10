@@ -17,8 +17,10 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 
 ## 窗口
 
-- `FormBorderStyle.None` + `WS_THICKFRAME` + DWM 圆角/深色边框；四边缩放在宿主用 `WM_NCHITTEST` 命中。
-- 标题栏由页面画（WebView2 没有 `-webkit-app-region`）：`window.drag` 把鼠标按下转成 `WM_NCLBUTTONDOWN(HTCAPTION)`。
+- 没有标题栏：内容顶到窗口边缘，窗口按钮浮在右上角（`WindowControls.vue`）。
+- 顶部 10px 是隐形拖动带（`data-rrm-drag-strip`）：按下拖动窗口，双击最大化；移动/缩放仍由宿主的 `WS_THICKFRAME` + `WM_NCHITTEST` 负责。
+- 各页 header 右侧预留 `pr-40`，避免被浮动按钮遮住。
+- 标题栏不是必需品，所以当前页面名靠内容区自己的标题（概览 / mod 库 / 部署状态）表达。
 - 宿主提供的窗口方法：`window.minimize` / `window.toggleMaximize` / `window.close` / `window.drag` / `window.state`。
 
 ## 导航模型

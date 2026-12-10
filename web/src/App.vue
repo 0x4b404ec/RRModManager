@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import TitleBar from './components/TitleBar.vue'
+import { onMounted, ref, watch } from 'vue'
+import WindowControls from './components/WindowControls.vue'
 import Rail from './components/Rail.vue'
 import Sidebar from './components/Sidebar.vue'
 import HomeView from './views/HomeView.vue'
@@ -16,9 +16,6 @@ const page = ref('overview')
 const games = ref<GameDefinition[]>([])
 const info = ref<AppInfo | null>(null)
 const error = ref<string | null>(null)
-
-const currentGame = computed(() => games.value.find((game) => game.key === context.value) ?? null)
-const title = computed(() => (context.value === 'home' ? 'Home' : currentGame.value?.displayName ?? '游戏'))
 
 onMounted(async () => {
   try {
@@ -64,11 +61,24 @@ function selectContext(key: string) {
   context.value = key
   page.value = key === 'home' ? 'overview' : 'mods'
 }
+
+/** 顶部 10px 是隐形拖动区：没有标题栏时仍要能移动窗口，双击等于最大化。 */
+function onDragStrip(event: MouseEvent) {
+  if (event.detail === 2) {
+    void windowApi.toggleMaximize()
+    return
+  }
+
+  void windowApi.drag()
+}
 </script>
 
 <template>
-  <div class="flex h-full flex-col overflow-hidden bg-background">
-    <TitleBar :title="title" :version="info?.version" />
+  <div class="relative flex h-full flex-col overflow-hidden bg-background">
+    <!-- 去掉标题栏后，用一条不会被内容占用的顶部窄带承担拖动 -->
+    <div data-rrm-drag-strip class="absolute inset-x-0 top-0 z-40 h-2.5" @mousedown="onDragStrip" />
+
+    <WindowControls />
 
     <div class="flex min-h-0 flex-1">
       <Rail :games="games" :context="context" @select="selectContext" />

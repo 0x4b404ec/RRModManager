@@ -176,10 +176,10 @@ internal sealed class MainForm : Form
             {
                 var error = await webView.ExecuteScriptAsync("window.__rrmError || ''");
                 var titlebar = await webView.ExecuteScriptAsync(
-                    "document.querySelector('[data-rrm-titlebar]') !== null");
+                    "document.querySelector('[data-rrm-window-controls]') !== null");
                 if (titlebar != "true")
                 {
-                    Log("titlebar-missing");
+                    Log("window-controls-missing");
                     ExitCode = 1;
                     Close();
                     return;
