@@ -114,6 +114,22 @@ public class ImportTests
     }
 
     [Fact]
+    public void PurgeRemovesEmptyDirectoriesCreatedByDeployment()
+    {
+        using var env = new TestEnv();
+        var mod = env.ImportMod("Nested", ("natives/STM/a.txt", "a"));
+
+        env.Session.Selections.Enable("test", mod.Id);
+        env.Session.Deploy("test");
+        Assert.True(Directory.Exists(env.GamePath("natives/STM")));
+
+        env.Session.Purge("test");
+        Assert.False(Directory.Exists(env.GamePath("natives/STM")));
+        Assert.False(Directory.Exists(env.GamePath("natives")));
+        Assert.True(Directory.Exists(env.GameDirectory));
+    }
+
+    [Fact]
     public void RenameUpdatesMetaWithoutTouchingFiles()
     {
         using var env = new TestEnv();
