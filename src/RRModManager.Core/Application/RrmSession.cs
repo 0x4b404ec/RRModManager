@@ -51,6 +51,7 @@ public sealed class RrmSession
         Library = new ModLibrary(DataRoot);
         Games = new GameRegistry(DataRoot);
         Importer = new ModImporter(DataRoot, Library);
+        Fluffy = new FluffyScanner(DataRoot);
         Manifests = new ManifestStore(DataRoot);
         Backups = new BackupStore(DataRoot);
         Journals = new JournalStore(DataRoot);
@@ -63,6 +64,7 @@ public sealed class RrmSession
     public ModLibrary Library { get; }
     public GameRegistry Games { get; }
     public ModImporter Importer { get; }
+    public FluffyScanner Fluffy { get; }
     public ManifestStore Manifests { get; }
     public BackupStore Backups { get; }
     public JournalStore Journals { get; }
@@ -166,6 +168,26 @@ public sealed class RrmSession
             preset.SteamAppId);
     }
 
+    /// <summary>游戏的目录可能被移动/换盘：更新路径只改配置，不动 manifest 与 staging。</summary>
+    public GameDefinition SetGameDirectory(string gameKey, string gameDirectory)
+    {
+        var full = Path.GetFullPath(gameDirectory);
+        if (!Fs.DirectoryExists(full))
+        {
+            throw new UsageException($"游戏目录不存在: {full}");
+        }
+
+        var game = Games.GetRequired(gameKey);
+        if (game.GameDirectory.Equals(full, StringComparison.OrdinalIgnoreCase))
+        {
+            return game;
+        }
+
+        game.GameDirectory = full;
+        Games.Save(game);
+        return game;
+    }
+
     public ImportResult Import(
         string sourcePath,
         string gameKey,
@@ -179,6 +201,61 @@ public sealed class RrmSession
             .ToList();
 
         return Importer.Import(new ImportRequest(sourcePath, displayName), protectedRoots, game.ManagedPaths, progress);
+    }
+
+    /// <summary>扫描 Fluffy 来源（目录/压缩包）里的所有 mod；没有 modinfo.ini 时返回空集合。</summary>
+    public IReadOnlyList<FluffyCandidate> ScanFluffy(string sourcePath) => Fluffy.Scan(sourcePath);
+
+    /// <summary>
+    /// 把 Fluffy 来源里的候选 mod 逐个导入 staging。selectedKeys 为空时导入全部；
+    /// key 是候选目录相对来源根目录的路径（单个 mod 为 "."）。
+    /// </summary>
+    public IReadOnlyList<ImportResult> ImportFluffy(
+        string gameKey,
+        string sourcePath,
+        IReadOnlyCollection<string>? selectedKeys = null,
+        IProgress<OperationProgress>? progress = null)
+    {
+        var game = Games.GetRequired(gameKey);
+        var candidates = Fluffy.Scan(sourcePath);
+        if (selectedKeys is { Count: > 0 })
+        {
+            var selected = new HashSet<string>(selectedKeys, StringComparer.OrdinalIgnoreCase);
+            candidates = candidates.Where(candidate => selected.Contains(candidate.Key)).ToList();
+        }
+
+        if (candidates.Count == 0)
+        {
+            throw new UsageException("没有找到可导入的 Fluffy mod（目录里没有 modinfo.ini）");
+        }
+
+        var protectedRoots = game.ManagedPaths
+            .Concat(["natives", "nativePC", "reframework", "pak_mods", "dinput8.dll"])
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var results = new List<ImportResult>();
+        try
+        {
+            foreach (var candidate in candidates)
+            {
+                progress?.Report(new OperationProgress(
+                    "import", "fluffy", results.Count, candidates.Count, candidate.Name));
+
+                // 候选目录根上就是 modinfo.ini，RootDetector 会返回 "."，名称/版本由 modinfo 提供。
+                results.Add(Importer.Import(
+                    new ImportRequest(candidate.Directory),
+                    protectedRoots,
+                    game.ManagedPaths,
+                    progress));
+            }
+        }
+        finally
+        {
+            Fluffy.Cleanup(sourcePath);
+        }
+
+        return results;
     }
 
     /// <summary>写操作的独占锁；GUI 会持有整个进程生命周期，CLI 只在单条命令期间持有。</summary>

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using RRModManager.Core.Deployment;
 using RRModManager.Core.Games;
 using RRModManager.Core.Io;
@@ -13,8 +14,16 @@ namespace RRModManager.Core.Planning;
 /// </summary>
 public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
 {
+    /// <summary>RE Engine 的附加 pak 命名：re_chunk_000.pak.patch_001.pak …（Fluffy 也是这么排的）。</summary>
+    private const string PakPatchPrefix = "re_chunk_000.pak.patch_";
+
+    private static readonly Regex PakPatchName = new(
+        @"^re_chunk_000\.pak\.patch_(\d+)\.pak$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     private sealed record DesiredFile(
         string Path,
+        string SourcePath,
         string ModId,
         string SourceFullPath,
         string TargetFullPath,
@@ -38,6 +47,31 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
         var desired = new Dictionary<string, DesiredFile>(StringComparer.OrdinalIgnoreCase);
         var superseded = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
 
+        // SF6 这类"根目录 *.pak"的游戏只认 patch 序号命名；直接放原名游戏不会加载。
+        // 复用 manifest 里记录的源路径 → patch 名，保证重复部署不换编号。
+        var pakTargets = ExistingPakTargets(manifest);
+        var usedPatchNumbers = new HashSet<int>();
+        var nextPatchNumber = 1;
+        var renameNoted = false;
+        if (RenamesRootPaks)
+        {
+            CollectUsedPatchNumbers(usedPatchNumbers, pakTargets.Values);
+            nextPatchNumber = usedPatchNumbers.Count == 0 ? 1 : usedPatchNumbers.Max() + 1;
+        }
+
+        string AllocatePakTarget()
+        {
+            while (usedPatchNumbers.Contains(nextPatchNumber))
+            {
+                nextPatchNumber++;
+            }
+
+            var name = $"{PakPatchPrefix}{nextPatchNumber:000}.pak";
+            usedPatchNumbers.Add(nextPatchNumber);
+            nextPatchNumber++;
+            return name;
+        }
+
         foreach (var modId in enabledModIds)
         {
             var mod = library.Get(modId);
@@ -60,9 +94,26 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                     continue;
                 }
 
-                if (!PathNormalizer.TryResolveUnder(game.GameDirectory, file.Path, out var target, out var pathError))
+                var targetRelative = file.Path;
+                if (RenamesRootPaks && IsRootPak(file.Path))
                 {
-                    problems.Add(new PlanProblem(PlanProblemKind.OutOfScope, file.Path, mod.Id, pathError ?? "路径非法"));
+                    var mappingKey = $"{mod.Id}|{PathNormalizer.ToKey(file.Path)}";
+                    if (!pakTargets.TryGetValue(mappingKey, out targetRelative))
+                    {
+                        targetRelative = AllocatePakTarget();
+                        pakTargets[mappingKey] = targetRelative;
+
+                        if (!renameNoted)
+                        {
+                            notes.Add($"根目录 .pak 按加载顺序重命名为 {PakPatchPrefix}NNN.pak（卸载时按 manifest 删除）");
+                            renameNoted = true;
+                        }
+                    }
+                }
+
+                if (!PathNormalizer.TryResolveUnder(game.GameDirectory, targetRelative, out var target, out var pathError))
+                {
+                    problems.Add(new PlanProblem(PlanProblemKind.OutOfScope, targetRelative, mod.Id, pathError ?? "路径非法"));
                     continue;
                 }
 
@@ -77,7 +128,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                     continue;
                 }
 
-                var key = PathNormalizer.ToKey(file.Path);
+                var key = PathNormalizer.ToKey(targetRelative);
                 if (desired.TryGetValue(key, out var previous))
                 {
                     // 靠后的 mod 覆盖靠前的：胜者最后写入，败者全部记账，plan 里要能看到。
@@ -93,7 +144,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                     }
                 }
 
-                desired[key] = new DesiredFile(file.Path, mod.Id, source, target, file.Sha256, file.Size);
+                desired[key] = new DesiredFile(targetRelative, file.Path, mod.Id, source, target, file.Sha256, file.Size);
             }
         }
 
@@ -115,6 +166,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
             var entry = new ManifestEntry
             {
                 Path = file.Path,
+                SourcePath = file.SourcePath,
                 Sha256 = file.Sha256,
                 Size = file.Size,
                 ModId = file.ModId,
@@ -284,6 +336,67 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
         };
     }
 
+    private bool RenamesRootPaks =>
+        game.Mode == DeploymentMode.PakMods &&
+        game.ManagedPaths.Any(path => path.Equals("*.pak", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsRootPak(string path) =>
+        !path.Contains('/') && path.EndsWith(".pak", StringComparison.OrdinalIgnoreCase);
+
+    private static Dictionary<string, string> ExistingPakTargets(Manifest? manifest)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (manifest is null)
+        {
+            return map;
+        }
+
+        foreach (var entry in manifest.Entries.Values)
+        {
+            if (!string.IsNullOrWhiteSpace(entry.SourcePath) &&
+                IsRootPak(entry.SourcePath) &&
+                PatchNumber(entry.Path) is not null)
+            {
+                map[$"{entry.ModId}|{PathNormalizer.ToKey(entry.SourcePath)}"] = entry.Path;
+            }
+        }
+
+        return map;
+    }
+
+    private void CollectUsedPatchNumbers(HashSet<int> used, IEnumerable<string> manifestPaths)
+    {
+        foreach (var path in manifestPaths)
+        {
+            if (PatchNumber(path) is { } number)
+            {
+                used.Add(number);
+            }
+        }
+
+        if (!Fs.DirectoryExists(game.GameDirectory))
+        {
+            return;
+        }
+
+        foreach (var file in Directory.EnumerateFiles(
+                     Fs.Long(game.GameDirectory),
+                     PakPatchPrefix + "*.pak",
+                     SearchOption.TopDirectoryOnly))
+        {
+            if (PatchNumber(Path.GetFileName(file)) is { } number)
+            {
+                used.Add(number);
+            }
+        }
+    }
+
+    private static int? PatchNumber(string path)
+    {
+        var match = PakPatchName.Match(Path.GetFileName(path));
+        return match.Success && int.TryParse(match.Groups[1].Value, out var number) ? number : null;
+    }
+
     private static bool ManifestDiffers(
         Manifest? current,
         Dictionary<string, ManifestEntry> nextEntries,
@@ -303,6 +416,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
         {
             if (!current.Entries.TryGetValue(key, out var existing) ||
                 existing.Sha256 != entry.Sha256 ||
+                !string.Equals(existing.SourcePath, entry.SourcePath, StringComparison.Ordinal) ||
                 !existing.ModId.Equals(entry.ModId, StringComparison.OrdinalIgnoreCase))
             {
                 return true;

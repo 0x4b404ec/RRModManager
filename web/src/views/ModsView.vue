@@ -14,7 +14,7 @@ import {
 } from '@lucide/vue'
 import { rpc } from '../rpc'
 import { runJob, type JobProgress } from '../jobs'
-import type { DeployPlanView, StagedMod } from '../types'
+import type { DeployPlanView, FluffyCandidate, ModUpdateInfo, StagedMod } from '../types'
 
 const props = defineProps<{ gameKey: string | null }>()
 
@@ -32,6 +32,18 @@ const editingName = ref('')
 
 /** mod 行右键菜单（宿主已关闭 WebView2 默认菜单）。 */
 const menu = ref<{ x: number; y: number; mod: StagedMod } | null>(null)
+
+/** Fluffy 合集里一次扫出多个 mod 时，先让用户勾选要导入哪些。 */
+const fluffyPicker = ref<{ path: string; candidates: FluffyCandidate[]; selected: string[] } | null>(null)
+
+/** Nexus 更新检查结果（只在用户点「检查更新」后填充）。 */
+const updates = ref<Record<string, ModUpdateInfo>>({})
+const checkingUpdates = ref(false)
+const updateSummary = ref<string | null>(null)
+
+const updateCount = computed(
+  () => Object.values(updates.value).filter((item) => item.hasUpdate).length,
+)
 
 async function load() {
   if (!props.gameKey) {
@@ -84,6 +96,11 @@ function resourceName(mod: StagedMod) {
   if (mod.nexus?.name) return mod.nexus.name
   const fileName = mod.sourcePath.split(/[\\/]/).filter(Boolean).pop() ?? ''
   return fileName || mod.id
+}
+
+/** 版本以 modinfo/Nexus 文件版本为准；两边都没有才显示 —。 */
+function displayVersion(mod: StagedMod) {
+  return mod.version ?? mod.nexus?.version ?? null
 }
 
 function notifyChanged() {
@@ -179,16 +196,120 @@ async function runWithProgress<T>(label: string, method: string, params: Record<
 }
 
 async function importFromFile() {
-  const path = await rpc.call<string | null>('file.pickArchive')
-  if (path) {
-    await runWithProgress('导入压缩包', 'mods.import', { gameKey: props.gameKey, path })
-  }
+  await importSource('file.pickArchive')
 }
 
 async function importFromFolder() {
-  const path = await rpc.call<string | null>('file.pickFolder')
-  if (path) {
-    await runWithProgress('导入目录', 'mods.import', { gameKey: props.gameKey, path })
+  await importSource('file.pickFolder')
+}
+
+/**
+ * 先扫描 Fluffy 的 modinfo.ini：
+ * - 0 个：普通 mod，沿用 mods.import；
+ * - 1 个：直接导入；
+ * - 多个：弹勾选窗口，避免把整个合集当成一个 root 不明的 mod。
+ */
+async function importSource(picker: string) {
+  const path = await rpc.call<string | null>(picker)
+  if (!path) {
+    return
+  }
+
+  error.value = null
+  try {
+    const scan = await rpc.call<{ candidates: FluffyCandidate[] }>('fluffy.scan', { path })
+
+    if (scan.candidates.length === 0) {
+      await runWithProgress('导入', 'mods.import', { gameKey: props.gameKey, path })
+      return
+    }
+
+    if (scan.candidates.length === 1) {
+      await importFluffy(path, [scan.candidates[0].key])
+      return
+    }
+
+    fluffyPicker.value = {
+      path,
+      candidates: scan.candidates,
+      selected: scan.candidates.map((candidate) => candidate.key),
+    }
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
+async function importFluffy(path: string, keys: string[]) {
+  const result = await runWithProgress<{ imported: Array<{ name: string }> }>(
+    '导入 Fluffy',
+    'fluffy.import',
+    { gameKey: props.gameKey, path, keys },
+  )
+
+  if (result) {
+    fluffyPicker.value = null
+  }
+}
+
+function toggleCandidate(key: string) {
+  if (!fluffyPicker.value) {
+    return
+  }
+
+  const selected = fluffyPicker.value.selected
+  fluffyPicker.value.selected = selected.includes(key)
+    ? selected.filter((item) => item !== key)
+    : [...selected, key]
+}
+
+function toggleAllCandidates() {
+  if (!fluffyPicker.value) {
+    return
+  }
+
+  fluffyPicker.value.selected =
+    fluffyPicker.value.selected.length === fluffyPicker.value.candidates.length
+      ? []
+      : fluffyPicker.value.candidates.map((candidate) => candidate.key)
+}
+
+async function confirmFluffyImport() {
+  if (!fluffyPicker.value || fluffyPicker.value.selected.length === 0) {
+    return
+  }
+
+  await importFluffy(fluffyPicker.value.path, fluffyPicker.value.selected)
+}
+
+/** 只比较版本号是否变化，不自动下载；真正更新仍走 Nexus/拖动压缩包。 */
+async function checkUpdates() {
+  checkingUpdates.value = true
+  updateSummary.value = null
+
+  try {
+    const result = await runJob<{
+      hasKey: boolean
+      checkedCount: number
+      updates: ModUpdateInfo[]
+      message?: string | null
+    }>('mods.checkUpdates', {})
+
+    updates.value = Object.fromEntries(result.updates.map((item) => [item.modId, item]))
+
+    if (!result.hasKey) {
+      updateSummary.value = result.message ?? '还没有保存 Nexus API key'
+    } else if (result.checkedCount === 0) {
+      updateSummary.value = '没有 Nexus 来源的 mod 可检查'
+    } else {
+      const count = result.updates.filter((item) => item.hasUpdate).length
+      updateSummary.value = count === 0
+        ? `已检查 ${result.checkedCount} 个 mod，全部是最新版本`
+        : `发现 ${count} 个 mod 有新版本（版本列显示 → 新版本）`
+    }
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    checkingUpdates.value = false
   }
 }
 
@@ -312,6 +433,10 @@ const progressFraction = computed(() => {
         <button class="toolbar-button" :disabled="!gameKey" @click="openPlan">
           <ClipboardList class="size-3.5" /> 计划
         </button>
+        <button class="toolbar-button" :disabled="!gameKey || checkingUpdates" @click="checkUpdates">
+          <RefreshCw class="size-3.5" :class="checkingUpdates ? 'animate-spin' : ''" />
+          {{ checkingUpdates ? '检查中…' : '检查更新' }}
+        </button>
         <button class="toolbar-button" :disabled="!gameKey" @click="purge">
           <RotateCcw class="size-3.5" /> 卸载
         </button>
@@ -346,6 +471,13 @@ const progressFraction = computed(() => {
       />
       <span class="text-[11px] text-muted-foreground">
         打开开关即写入游戏；顺序用 ↑ ↓ 调整
+      </span>
+      <span
+        v-if="updateSummary"
+        class="ml-auto text-[11px]"
+        :class="updateCount > 0 ? 'text-primary' : 'text-muted-foreground'"
+      >
+        {{ updateSummary }}
       </span>
     </div>
 
@@ -416,7 +548,16 @@ const progressFraction = computed(() => {
                 {{ resourceName(mod) }}
               </div>
             </td>
-            <td class="px-3 py-2 text-muted-foreground">{{ mod.version ?? '—' }}</td>
+            <td class="px-3 py-2 text-muted-foreground">
+              <span>{{ displayVersion(mod) ?? '—' }}</span>
+              <span
+                v-if="updates[mod.id]?.hasUpdate"
+                class="ml-1 text-primary"
+                :title="`Nexus 最新版本 ${updates[mod.id].latest}`"
+              >
+                → {{ updates[mod.id].latest }}
+              </span>
+            </td>
             <td class="px-3 py-2 text-muted-foreground">{{ mod.files.length }}</td>
             <td class="px-3 py-2 text-muted-foreground">{{ formatSize(modBytes(mod)) }}</td>
             <td class="px-3 py-2">
@@ -456,6 +597,64 @@ const progressFraction = computed(() => {
       <button class="menu-item" @click="menuOpenFolder">
         <FolderOpen class="size-3.5" /> 打开文件夹
       </button>
+    </div>
+
+    <!-- Fluffy 合集：一次扫描出多个 mod 时，让用户勾选要导入哪些 -->
+    <div
+      v-if="fluffyPicker"
+      class="absolute inset-0 z-40 flex items-center justify-center bg-black/60 p-6"
+      @click.self="fluffyPicker = null"
+    >
+      <div class="flex max-h-full w-[560px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
+        <div class="flex items-center gap-2 border-b border-border px-5 py-3">
+          <h2 class="text-sm font-semibold">导入 Fluffy mod</h2>
+          <span class="text-xs text-muted-foreground">找到 {{ fluffyPicker.candidates.length }} 个，勾选要导入的</span>
+          <button class="icon-button ml-auto" @click="fluffyPicker = null"><X class="size-4" /></button>
+        </div>
+
+        <div class="flex-1 overflow-auto px-5 py-3">
+          <div class="mb-2 flex items-center justify-between text-xs text-muted-foreground">
+            <span>每个 mod 会单独出现在列表里，各自有启用开关</span>
+            <button class="rounded border border-border px-2 py-0.5 hover:bg-accent" @click="toggleAllCandidates">
+              {{ fluffyPicker.selected.length === fluffyPicker.candidates.length ? '全不选' : '全选' }}
+            </button>
+          </div>
+
+          <label
+            v-for="candidate in fluffyPicker.candidates"
+            :key="candidate.key"
+            class="mb-1 flex cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 hover:bg-accent/50"
+          >
+            <input
+              type="checkbox"
+              class="size-4 accent-[var(--primary)]"
+              :checked="fluffyPicker.selected.includes(candidate.key)"
+              @change="toggleCandidate(candidate.key)"
+            />
+            <div class="min-w-0 flex-1">
+              <div class="truncate text-sm">
+                {{ candidate.name }}
+                <span v-if="candidate.version" class="text-xs text-muted-foreground">v{{ candidate.version }}</span>
+              </div>
+              <div class="truncate font-mono text-[11px] text-muted-foreground">{{ candidate.key }}</div>
+            </div>
+            <div class="shrink-0 text-right text-[11px] text-muted-foreground">
+              {{ candidate.fileCount }} 文件<br />{{ formatSize(candidate.totalBytes) }}
+            </div>
+          </label>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
+          <button class="toolbar-button" @click="fluffyPicker = null">取消</button>
+          <button
+            class="toolbar-button primary"
+            :disabled="fluffyPicker.selected.length === 0"
+            @click="confirmFluffyImport"
+          >
+            导入选中（{{ fluffyPicker.selected.length }}）
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- 计划预览：部署前看清楚改哪些文件、有没有冲突/阻塞 -->

@@ -88,6 +88,8 @@ public static class CliRunner
                 return GameCommand(session, rest, parsed, stdout, json);
             case "import":
                 return ImportCommand(session, rest, parsed, stdout, json, progress);
+            case "import-fluffy":
+                return ImportFluffyCommand(session, rest, parsed, stdout, json, progress);
             case "list":
                 return ListCommand(session, parsed, stdout, json);
             case "enable":
@@ -125,6 +127,7 @@ public static class CliRunner
         {
             "game" => sub == "add",
             "import" or "enable" or "disable" or "purge" or "recover" => true,
+            "import-fluffy" => true,
             "deploy" => !parsed.Has("dry-run"),
             "nexus" => sub is "key" or "install",
             "update" => !parsed.Has("check"),
@@ -278,6 +281,111 @@ public static class CliRunner
             foreach (var warning in mod.Warnings)
             {
                 stdout.WriteLine($"    - {warning}");
+            }
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// Fluffy 库/合集的导入：先按 modinfo.ini 找 mod 根，再逐个导入。
+    /// 多个候选时 CLI 不猜，要求 --select 或 --all；GUI 对应的是勾选窗口。
+    /// </summary>
+    private static int ImportFluffyCommand(
+        RrmSession session,
+        List<string> rest,
+        ParsedArgs parsed,
+        TextWriter stdout,
+        bool json,
+        IProgress<OperationProgress> progress)
+    {
+        var source = rest.FirstOrDefault()
+            ?? throw new UsageException("用法: rrm import-fluffy <目录|压缩包> --game <key> [--list] [--select <key,...>] [--all] [--enable]");
+        var gameKey = parsed.Require("game");
+        var candidates = session.ScanFluffy(source);
+
+        if (candidates.Count == 0)
+        {
+            throw new UsageException("没有找到 modinfo.ini；这不是 Fluffy 布局，请用 rrm import");
+        }
+
+        if (json && parsed.Has("list"))
+        {
+            stdout.WriteLine(JsonIo.Serialize(candidates));
+            return 0;
+        }
+
+        if (parsed.Has("list"))
+        {
+            stdout.WriteLine($"共 {candidates.Count} 个 Fluffy mod：");
+            foreach (var candidate in candidates)
+            {
+                var version = string.IsNullOrWhiteSpace(candidate.Version) ? string.Empty : $" v{candidate.Version}";
+                stdout.WriteLine($"  [{candidate.Key}] {candidate.Name}{version} · {candidate.FileCount} 文件 / {FormatSize(candidate.TotalBytes)}");
+            }
+
+            return 0;
+        }
+
+        if (candidates.Count > 1 && !parsed.Has("all") && string.IsNullOrWhiteSpace(parsed.Value("select")))
+        {
+            throw new UsageException(
+                $"发现 {candidates.Count} 个 mod，请用 --select 指定（逗号分隔 key 或名称），或加 --all 导入全部：\n" +
+                string.Join("\n", candidates.Select(c => $"  [{c.Key}] {c.Name}")));
+        }
+
+        IReadOnlyCollection<string>? keys = null;
+        if (!parsed.Has("all") && parsed.Value("select") is { Length: > 0 } select)
+        {
+            var tokens = select.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            keys = candidates
+                .Where(candidate => tokens.Any(token =>
+                    token.Equals(candidate.Key, StringComparison.OrdinalIgnoreCase) ||
+                    token.Equals(candidate.Name, StringComparison.OrdinalIgnoreCase)))
+                .Select(candidate => candidate.Key)
+                .ToList();
+
+            if (keys.Count == 0)
+            {
+                throw new UsageException($"--select 没有匹配到任何候选 mod: {select}");
+            }
+        }
+
+        var results = session.ImportFluffy(gameKey, source, keys, progress);
+        if (parsed.Has("enable"))
+        {
+            foreach (var result in results)
+            {
+                session.Selections.Enable(gameKey, result.Mod.Id);
+            }
+        }
+
+        if (json)
+        {
+            stdout.WriteLine(JsonIo.Serialize(results.Select(result => new
+            {
+                result.Mod.Id,
+                result.Mod.Name,
+                result.Mod.Version,
+                result.AlreadyStaged,
+                Files = result.Mod.Files.Count,
+                Enabled = parsed.Has("enable"),
+            })));
+            return 0;
+        }
+
+        foreach (var result in results)
+        {
+            var mod = result.Mod;
+            stdout.WriteLine(result.AlreadyStaged
+                ? $"已存在，跳过: {mod.Id}"
+                : $"已导入: {mod.Id}");
+            stdout.WriteLine($"  名称: {mod.Name}{(string.IsNullOrEmpty(mod.Version) ? "" : "  v" + mod.Version)}");
+            stdout.WriteLine($"  文件: {mod.Files.Count} 个 / {FormatSize(mod.TotalBytes)}");
+
+            if (parsed.Has("enable"))
+            {
+                stdout.WriteLine("  已启用");
             }
         }
 
@@ -1027,6 +1135,7 @@ public static class CliRunner
 
         mod 库:
           rrm import <压缩包|目录> --game <key> [--name <名称>]
+          rrm import-fluffy <目录|压缩包> --game <key> [--list] [--select <key,...>] [--all] [--enable]
           rrm list [--game <key>]
 
         启用集合:

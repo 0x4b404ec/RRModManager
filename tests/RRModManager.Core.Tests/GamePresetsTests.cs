@@ -127,9 +127,11 @@ public class GamePresetsTests
         env.Session.Selections.Enable("sf6", mod.Id);
         env.Session.Deploy("sf6");
 
-        Assert.Equal("pak-bytes", env.ReadGameFile("ChunLi_Costume.pak"));
+        // SF6 只认 patch 序号命名：原名 pak 会被改成 re_chunk_000.pak.patch_001.pak。
+        Assert.Equal("pak-bytes", env.ReadGameFile("re_chunk_000.pak.patch_001.pak"));
 
         env.Session.Purge("sf6");
+        Assert.False(File.Exists(env.GamePath("re_chunk_000.pak.patch_001.pak")));
         Assert.False(File.Exists(env.GamePath("ChunLi_Costume.pak")));
         Assert.False(File.Exists(env.GamePath("readme.txt")));
     }

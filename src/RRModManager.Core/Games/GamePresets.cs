@@ -40,7 +40,7 @@ public static class GamePresets
             DeploymentMode.PakMods,
             ["natives", "reframework", "*.pak"],
             RequiresReframework: false,
-            "pak 直接放游戏根目录；Fluffy 会自动改写 patch 序号，本工具按原名复制，遇到同名文件会阻塞。",
+            "pak 直接放游戏根目录；本工具按加载顺序重命名为 re_chunk_000.pak.patch_NNN.pak，卸载时按 manifest 删除。",
             ["streetfighter6", "street-fighter-6"],
             NexusDomain: "streetfighter6", SteamAppId: "1364780"),
 

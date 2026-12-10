@@ -58,7 +58,19 @@ public sealed class RrmRpcService
             }),
         });
 
-        dispatcher.On("games.list", _ => session.Games.List());
+        dispatcher.On("games.list", _ => session.Games.List().Select(game => new
+        {
+            game.Key,
+            game.DisplayName,
+            game.GameDirectory,
+            game.Mode,
+            game.ManagedPaths,
+            game.PresetId,
+            game.RequiresReframework,
+            game.NexusDomain,
+            game.SteamAppId,
+            DirectoryMissing = !Io.Fs.DirectoryExists(game.GameDirectory),
+        }));
 
         dispatcher.On("games.presets", _ =>
         {
@@ -82,6 +94,47 @@ public sealed class RrmRpcService
         dispatcher.On("games.register", parameters => session.RegisterFromPreset(
             RpcParams.RequireString(parameters, "presetId"),
             RpcParams.RequireString(parameters, "directory")));
+
+        dispatcher.On("games.setDirectory", parameters => session.SetGameDirectory(
+            RpcParams.RequireString(parameters, "gameKey"),
+            RpcParams.RequireString(parameters, "directory")));
+
+        dispatcher.On("fluffy.scan", parameters =>
+        {
+            var candidates = session.ScanFluffy(RpcParams.RequireString(parameters, "path"));
+            return new
+            {
+                candidates = candidates.Select(candidate => new
+                {
+                    candidate.Key,
+                    candidate.Name,
+                    candidate.Version,
+                    candidate.Author,
+                    candidate.FileCount,
+                    candidate.TotalBytes,
+                }),
+            };
+        });
+
+        dispatcher.On("fluffy.import", parameters =>
+        {
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
+            var path = RpcParams.RequireString(parameters, "path");
+            var keys = RpcParams.GetStringArray(parameters, "keys");
+            var results = session.ImportFluffy(gameKey, path, keys, Progress);
+
+            return new
+            {
+                imported = results.Select(result => new
+                {
+                    result.Mod.Id,
+                    result.Mod.Name,
+                    result.Mod.Version,
+                    result.AlreadyStaged,
+                    Files = result.Mod.Files.Count,
+                }),
+            };
+        });
 
         dispatcher.On("games.setPinned", parameters =>
         {
@@ -212,6 +265,69 @@ public sealed class RrmRpcService
                 RpcParams.RequireString(parameters, "name"));
 
             return new { mod.Id, mod.Name };
+        });
+
+        // 只查 Nexus 来源的 mod 最新版本；下载/替换仍走 nxm 流程，这里只负责提示。
+        dispatcher.On("mods.checkUpdates", _ =>
+        {
+            var mods = session.Library.List().Where(mod => mod.Nexus is not null).ToList();
+            var apiKey = new NexusCredentialStore(session.DataRoot).Load();
+            if (string.IsNullOrWhiteSpace(apiKey))
+            {
+                return new
+                {
+                    hasKey = false,
+                    checkedCount = 0,
+                    updates = Array.Empty<object>(),
+                    message = "尚未保存 Nexus API key（设置 → Nexus 账号）",
+                };
+            }
+
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+            var client = new NexusClient(http, apiKey, identity.Version);
+            var updates = new List<object>();
+
+            for (var index = 0; index < mods.Count; index++)
+            {
+                var mod = mods[index];
+                var source = mod.Nexus!;
+                Progress?.Report(new OperationProgress("mod-update", "check", index, mods.Count, mod.Name));
+
+                try
+                {
+                    var scopedId = string.IsNullOrWhiteSpace(source.GameScopedId)
+                        ? source.ModId
+                        : source.GameScopedId;
+                    var summary = client.TryGetModAsync(source.GameDomain, scopedId).GetAwaiter().GetResult();
+                    var latest = summary?.Version;
+                    var hasUpdate = !string.IsNullOrWhiteSpace(latest) &&
+                                    !SameVersion(source.Version, latest);
+
+                    updates.Add(new
+                    {
+                        modId = mod.Id,
+                        mod.Name,
+                        Local = source.Version,
+                        Latest = latest,
+                        HasUpdate = hasUpdate,
+                        Error = (string?)null,
+                    });
+                }
+                catch (Exception ex) when (ex is RrmException or HttpRequestException or TaskCanceledException)
+                {
+                    updates.Add(new
+                    {
+                        modId = mod.Id,
+                        mod.Name,
+                        Local = source.Version,
+                        Latest = (string?)null,
+                        HasUpdate = false,
+                        Error = ex.Message,
+                    });
+                }
+            }
+
+            return new { hasKey = true, checkedCount = mods.Count, updates, message = (string?)null };
         });
 
         dispatcher.On("deploy.run", parameters =>
@@ -345,6 +461,14 @@ public sealed class RrmRpcService
         DeploymentMode.PakMods => "pakMods",
         _ => "basic",
     };
+
+    private static bool SameVersion(string? local, string? latest)
+    {
+        static string Normalize(string? value) =>
+            (value ?? string.Empty).Trim().TrimStart('v', 'V').Trim();
+
+        return Normalize(local).Equals(Normalize(latest), StringComparison.OrdinalIgnoreCase);
+    }
 
     private sealed class ProgressScope(Action dispose) : IDisposable
     {

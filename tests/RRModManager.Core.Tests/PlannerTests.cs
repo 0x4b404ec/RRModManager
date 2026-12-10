@@ -1,3 +1,4 @@
+using RRModManager.Core.Deployment;
 using RRModManager.Core.Games;
 using RRModManager.Core.Planning;
 
@@ -61,6 +62,60 @@ public class PlannerTests
         Assert.Contains(plan.Notes, n => n.Contains("收编"));
         Assert.True(plan.NextEntries.ContainsKey("natives/same.txt"));
         Assert.True(plan.ManifestChanged);
+    }
+
+    [Fact]
+    public void PakModsRenamesRootPaksToPatchOrderAndReusesNumbers()
+    {
+        using var env = new TestEnv();
+        env.Session.RegisterGame(
+            "pakgame",
+            env.GameDirectory,
+            "Pak Game",
+            DeploymentMode.PakMods,
+            ["natives", "reframework", "*.pak"]);
+
+        var first = env.Session.Import(env.CreateModSource("Pak A", ("A.pak", "a")), "pakgame").Mod;
+        var second = env.Session.Import(env.CreateModSource("Pak B", ("B.pak", "b")), "pakgame").Mod;
+        env.Session.Selections.Enable("pakgame", first.Id);
+        env.Session.Selections.Enable("pakgame", second.Id);
+
+        var plan = env.Session.Plan("pakgame");
+
+        Assert.False(plan.HasBlockers);
+        Assert.Equal(
+            ["re_chunk_000.pak.patch_001.pak", "re_chunk_000.pak.patch_002.pak"],
+            plan.Writes.Select(write => write.Path).OrderBy(path => path, StringComparer.Ordinal).ToList());
+        Assert.All(plan.NextEntries.Values, entry => Assert.False(string.IsNullOrWhiteSpace(entry.SourcePath)));
+
+        var manifest = Manifest.CreateEmpty("pakgame");
+        manifest.Entries = plan.NextEntries;
+        env.Session.Manifests.Write(manifest);
+
+        var replanned = env.Session.Plan("pakgame");
+        Assert.Equal(
+            plan.Writes.Select(write => write.Path).OrderBy(path => path, StringComparer.Ordinal),
+            replanned.Writes.Select(write => write.Path).OrderBy(path => path, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void PakModsSkipsPatchNumbersAlreadyOnDisk()
+    {
+        using var env = new TestEnv();
+        env.Session.RegisterGame(
+            "pakgame",
+            env.GameDirectory,
+            "Pak Game",
+            DeploymentMode.PakMods,
+            ["*.pak"]);
+        env.WriteGameFile("re_chunk_000.pak.patch_001.pak", "game-file");
+
+        var mod = env.Session.Import(env.CreateModSource("Pak A", ("A.pak", "a")), "pakgame").Mod;
+        env.Session.Selections.Enable("pakgame", mod.Id);
+
+        var plan = env.Session.Plan("pakgame");
+
+        Assert.Equal("re_chunk_000.pak.patch_002.pak", Assert.Single(plan.Writes).Path);
     }
 
     [Fact]

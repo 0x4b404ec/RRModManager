@@ -202,6 +202,11 @@ class MockRpc implements RpcClient {
         return [this.game] as T
       case 'games.icons':
         return {} as T
+      case 'games.setDirectory': {
+        this.game.gameDirectory = String(params?.directory ?? '')
+        this.game.directoryMissing = false
+        return this.game as T
+      }
       case 'games.presets':
         return [
           { id: 'sf6', displayName: 'Street Fighter 6', mode: 'pakMods', nexusDomain: 'streetfighter6', registered: false, pinned: true },
@@ -250,6 +255,22 @@ class MockRpc implements RpcClient {
         mod.name = name
         return { id: mod.id, name } as T
       }
+      case 'fluffy.scan':
+        return {
+          candidates: [
+            { key: 'Variant A', name: 'Variant A', version: '1.0', author: 'alice', fileCount: 1, totalBytes: 1024 },
+            { key: 'Variant B', name: 'Variant B', version: '1.0', author: 'alice', fileCount: 1, totalBytes: 2048 },
+          ],
+        } as T
+      case 'fluffy.import':
+        return { imported: [] } as T
+      case 'mods.checkUpdates':
+        return {
+          hasKey: true,
+          checkedCount: 1,
+          updates: [],
+          message: null,
+        } as T
       case 'file.pickArchive':
         return 'C:\\fakepath\\demo-mod.zip' as T
       case 'file.pickFolder':

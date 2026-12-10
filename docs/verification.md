@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 167 个用例应通过，耗时约 3 秒。
+全部 173 个用例应通过，耗时约 3 秒。
 
 ## 覆盖范围
 
@@ -53,6 +53,6 @@ dotnet test
 
 ## M1 边界
 
-- 不生成/改写 `.pak`；`pak-mods` 模式的数字前缀排序规则留到 M3 与真游戏一起定。
+- 不生成/改写 `.pak` 内容；SF6 这类"根目录 `*.pak`"的游戏会按加载顺序改名为 `re_chunk_000.pak.patch_NNN.pak`，manifest 记录映射，卸载时删除。
 - 卸载不清理空目录。
-- 无 profile、无 `import-fluffy` 迁移（M2）、无 GUI（M3）。
+- 无 profile；`import-fluffy` 只按 `modinfo.ini` 拆分导入 mod，不迁移 Fluffy 的启用状态/配置。

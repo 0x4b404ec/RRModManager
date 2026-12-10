@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { LayoutDashboard, Gamepad2, Layers, Activity, FolderOpen, Download } from '@lucide/vue'
+import { LayoutDashboard, Gamepad2, Layers, Activity, Download } from '@lucide/vue'
 import type { GameDefinition } from '../types'
 
 const props = defineProps<{ context: string; page: string; games: GameDefinition[]; downloadCount: number }>()
@@ -48,15 +48,5 @@ const items = computed(() => (props.context === 'home' ? homeItems : gameItems))
         </span>
       </button>
     </nav>
-
-    <div v-if="game" class="mt-auto border-t border-border/70 px-3 py-3">
-      <div class="mb-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-        <FolderOpen class="size-3.5" />
-        <span class="truncate">游戏目录</span>
-      </div>
-      <p class="truncate font-mono text-[11px] leading-relaxed text-muted-foreground/80" :title="game.gameDirectory">
-        {{ game.gameDirectory }}
-      </p>
-    </div>
   </aside>
 </template>

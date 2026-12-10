@@ -10,6 +10,7 @@ export interface GameDefinition {
   requiresReframework: boolean
   nexusDomain?: string | null
   steamAppId?: string | null
+  directoryMissing?: boolean
 }
 
 export interface StagedFile {
@@ -112,4 +113,23 @@ export interface DownloadItem {
   note?: string | null
   version?: string | null
   savedArchive?: string | null
+}
+
+/** Fluffy 库扫描出的候选 mod（目录根上有 modinfo.ini）。 */
+export interface FluffyCandidate {
+  key: string
+  name: string
+  version?: string | null
+  author?: string | null
+  fileCount: number
+  totalBytes: number
+}
+
+export interface ModUpdateInfo {
+  modId: string
+  name: string
+  local?: string | null
+  latest?: string | null
+  hasUpdate: boolean
+  error?: string | null
 }

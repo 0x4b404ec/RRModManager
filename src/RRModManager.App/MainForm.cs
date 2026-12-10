@@ -8,6 +8,7 @@ using RRModManager.Core.Activities;
 using RRModManager.Core.Application;
 using RRModManager.Core.Games;
 using RRModManager.Core.Io;
+using RRModManager.Core.Library;
 using RRModManager.Core.Nexus;
 using RRModManager.Core.Protocol;
 using RRModManager.Core.Serialization;
@@ -146,6 +147,8 @@ internal sealed class MainForm : Form
         {
             var parameters = base.CreateParams;
             parameters.Style |= 0x00040000; // WS_THICKFRAME
+            parameters.Style |= 0x00020000; // WS_MINIMIZEBOX：任务栏按钮靠它判断能否"收起"
+            parameters.Style |= 0x00080000; // WS_SYSMENU：系统菜单/任务栏收起所需的窗口语义
             return parameters;
         }
     }
@@ -436,7 +439,69 @@ internal sealed class MainForm : Form
         }
     }
 
-    private static bool TryCacheImage(string url, string destination)    {
+    /// <summary>
+    /// 启动时检查已注册游戏的目录。换盘/移动目录后不静默失败，而是当场让用户重选；
+    /// 选「否」只保留配置，部署时仍会以 game-directory-missing 阻塞。
+    /// </summary>
+    private void PromptMissingGameDirectories(RrmSession session)
+    {
+        foreach (var game in session.Games.List())
+        {
+            if (Directory.Exists(game.GameDirectory))
+            {
+                continue;
+            }
+
+            var choice = MessageBox.Show(
+                this,
+                $"游戏「{game.DisplayName}」的目录不存在：{Environment.NewLine}" +
+                $"{game.GameDirectory}{Environment.NewLine}{Environment.NewLine}" +
+                "是否现在重新选择游戏目录？" + Environment.NewLine +
+                "选择「否」会保留配置，但该游戏暂时无法部署。",
+                "游戏目录缺失",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+
+            if (choice == DialogResult.Yes)
+            {
+                PromptForGameDirectory(session, game);
+            }
+        }
+    }
+
+    private bool PromptForGameDirectory(RrmSession session, GameDefinition game)
+    {
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = $"选择「{game.DisplayName}」的游戏目录",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = false,
+        };
+
+        if (Directory.Exists(game.GameDirectory))
+        {
+            dialog.SelectedPath = game.GameDirectory;
+        }
+
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            return false;
+        }
+
+        try
+        {
+            session.SetGameDirectory(game.Key, dialog.SelectedPath);
+            return true;
+        }
+        catch (Exception ex) when (ex is RrmException or IOException or ArgumentException)
+        {
+            MessageBox.Show(this, ex.Message, "无法使用该目录", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+    }
+
+    private static bool TryCacheImage(string url, string destination)
+    {
         try
         {
             if (Fs.FileExists(destination))
@@ -1178,6 +1243,8 @@ internal sealed class MainForm : Form
             var session = this.session = new RrmSession(dataRoot);
             closeToTray = session.UiSettings.Get().CloseToTray;
             SetupTray();
+            FluffyScanner.CleanTemp(session.DataRoot);
+            PromptMissingGameDirectories(session);
             var service = new RrmRpcService(session, new AppIdentity(
                 ReadVersion(),
                 ReadMetadata("Distribution") ?? "ui-dev",

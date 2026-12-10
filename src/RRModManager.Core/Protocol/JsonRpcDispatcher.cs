@@ -128,4 +128,22 @@ public static class RpcParams
 
         return value.GetBoolean();
     }
+
+    /// <summary>字符串数组；缺省/非数组时返回 null（调用方按"未指定"处理）。</summary>
+    public static IReadOnlyList<string>? GetStringArray(JsonElement parameters, string name)
+    {
+        if (parameters.ValueKind != JsonValueKind.Object ||
+            !parameters.TryGetProperty(name, out var value) ||
+            value.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        return value.EnumerateArray()
+            .Where(item => item.ValueKind == JsonValueKind.String)
+            .Select(item => item.GetString())
+            .Where(item => !string.IsNullOrWhiteSpace(item))
+            .Select(item => item!)
+            .ToList();
+    }
 }

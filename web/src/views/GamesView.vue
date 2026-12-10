@@ -28,6 +28,20 @@ function openDownloads(game: GameDefinition) {
   void rpc.call('shell.openDownloads', { gameKey: game.key })
 }
 
+/** 目录被移动/换盘后重选：只改配置，不动已暂存的 mod。 */
+async function chooseDirectory(game: GameDefinition) {
+  const directory = await rpc.call<string | null>('file.pickFolder')
+  if (!directory) return
+
+  try {
+    await rpc.call('games.setDirectory', { gameKey: game.key, directory })
+    await load()
+    window.dispatchEvent(new CustomEvent('rrm:changed'))
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
 /** 从游戏目录反查 Steam AppID，抓商店方形图标当左栏图标。 */
 async function detectSteam(game: GameDefinition) {
   steamBusy.value = game.key
@@ -79,6 +93,15 @@ async function detectSteam(game: GameDefinition) {
           </span>
         </div>
         <p class="mt-1 truncate font-mono text-xs text-muted-foreground">{{ game.gameDirectory }}</p>
+        <div
+          v-if="game.directoryMissing"
+          class="mt-2 flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
+        >
+          <span class="truncate">这个目录不存在（可能换盘或移动了）</span>
+          <button class="ml-auto shrink-0 rounded border border-destructive/50 px-2 py-0.5 hover:bg-destructive/10" @click="chooseDirectory(game)">
+            重新选择目录
+          </button>
+        </div>
         <div class="mt-3 flex flex-wrap gap-1.5">
           <span
             v-for="path in game.managedPaths"

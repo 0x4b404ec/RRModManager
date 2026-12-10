@@ -42,9 +42,13 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 |---|---|
 | `app.info` / `games.list` / `mods.list` / `status.get` / `plan.get` | 只读 |
 | `mods.import` `{gameKey, path}` | 导入（path 来自宿主的文件对话框） |
+| `fluffy.scan` `{path}` | 扫描 Fluffy 目录/压缩包里的 `modinfo.ini`，返回候选 mod |
+| `fluffy.import` `{gameKey, path, keys}` | 只导入选中的候选（keys 为相对路径） |
+| `games.setDirectory` `{gameKey, directory}` | 目录被移动/换盘后更新游戏路径 |
 | `mods.enable` `{gameKey, modId, enabled}` | 开关启用/禁用（界面随后自动 `deploy.run`） |
 | `mods.rename` `{modId, name}` | 改 mod 显示名（只改 meta） |
 | `mods.move` `{gameKey, modId, direction}` | 调整加载顺序 |
+| `mods.checkUpdates` | 查 Nexus 来源的 mod 最新版本（返回 local/latest/hasUpdate） |
 | `deploy.run` / `purge.run` `{gameKey}` | 部署 / 卸载 |
 | `jobs.run` `{method, params}` | 把白名单里的写方法丢到后台执行，返回 `{jobId}` |
 | `file.pickArchive` / `file.pickFolder` | 宿主弹系统对话框（WebView2 拿不到本地路径） |
@@ -117,8 +121,11 @@ RRModManager.exe --self-test-update --root <目录>
 
 - 每个 mod 一个**启用开关**；打开/关闭立即应用（内部走 `deploy.run`），不需要再点"部署"。顺序用 ↑ ↓ 调整，调整后也会立即应用。
 - 白色标题是显示名，**双击可重命名**（写 `mods.rename`，只改 `meta.json`，不重新部署）；下面灰色一行显示资源名（Nexus 标题或导入的压缩包名）。
+- 版本列优先显示 modinfo.ini 的版本，没有则显示 Nexus 文件版本；点「检查更新」会逐个查 Nexus 最新版本，有更新时显示 `1.2 → 1.3` 并在筛选栏上方汇总。
 - 大小用服务端 `totalBytes` 汇总，避免前端累加旧数据时显示错。
+- **Fluffy 导入**：导入压缩包/目录时先扫描 `modinfo.ini`。0 个按普通 mod 导入；1 个直接导入；多个会弹出勾选窗口（每个 mod 单独入库、各自有开关）。CLI 对应 `rrm import-fluffy <目录|压缩包> --game <key> [--list] [--select <key,...>] [--all] [--enable]`。
 - 右键 mod 行弹出自定义菜单：打开资源网页（Nexus 页面）、重命名、打开文件夹；右键其它区域不弹菜单（宿主已关闭 WebView2 默认菜单）。
+- SF6 这类受管路径含 `*.pak` 的 `pakMods` 游戏：根目录 `.pak` 部署时改名为 `re_chunk_000.pak.patch_NNN.pak`（按启用顺序，已有 patch 文件会跳过其编号）；manifest 记录源路径，重复部署复用同一编号，卸载删除。
 - 「计划」仍可预览写入/删除/冲突；「卸载」按 manifest 还原并清空该游戏的部署。
 
 ## 下载中心
@@ -136,7 +143,13 @@ RRModManager.exe --self-test-update --root <目录>
 - 命中后调 `api.steamcmd.net/v1/info/{appid}` 取名称与**方形图标**：优先 `common.icon`（jpg），失败退 `common.clienticon`（ico），都从 `media.steampowered.com/steamcommunity/public/images/apps/<appid>/` 取；**不用 header_image**（横图放进 72px 左栏会被压扁）。
 - 图标缓存在 `<数据根>/cache/steam/<appid>-icon.{jpg,png,ico}`；文件名带 `-icon`，与旧版横图缓存区分。缓存存在时 `games.icons` 优先用它，否则回退到游戏 exe 图标。
 - 数据源与 SteamSideload 相同；不抓 steamdb.info 网页（无公开 API，抓取会被 Cloudflare 拦）。
-- 托盘图标单击只负责恢复窗口（不做显示/隐藏切换）；任务栏按钮的收起/叫回是系统默认行为。
+- 托盘图标单击只负责恢复窗口（不做显示/隐藏切换）；任务栏按钮保留 `WS_MINIMIZEBOX`/`WS_SYSMENU`，在前台点它收起、在后台点它叫回。
+
+## 游戏目录
+
+- 侧栏不再显示游戏目录路径（只作为内部配置）。
+- 启动时检查每个已注册游戏的目录：不存在就弹窗询问是否重选（`games.setDirectory`）；选「否」保留配置，部署时仍会以 `game-directory-missing` 阻塞。
+- 游戏页的卡片也会在目录缺失时显示红色提示和「重新选择目录」。
 
 ## Nexus 链接（nxm://）
 

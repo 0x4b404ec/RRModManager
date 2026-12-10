@@ -4,8 +4,14 @@ namespace RRModManager.Core.Deployment;
 
 public sealed class ManifestEntry
 {
-    /// <summary>展示用的原始大小写路径。</summary>
+    /// <summary>展示用的原始大小写路径（部署目标）。</summary>
     public string Path { get; set; } = string.Empty;
+
+    /// <summary>
+    /// mod 内的原始相对路径。pak 按加载顺序改名后 <see cref="Path"/> 会变成 patch 名，
+    /// 这里保留源路径，重新部署时才能复用同一个 patch 序号。
+    /// </summary>
+    public string? SourcePath { get; set; }
 
     public string Sha256 { get; set; } = string.Empty;
     public long Size { get; set; }
