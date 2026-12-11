@@ -42,6 +42,7 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 |---|---|
 | `app.info` / `games.list` / `mods.list` `{gameKey}` / `status.get` / `plan.get` | 只读 |
 | `mods.import` `{gameKey, path}` | 导入（path 来自宿主的文件对话框） |
+| `mods.recognize` `{gameKey}` | 识别 `Mods` 下新放入的压缩包，清理未启用且来源丢失的条目 |
 | `fluffy.scan` `{path}` | 扫描 Fluffy 目录/压缩包里的 `modinfo.ini`，返回候选 mod |
 | `fluffy.import` `{gameKey, path, keys}` | 只导入选中的候选（keys 为相对路径） |
 | `fluffy.importLibrary` `{gameKey, path}` | 扫描并导入 Fluffy 游戏目录/Mods 下的每个压缩包与文件夹 |
@@ -139,6 +140,7 @@ RRModManager.exe --self-test-update --root <目录>
 - 扫描与导入都是后台任务（`fluffy.scan`/`fluffy.import`/`fluffy.importLibrary`/`mods.import`），大包只影响进度，不卡住界面。
 - **导入 Fluffy 目录**：「导入压缩包」下拉里的第二项；选择 `Games/<游戏>` 或 `Mods` 目录后，逐个扫描直接子项。每个压缩包/文件夹独立成来源，有 `modinfo.ini` 的走合集，没有的按普通包/目录导入；坏包、空目录、非压缩文件跳过并汇总，不中止整次导入。
 - **拖拽导入**：把压缩包/目录拖进窗口，宿主拦截 WebView2 的 file:// 打开/下载拿到真实路径；目录会先探测是否为 Fluffy 游戏目录，是则逐项导入，否则按普通目录导入。
+- **Mods 目录自动识别**：直接往 `Games/<game>/Mods` 放压缩包即可；启动时后台扫描，进入 mod 库或点刷新时补齐。有 `modinfo.ini` 按 Fluffy 合集/变体处理，没有的按普通包；未启用且包已删除的条目会自动清理，启用中的保留并报告 `missing-source`。
 - **启动页**：深色光晕 + 小怪兽（弹跳、眨眼、眼睛跟随鼠标）+ `RR MOD MANAGER` 矢量字标 + 圆角滑片进度；显示“准备运行环境 / 整理 mod 库 / 加载界面 / 读取游戏库 / 完成”，等前端 `__rrmReady` 后淡出。启动失败时在页内显示错误与「重试 / 退出」。
 - **主题**：设置页顶部「外观」支持跟随系统 / 浅色 / 深色；浅色为 zinc 白内容 + 灰侧栏。主题存 `data/config/ui.json`，启动首帧前注入避免闪烁；左栏太阳/月亮按钮左键切换明暗、右键恢复跟随系统；启动页同步明暗。
 - **REFramework / FirstNatives**：设置页「前置组件」按游戏显示状态；REFramework 从 stable Release 按游戏下载对应资产并只安装 `dinput8.dll`，缓存到 `data/prerequisites/<game>/`；FirstNatives 可选安装到 `reframework/plugins`，手动检查更新。
@@ -151,7 +153,7 @@ RRModManager.exe --self-test-update --root <目录>
 - SF6 这类受管路径含 `*.pak` 的 `pakMods` 游戏：根目录 `.pak` 部署时改名为 `re_chunk_000.pak.patch_NNN.pak`（按启用顺序，已有 patch 文件会跳过其编号）；manifest 记录源路径，重复部署复用同一编号，卸载删除。
 - 计划前会自动清掉 selection 里 mod 库已不存在的 mod id（`missing-mod`），避免删过 mod 后永远卡住部署。
 - 非 `basic` 模式下，图片文件（`1.jpg`/预览图）不参与部署，旧 staging 里的图片也不会再触发 `out-of-scope`。
-- 开关即应用；「卸载」按 manifest 还原并清空该游戏的部署。重新启用/选择选项时自动重新部署。
+- 开关即应用；「卸载」按 manifest 还原并清空该游戏的部署与启用集合。重新启用/选择选项时自动重新部署。
 - 卸载或停用最后一个 mod 后，会从被删文件所在目录向上清理空目录（停在游戏根目录）；manifest 清空时还会清理受管路径下遗留的空目录，启动时也会做一次。
 - 右键 mod 行可删除 mod 库里的 mod；仍被任何游戏启用时会拒绝，先停用再删。合集行右键始终有「打开资源网页」：有 Nexus 来源开原页，没有则按合集名在 Nexus 搜索。
 

@@ -77,7 +77,8 @@ public sealed class RrmRpcService
             game.NexusDomain,
             game.SteamAppId,
             DirectoryMissing = !Io.Fs.DirectoryExists(game.GameDirectory),
-            ReframeworkMissing = game.RequiresReframework &&
+            ReframeworkSupported = PrerequisiteService.AssetFor(game) is not null,
+            ReframeworkMissing = PrerequisiteService.AssetFor(game) is not null &&
                                  !Io.Fs.FileExists(Path.Combine(game.GameDirectory, "dinput8.dll")) &&
                                  !Io.Fs.DirectoryExists(Path.Combine(game.GameDirectory, "reframework")),
         }));
@@ -226,9 +227,14 @@ public sealed class RrmRpcService
             return new { presetId = preset.Id, pinned };
         });
 
-        dispatcher.On("mods.list", parameters =>
+        dispatcher.On("mods.recognize", parameters =>
         {
-            var gameKey = RpcParams.GetString(parameters, "gameKey");
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
+            return session.RecognizeMods(gameKey);
+        });
+
+        dispatcher.On("mods.list", parameters =>
+        {            var gameKey = RpcParams.GetString(parameters, "gameKey");
             var enabled = string.IsNullOrWhiteSpace(gameKey)
                 ? []
                 : session.Selections.Get(gameKey).ModIds.ToHashSet(StringComparer.OrdinalIgnoreCase);

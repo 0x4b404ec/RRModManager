@@ -44,6 +44,12 @@ public sealed record FluffyLibraryImportResult(
     IReadOnlyList<string> Failed,
     IReadOnlyList<string> Warnings);
 
+public sealed record ModRecognitionResult(
+    int Scanned,
+    int Imported,
+    int Removed,
+    IReadOnlyList<string> Failed);
+
 /// <summary>
 /// CLI 与未来 GUI 共用的门面：把"库 + 游戏配置 + 选择 + 计划 + 执行"拼成一个动作，
 /// 界面层不需要知道 manifest / journal 的存在。
@@ -51,6 +57,7 @@ public sealed record FluffyLibraryImportResult(
 public sealed class RrmSession
 {
     private readonly Dictionary<string, ModLibrary> libraries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object recognizeGate = new();
 
     public RrmSession(string? dataRoot = null, string? gamesRoot = null)
     {
@@ -706,6 +713,103 @@ public sealed class RrmSession
                display.Contains(normalized, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// 识别 Mods 根目录里新放入的压缩包：有 modinfo 走 Fluffy 合集，没有走普通包；
+    /// 已引用过的包跳过，未启用且来源已消失的包从库里清理。
+    /// </summary>
+    public ModRecognitionResult RecognizeMods(string gameKey)
+    {
+        lock (recognizeGate)
+        {
+            return RecognizeModsCore(gameKey);
+        }
+    }
+
+    private ModRecognitionResult RecognizeModsCore(string gameKey)
+    {
+        var game = Games.GetRequired(gameKey);
+        var library = LibraryFor(gameKey);
+        var enabled = Selections.Get(gameKey).ModIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var failed = new List<string>();
+        var removed = 0;
+
+        var existing = library.List().ToList();
+        foreach (var mod in existing.Where(item => item.PackagePath is { Length: > 0 }))
+        {
+            if (Fs.FileExists(mod.PackagePath!) || enabled.Contains(mod.Id))
+            {
+                continue;
+            }
+
+            try
+            {
+                library.Delete(mod.Id);
+                removed++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or RrmException)
+            {
+                failed.Add($"{mod.Name}: {ex.Message}");
+            }
+        }
+
+        if (!Fs.DirectoryExists(library.ModsDirectory))
+        {
+            return new ModRecognitionResult(0, 0, removed, failed);
+        }
+
+        var referenced = library.List()
+            .Where(item => item.PackagePath is { Length: > 0 })
+            .Select(item => Path.GetFullPath(item.PackagePath!))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var imported = 0;
+        var scanned = 0;
+
+        foreach (var file in Directory.EnumerateFiles(Fs.Long(library.ModsDirectory), "*", SearchOption.TopDirectoryOnly)
+                     .Where(ArchiveExtractor.IsSupportedArchive))
+        {
+            scanned++;
+            var full = Path.GetFullPath(file);
+            if (referenced.Contains(full))
+            {
+                continue;
+            }
+
+            try
+            {
+                var candidates = Fluffy.Scan(full);
+                if (candidates.Count > 0)
+                {
+                    ImportFluffy(gameKey, full);
+                }
+                else
+                {
+                    Import(full, gameKey);
+                }
+
+                imported++;
+                referenced.Add(full);
+            }
+            catch (Exception ex) when (ex is RrmException or IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                failed.Add($"{Path.GetFileName(full)}: {ex.Message}");
+            }
+        }
+
+        return new ModRecognitionResult(scanned, imported, removed, failed);
+    }
+
+    /// <summary>启动时对每个已注册游戏做一次 Mods 包识别；单个游戏失败不影响其它游戏。</summary>
+    public IReadOnlyList<ModRecognitionResult> RecognizeModsAll()
+    {
+        var results = new List<ModRecognitionResult>();
+        foreach (var game in Games.List())
+        {
+            results.Add(RecognizeMods(game.Key));
+        }
+
+        return results;
+    }
+
     /// <summary>写操作的独占锁；GUI 会持有整个进程生命周期，CLI 只在单条命令期间持有。</summary>
     public State.DataRootLock AcquireWriteLock(TimeSpan? timeout = null) => State.DataRootLock.Acquire(DataRoot, timeout);
 
@@ -791,7 +895,9 @@ public sealed class RrmSession
 
         var planner = new DeployPlanner(LibraryFor(gameKey), game);
         var plan = planner.BuildPurge(manifest);
-        return Deployer.Execute(game, plan, progress, ActivityNames.Purge);
+        var result = Deployer.Execute(game, plan, progress, ActivityNames.Purge);
+        Selections.Clear(gameKey);
+        return result;
     }
 
     public RecoverResult Recover(string gameKey)

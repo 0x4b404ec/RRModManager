@@ -17,6 +17,7 @@ internal sealed class JobRunner
     private static readonly HashSet<string> AllowedMethods = new(StringComparer.OrdinalIgnoreCase)
     {
         "mods.import",
+        "mods.recognize",
         "fluffy.scan",
         "fluffy.import",
         "fluffy.importLibrary",

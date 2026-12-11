@@ -88,6 +88,16 @@ function onSystemThemeChanged() {
 }
 
 onMounted(async () => {
+  const timingStart = performance.now()
+  const timings: Record<string, number> = {}
+
+  async function timed<T>(name: string, task: Promise<T>): Promise<T> {
+    const start = performance.now()
+    const result = await task
+    timings[name] = Math.round(performance.now() - start)
+    return result
+  }
+
   rpc.onNotification((notification) => {
     if (notification.method === 'downloads.state') {
       downloads.value = (notification.params.items as DownloadItem[]) ?? []
@@ -95,24 +105,37 @@ onMounted(async () => {
   })
 
   try {
-    info.value = await rpc.call<AppInfo>('app.info')
-    await reloadGames()
-    await reloadDownloads()
-    const uiSettings = await rpc.call<{ theme?: ThemeMode; railOrder?: string[] }>('ui.settings.get')
+    const [appInfo, gameList, presetList, uiSettings] = await Promise.all([
+      timed('app.info', rpc.call<AppInfo>('app.info')),
+      timed('games.list', rpc.call<GameDefinition[]>('games.list')),
+      timed('games.presets', rpc.call<PresetInfo[]>('games.presets')),
+      timed('ui.settings', rpc.call<{ theme?: ThemeMode; railOrder?: string[] }>('ui.settings.get')),
+    ])
+    info.value = appInfo
+    games.value = gameList
+    presets.value = presetList
     applyTheme(uiSettings.theme ?? 'system')
     railOrder.value = uiSettings.railOrder ?? []
     pruneRailOrder()
     themeMedia.addEventListener('change', onSystemThemeChanged)
     // 窗口控制是宿主能力：这里顺带验证宿主注册了 window.*，缺了就是装配错误。
-    await windowApi.state()
+    await timed('window.state', windowApi.state())
     applyHash()
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
   } finally {
     // 宿主 --self-test 依赖这两个标记：桥是否通、首屏是否加载完。
     window.__rrmError = error.value
+    ;(window as Window & { __rrmTimings?: Record<string, number> }).__rrmTimings = {
+      ...timings,
+      total: Math.round(performance.now() - timingStart),
+    }
     window.__rrmReady = true
   }
+
+  // 图标、下载状态不阻塞首屏；它们到达后各自更新。
+  void loadIcons()
+  void reloadDownloads()
 
   // 导入/部署/下载完成都走这个事件：刷新游戏图标与下载状态。
   window.addEventListener('rrm:changed', () => {
@@ -131,8 +154,16 @@ async function reloadDownloads() {
 }
 
 async function reloadGames() {
-  games.value = await rpc.call<GameDefinition[]>('games.list')
-  presets.value = await rpc.call<PresetInfo[]>('games.presets')
+  const [gameList, presetList] = await Promise.all([
+    rpc.call<GameDefinition[]>('games.list'),
+    rpc.call<PresetInfo[]>('games.presets'),
+  ])
+  games.value = gameList
+  presets.value = presetList
+  await loadIcons()
+}
+
+async function loadIcons() {
   icons.value = await rpc.call<Record<string, string>>('games.icons')
 }
 
@@ -264,7 +295,7 @@ function onDragStrip(event: MouseEvent) {
             </div>
 
             <template v-if="context === 'home'">
-              <HomeView v-if="page === 'overview'" @select-game="selectContext" />
+              <HomeView v-if="page === 'overview'" :games="games" @select-game="selectContext" />
               <GamesView v-else-if="page === 'games'" />
               <DownloadsView v-else-if="page === 'downloads'" :items="downloads" @changed="reloadDownloads" />
               <SettingsView

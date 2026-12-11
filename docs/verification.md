@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 221 个用例应通过，耗时约 3 秒。
+全部 225 个用例应通过，耗时约 3 秒。
 
 ## 覆盖范围
 
@@ -24,6 +24,15 @@ dotnet test
 | 并发与进度 | `ActivityAndLockTests`：同一数据根二次加锁被拒、不同根互不影响、持锁时写命令退出 3 而只读命令仍可用、部署/导入/卸载的进度事件与 stderr 输出 |
 | 执行 | `DeployTests`：**部署→卸载后目录树哈希逐字节复原**、覆盖后还原、幂等部署、第三方改动保护、崩溃回滚、哈希单调性 |
 | CLI | `CliTests`：端到端流程、预设注册与覆盖、`--all` 跳过不适配的 mod、`version` 输出、`--post-update-cleanup` 无需命令即可执行、阻塞返回 3、未知命令返回 2、`--dry-run` 不落盘 |
+
+## 性能基线（本机测量）
+
+- WebView2 环境创建约 `0.15s`，`EnsureCoreWebView2Async` 约 `2.0s`；
+- 导航到页面脚本启动约 `2.3s`，前端首屏 RPC（并行后）约 `77ms`；
+- 启动页从 Form 初始化到 `__rrmReady` 约 `4.4–5.2s`（WebView2 首次加载占主要部分）；
+- UI Release：框架依赖版约 `2.3MB`，自包含版约 `74MB`。
+
+`--self-test` 日志会输出 `stage …` 与 `timings=…`，可用于后续对比。
 
 ## 手工验证（未自动化）
 

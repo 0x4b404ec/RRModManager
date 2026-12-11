@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RRModManager.Core.Activities;
+using RRModManager.Core.Games;
 using RRModManager.Core.Nexus;
 using RRModManager.Core.Protocol;
 
@@ -186,6 +187,26 @@ public class RrmRpcServiceTests
         Assert.Equal("light", result.GetProperty("theme").GetString());
         Assert.Equal(2, result.GetProperty("railOrder").GetArrayLength());
         Assert.Equal("game:test", result.GetProperty("railOrder")[0].GetString());
+    }
+
+    [Fact]
+    public void GamesListFlagsMissingReframeworkForSupportedGameEvenWhenOptional()
+    {
+        using var env = new TestEnv();
+        env.Session.RegisterGame(
+            "sf6",
+            env.GameDirectory,
+            "Street Fighter 6",
+            DeploymentMode.PakMods,
+            ["natives", "*.pak"],
+            presetId: "sf6",
+            requiresReframework: false);
+
+        using var document = Call(Create(env), "games.list");
+        var game = document.RootElement.GetProperty("result")[0];
+
+        Assert.True(game.GetProperty("reframeworkSupported").GetBoolean());
+        Assert.True(game.GetProperty("reframeworkMissing").GetBoolean());
     }
 
     [Fact]

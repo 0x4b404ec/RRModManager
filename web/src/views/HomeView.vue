@@ -5,8 +5,8 @@ import { rpc } from '../rpc'
 import type { GameDefinition, StagedMod } from '../types'
 
 const emit = defineEmits<{ (event: 'selectGame', key: string): void }>()
+const props = defineProps<{ games: GameDefinition[] }>()
 
-const games = ref<GameDefinition[]>([])
 const mods = ref<StagedMod[]>([])
 const error = ref<string | null>(null)
 
@@ -26,7 +26,6 @@ const modCount = computed(() => {
 
 onMounted(async () => {
   try {
-    games.value = await rpc.call<GameDefinition[]>('games.list')
     mods.value = await rpc.call<StagedMod[]>('mods.list')
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)

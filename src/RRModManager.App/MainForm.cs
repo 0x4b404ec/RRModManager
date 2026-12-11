@@ -39,6 +39,7 @@ internal sealed class MainForm : Form
     private readonly WebView2 webView;
     private readonly string? selfTestLogPath;
     private RrmSession? session;
+    private readonly Stopwatch startupClock = Stopwatch.StartNew();
     private bool closeToTray;
     private bool allowExit;
     private NotifyIcon? trayIcon;
@@ -1320,6 +1321,7 @@ internal sealed class MainForm : Form
             SetupTray();
             FluffyScanner.CleanTemp(session.DataRoot);
             PromptMissingGameDirectories(session);
+            Log($"stage session {startupClock.ElapsedMilliseconds}ms");
 
             // 旧版本卸载后可能留下空目录；启动时按受管路径清理一次（只删空目录）。
             foreach (var game in session.Games.List())
@@ -1354,8 +1356,10 @@ internal sealed class MainForm : Form
             var environment = await CoreWebView2Environment.CreateAsync(
                 browserExecutableFolder: null,
                 userDataFolder: Path.Combine(dataRoot, "webview2"));
+            Log($"stage webview-env {startupClock.ElapsedMilliseconds}ms");
 
             await webView.EnsureCoreWebView2Async(environment);
+            Log($"stage webview-core {startupClock.ElapsedMilliseconds}ms");
             var core = webView.CoreWebView2;
 
             // 默认右键菜单是浏览器的（刷新/另存为/检查），在桌面应用里既突兀又容易误导：
@@ -1414,10 +1418,38 @@ internal sealed class MainForm : Form
                 $"window.__rrmInitialTheme={JsonSerializer.Serialize(initialTheme)};");
 
             core.Navigate($"http://{VirtualHost}/index.html{RouteHash()}");
-            splash.SetStep("读取游戏库");            Log("navigating");
+            splash.SetStep("读取游戏库");
+            Log($"stage navigate {startupClock.ElapsedMilliseconds}ms");
 
             // 已注册但还没有 Steam 信息的游戏：后台自动识别一次，图标会自己升级。
             _ = Task.Run(AutoDetectSteamAsync);
+
+            // Mods 里直接放入的压缩包：启动时后台识别一次，进入库时已就绪。
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var recognized = session.RecognizeModsAll();
+                    var imported = recognized.Sum(item => item.Imported);
+                    var removed = recognized.Sum(item => item.Removed);
+                    if (imported > 0 || removed > 0)
+                    {
+                        Log($"recognize imported={imported} removed={removed}");
+                        BeginInvoke((Action)(() =>
+                        {
+                            if (!webView.IsDisposed && webView.CoreWebView2 is { } coreForEvent)
+                            {
+                                _ = coreForEvent.ExecuteScriptAsync(
+                                    "window.dispatchEvent(new Event('rrm:changed'))");
+                            }
+                        }));
+                    }
+                }
+                catch (Exception ex) when (ex is RrmException or IOException or UnauthorizedAccessException)
+                {
+                    Log("recognize failed: " + ex.Message);
+                }
+            });
         }
         catch (Exception ex)
         {
@@ -1507,7 +1539,10 @@ internal sealed class MainForm : Form
                     "document.querySelectorAll('img[data-rrm-game-icon]').length");
                 var version = await webView.ExecuteScriptAsync(
                     "(document.querySelector('[data-rrm-rail-version]')?.textContent || '').trim()");
-                Log((controls == "true" ? "ready" : "window-controls-missing") + $" icons={icons} version={version}");
+                var timings = await webView.ExecuteScriptAsync(
+                    "JSON.stringify(window.__rrmTimings || {})");
+                Log((controls == "true" ? "ready" : "window-controls-missing") +
+                    $" startupMs={startupClock.ElapsedMilliseconds} timings={timings} icons={icons} version={version}");
                 ExitCode = controls == "true" ? 0 : 1;
                 Close();
                 return;

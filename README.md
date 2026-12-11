@@ -25,6 +25,7 @@
 - **Fluffy 兼容**：支持 Fluffy 压缩包/目录，按 `modinfo.ini` 拆成合集，`AddonFor` / `Dummymod` 组成二级选项树。
 - **Fluffy 游戏目录导入**：直接选择或拖入 `Games/<游戏>` / `Mods`，逐项导入压缩包和文件夹。
 - **压缩包懒加载**：导入只记录元数据与文件清单，启用部署时才从 `Mods` 里的压缩包写目标。
+- **Mods 自动识别**：直接往 `Games/<game>/Mods` 放压缩包，启动或刷新时自动识别并入库。
 - **Nexus 接入**：API key 本地加密；支持搜索、安装、检查更新和 `nxm://` 链接。
 - **前置组件**：每个游戏独立下载并安装 REFramework；FirstNatives 作为可选组件。
 - **现代界面**：明暗主题、无标题栏、小怪兽启动页、拖拽排序、应用内确认框。
@@ -35,8 +36,8 @@
 ## 快速开始
 
 1. 从 [Releases](https://github.com/0x4b404ec/RRModManager/releases/latest) 下载：
-   - `RRModManager-<版本>-win-x64-ui-selfcontained.zip`（推荐，自带运行时）
-   - 或 `ui-frameworkdependent.zip`（需要 .NET 8 Desktop Runtime）
+   - `RRModManager-<版本>-win-x64-ui-frameworkdependent.zip`（推荐，约 2–3 MB，需要 .NET 8 Desktop Runtime）
+   - 或 `ui-selfcontained.zip`（约 74 MB，自带运行时，适合不想装 .NET 的机器）
 2. 解压后运行 `RRModManager.exe`。
 3. 在「设置 → 支持的游戏」选择游戏目录。
 4. 进入「mod 库」：

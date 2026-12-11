@@ -304,6 +304,69 @@ public class ImportTests
     }
 
     [Fact]
+    public void RecognizesArchivesPlacedDirectlyInMods()
+    {
+        using var env = new TestEnv();
+        var zip = TestEnv.CreateZip(
+            Path.Combine(env.Library.ModsDirectory, "Dropped 1.1.zip"),
+            [
+                ("Pack/(Base)/modinfo.ini", "name=(Base)\nDummymod=True"),
+                ("Pack/1) Main/modinfo.ini", "name=1) Main\nAddonFor=(Base)"),
+                ("Pack/1) Main/natives/a.txt", "a"),
+            ]);
+
+        var first = env.Session.RecognizeMods("test");
+
+        Assert.Equal(1, first.Imported);
+        Assert.Empty(first.Failed);
+        var recognized = env.Library.List();
+        Assert.Equal(2, recognized.Count);
+        Assert.All(recognized, mod => Assert.Equal(zip, mod.PackagePath));
+        Assert.Contains(recognized, mod => mod.BundleId is not null);
+
+        var second = env.Session.RecognizeMods("test");
+        Assert.Equal(0, second.Imported);
+        Assert.Equal(1, second.Scanned);
+
+        File.Delete(zip);
+        var third = env.Session.RecognizeMods("test");
+        Assert.Equal(2, third.Removed);
+        Assert.Empty(env.Library.List());
+    }
+
+    [Fact]
+    public void RecognitionKeepsEnabledMissingPackage()
+    {
+        using var env = new TestEnv();
+        var zip = TestEnv.CreateZip(
+            Path.Combine(env.Library.ModsDirectory, "Enabled.zip"),
+            [("natives/a.txt", "a")]);
+        env.Session.RecognizeMods("test");
+        var mod = Assert.Single(env.Library.List());
+        env.Session.Selections.Enable("test", mod.Id);
+        File.Delete(zip);
+
+        var result = env.Session.RecognizeMods("test");
+
+        Assert.Equal(0, result.Removed);
+        Assert.Single(env.Library.List());
+        Assert.True(env.Library.Exists(mod.Id));
+    }
+
+    [Fact]
+    public void PurgeClearsEnabledSelection()
+    {
+        using var env = new TestEnv();
+        var mod = env.ImportMod("Purge", ("natives/a.txt", "a"));
+        env.Session.Selections.Enable("test", mod.Id);
+        env.Session.Deploy("test");
+
+        env.Session.Purge("test");
+
+        Assert.Empty(env.Session.Selections.Get("test").ModIds);
+    }
+
+    [Fact]
     public void SameSourceImportsToSameId()
     {
         using var env = new TestEnv();

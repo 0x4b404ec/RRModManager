@@ -286,7 +286,7 @@ async function importDroppedPath(path: string) {
   await importSourcePath(path)
 }
 
-async function load() {
+async function load(recognize = false) {
   if (!props.gameKey) {
     mods.value = []
     return
@@ -295,15 +295,44 @@ async function load() {
   loading.value = true
   error.value = null
   try {
+    if (recognize) {
+      job.value = {
+        label: '识别 Mods 包',
+        operation: 'mods.recognize',
+        stage: '扫描',
+        current: null,
+        total: null,
+      }
+      const result = await runJob<{
+        scanned: number
+        imported: number
+        removed: number
+        failed: string[]
+      }>('mods.recognize', { gameKey: props.gameKey }, (progress) => {
+        job.value = { ...progress, label: '识别 Mods 包' }
+      })
+
+      if (result.imported > 0) {
+        updateSummary.value = `已识别 ${result.imported} 个包`
+      } else if (result.removed > 0) {
+        updateSummary.value = `已清理 ${result.removed} 个失效条目`
+      }
+
+      if (result.failed.length > 0) {
+        error.value = `部分包识别失败：${result.failed.slice(0, 3).join('；')}`
+      }
+    }
+
     mods.value = await rpc.call<StagedMod[]>('mods.list', { gameKey: props.gameKey })
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
   } finally {
+    job.value = null
     loading.value = false
   }
 }
 
-void load()
+void load(true)
 
 type ModRow =
   | { kind: 'mod'; key: string; mod: StagedMod }
@@ -1044,7 +1073,7 @@ const progressFraction = computed(() => {
         <button class="toolbar-button" :disabled="!gameKey" @click="purge">
           <RotateCcw class="size-3.5" /> 卸载
         </button>
-        <button class="toolbar-button" :disabled="!gameKey" @click="load">
+        <button class="toolbar-button" :disabled="!gameKey" @click="load(true)">
           <RefreshCw class="size-3.5" />
         </button>
         <button class="toolbar-button primary" :disabled="!gameKey" @click="launchGame">
