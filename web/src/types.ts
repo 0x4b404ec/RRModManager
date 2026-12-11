@@ -11,6 +11,7 @@ export interface GameDefinition {
   nexusDomain?: string | null
   steamAppId?: string | null
   directoryMissing?: boolean
+  reframeworkMissing?: boolean
 }
 
 export interface StagedFile {
@@ -29,6 +30,8 @@ export interface StagedMod {
   installedAt: string
   files: StagedFile[]
   totalBytes?: number
+  packagePath?: string | null
+  packageBytes?: number | null
   warnings: string[]
   nexus?: {
     version: string
@@ -39,13 +42,13 @@ export interface StagedMod {
   } | null
   bundleId?: string | null
   bundleName?: string | null
+  bundleVersion?: string | null
   variantName?: string | null
   description?: string | null
   previewFile?: string | null
   addonFor?: string | null
   isDummy?: boolean
   enabled?: boolean
-  order?: number
 }
 
 export interface PlanProblem {
@@ -90,6 +93,7 @@ export interface StatusReport {
   files: TrackedFile[]
   pendingTransaction: boolean
   deployedAt?: string | null
+  warnings?: string[]
 }
 
 export interface AppInfo {

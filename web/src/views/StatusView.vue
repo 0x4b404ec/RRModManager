@@ -93,6 +93,15 @@ function stateClass(state: string) {
         存在未完成事务，请先恢复后再操作。
       </div>
 
+      <div
+        v-if="status.warnings?.length"
+        class="mt-4 rounded-md border border-primary/30 bg-primary/10 px-4 py-3 text-xs text-primary"
+      >
+        <div v-for="warning in status.warnings" :key="warning" class="mb-1 last:mb-0">
+          {{ warning }}
+        </div>
+      </div>
+
       <p class="mt-4 text-xs text-muted-foreground">
         {{ status.deployedAt ? `上次部署：${new Date(status.deployedAt).toLocaleString()}` : '尚未部署' }}
       </p>

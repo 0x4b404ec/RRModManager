@@ -54,6 +54,7 @@ internal static class Program
         var selfTestUpdate = args.Any(arg => arg.Equals("--self-test-update", StringComparison.OrdinalIgnoreCase));
         var selfTestDownload = args.Any(arg => arg.Equals("--self-test-download", StringComparison.OrdinalIgnoreCase));
         var route = ReadOption(args, "--route");
+        var gamesRoot = ResolveGamesRoot(args, dataRoot);
 
         DataRootLock? writeLock = null;
         try
@@ -68,7 +69,8 @@ internal static class Program
                 selfTestJob,
                 selfTestUpdate,
                 nxmLink,
-                selfTestDownload);
+                selfTestDownload,
+                gamesRoot);
 
             singleInstance.MessageReceived += link => form.BeginInvoke(() => form.HandleNexusLink(link));
 
@@ -106,6 +108,20 @@ internal static class Program
         return string.IsNullOrWhiteSpace(fromEnvironment)
             ? Path.Combine(AppContext.BaseDirectory, "data")
             : Path.GetFullPath(fromEnvironment);
+    }
+
+    private static string ResolveGamesRoot(string[] args, string dataRoot)
+    {
+        var explicitRoot = ReadOption(args, "--root");
+        if (string.IsNullOrWhiteSpace(explicitRoot))
+        {
+            explicitRoot = Environment.GetEnvironmentVariable("RRM_ROOT");
+        }
+
+        // 默认与 exe 同级；显式 --root / RRM_ROOT 时保持 <root>/Games，方便整体搬移。
+        return string.IsNullOrWhiteSpace(explicitRoot)
+            ? Path.Combine(AppContext.BaseDirectory, "Games")
+            : Path.Combine(dataRoot, "Games");
     }
 
     private static string? ReadOption(string[] args, string name)

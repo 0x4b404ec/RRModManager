@@ -394,8 +394,10 @@ public static class CliRunner
 
     private static int ListCommand(RrmSession session, ParsedArgs parsed, TextWriter stdout, bool json)
     {
-        var mods = session.Library.List();
         var gameKey = parsed.Value("game");
+        var mods = gameKey is null
+            ? session.Games.List().SelectMany(game => session.LibraryFor(game.Key).List()).ToList()
+            : session.LibraryFor(gameKey).List();
         var enabled = gameKey is null
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(session.Selections.Get(gameKey).ModIds, StringComparer.OrdinalIgnoreCase);
@@ -417,7 +419,7 @@ public static class CliRunner
 
         if (mods.Count == 0)
         {
-            stdout.WriteLine("staging 库是空的。用 rrm import <压缩包> --game <key> 导入。");
+            stdout.WriteLine("当前游戏的 mod 库是空的。用 rrm import <压缩包> --game <key> 导入。");
             return 0;
         }
 
@@ -441,16 +443,16 @@ public static class CliRunner
         {
             if (enabled)
             {
-                // 库是全局的：sf6 的根目录 pak 套到 tekken8 就成了越界文件，所以只启用适配该游戏的 mod。
+                // 每个游戏有独立的 mod 库：sf6 的根目录 pak 套到 tekken8 就成了越界文件，所以只启用适配该游戏的 mod。
                 var deployable = session.DeployableMods(gameKey);
-                var skipped = session.Library.List().Count - deployable.Count;
+                var skipped = session.LibraryFor(gameKey).List().Count - deployable.Count;
 
                 foreach (var mod in deployable)
                 {
                     session.Selections.Enable(gameKey, mod.Id);
                 }
 
-                stdout.WriteLine($"已启用 {deployable.Count} 个适配该游戏的 mod（顺序即启用顺序）");
+                stdout.WriteLine($"已启用 {deployable.Count} 个适配该游戏的 mod（按启用先后写入）");
                 if (skipped > 0)
                 {
                     stdout.WriteLine($"跳过 {skipped} 个与该游戏受管路径不匹配的 mod");
@@ -466,7 +468,7 @@ public static class CliRunner
         }
 
         var token = rest.FirstOrDefault() ?? throw new UsageException("用法: rrm enable|disable <modId> --game <key>");
-        var modId = session.ResolveModId(token);
+        var modId = session.ResolveModId(gameKey, token);
 
         if (enabled)
         {
@@ -605,6 +607,11 @@ public static class CliRunner
         if (status.PendingTransaction)
         {
             stdout.WriteLine("  ⚠ 存在未完成事务，执行 rrm recover 回滚");
+        }
+
+        foreach (var warning in status.Warnings)
+        {
+            stdout.WriteLine($"  ⚠ {warning}");
         }
 
         foreach (var file in status.Files.Where(f => f.State != TrackedFileState.Ok).Take(30))

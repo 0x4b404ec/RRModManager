@@ -26,6 +26,7 @@ internal sealed class MainForm : Form
     private const string VirtualHost = "app.local";
 
     private readonly string dataRoot;
+    private readonly string? gamesRoot;
     private readonly bool selfTest;
     private readonly bool selfTestJob;
     private readonly bool selfTestUpdate;
@@ -51,9 +52,11 @@ internal sealed class MainForm : Form
         bool selfTestJob = false,
         bool selfTestUpdate = false,
         string? pendingLink = null,
-        bool selfTestDownload = false)
+        bool selfTestDownload = false,
+        string? gamesRoot = null)
     {
         this.dataRoot = dataRoot;
+        this.gamesRoot = gamesRoot;
         this.selfTest = selfTest;
         this.selfTestJob = selfTestJob;
         this.selfTestUpdate = selfTestUpdate;
@@ -854,8 +857,10 @@ internal sealed class MainForm : Form
             })
             .On("shell.openModFiles", parameters =>
             {
-                var modId = session.ResolveModId(RpcParams.RequireString(parameters, "modId"));
-                var mod = session.Library.Get(modId);
+                var gameKey = RpcParams.RequireString(parameters, "gameKey");
+                var library = session.LibraryFor(gameKey);
+                var modId = session.ResolveModId(gameKey, RpcParams.RequireString(parameters, "modId"));
+                var mod = library.Get(modId);
 
                 // 懒加载包没有 staging files 目录：直接定位到来源压缩包。
                 if (mod?.PackagePath is { Length: > 0 } package)
@@ -873,15 +878,15 @@ internal sealed class MainForm : Form
                     }
                 }
 
-                Reveal(session.Library.FilesDirectory(modId));
+                Reveal(library.FilesDirectory(modId));
                 return null;
             })
             .On("shell.openDownloads", parameters =>
             {
                 var gameKey = RpcParams.GetString(parameters, "gameKey");
                 var path = string.IsNullOrWhiteSpace(gameKey)
-                    ? Path.Combine(session.DataRoot, "downloads")
-                    : Path.Combine(session.DataRoot, "downloads", gameKey);
+                    ? session.GamesDirectory
+                    : session.LibraryFor(gameKey).ModsDirectory;
 
                 Dir2Create(path);
                 Reveal(path);
@@ -892,10 +897,41 @@ internal sealed class MainForm : Form
                 Reveal(session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey")).GameDirectory);
                 return null;
             })
+            .On("shell.launchGame", parameters =>
+            {
+                var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+                var appId = game.SteamAppId;
+                if (string.IsNullOrWhiteSpace(appId))
+                {
+                    appId = SteamAppLocator.DetectAppId(game.GameDirectory, SteamRoot())
+                            ?? GamePresets.Find(game.PresetId ?? string.Empty)?.SteamAppId;
+                }
+
+                if (string.IsNullOrWhiteSpace(appId) || !appId.All(char.IsDigit))
+                {
+                    throw new UsageException("没有识别到有效的 Steam AppID，请先在游戏页点「识别 Steam」");
+                }
+
+                try
+                {
+                    // 交给 Steam 启动，确保 Steam 的覆盖层、云存档和 DRM 正常生效。
+                    Process.Start(new ProcessStartInfo($"steam://rungameid/{appId}")
+                    {
+                        UseShellExecute = true,
+                    });
+                }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+                {
+                    throw new RrmException("无法通过 Steam 启动游戏: " + ex.Message);
+                }
+
+                return null;
+            })
             .On("shell.openModPage", parameters =>
             {
-                var modId = session.ResolveModId(RpcParams.RequireString(parameters, "modId"));
-                var nexus = session.Library.Get(modId)?.Nexus
+                var gameKey = RpcParams.RequireString(parameters, "gameKey");
+                var modId = session.ResolveModId(gameKey, RpcParams.RequireString(parameters, "modId"));
+                var nexus = session.LibraryFor(gameKey).Get(modId)?.Nexus
                             ?? throw new UsageException("这个 mod 是手动导入的，没有 Nexus 资源页");
 
                 var scopedId = string.IsNullOrWhiteSpace(nexus.GameScopedId) ? nexus.ModId : nexus.GameScopedId;
@@ -1318,7 +1354,7 @@ internal sealed class MainForm : Form
                 return;
             }
 
-            var session = this.session = new RrmSession(dataRoot);
+            var session = this.session = new RrmSession(dataRoot, gamesRoot);
             closeToTray = session.UiSettings.Get().CloseToTray;
             SetupTray();
             FluffyScanner.CleanTemp(session.DataRoot);

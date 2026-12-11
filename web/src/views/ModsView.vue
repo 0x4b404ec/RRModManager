@@ -1,25 +1,27 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
-  ArrowDown,
-  ArrowUp,
+  AlertTriangle,
   ExternalLink,
   FileArchive,
   FolderOpen,
   Minus,
   Pencil,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
   Trash2,
   X,
 } from '@lucide/vue'
-import { rpc } from '../rpc'
+import { openExternal, rpc } from '../rpc'
 import { runJob, type JobProgress } from '../jobs'
 import type { FluffyCandidate, ModUpdateInfo, StagedMod } from '../types'
 import Progress from '../components/ui/Progress.vue'
 
-const props = defineProps<{ gameKey: string | null }>()
+const props = defineProps<{ gameKey: string | null; reframeworkMissing?: boolean }>()
+
+const reframeworkDownloadUrl = 'https://github.com/praydog/REFramework/releases/latest'
 
 const mods = ref<StagedMod[]>([])
 const loading = ref(false)
@@ -140,6 +142,8 @@ interface PickerRow {
   mod: StagedMod
   depth: number
   hasChildren: boolean
+  /** 该分组下已选中的节点数；分组行用它显示"部分选中"提示。 */
+  selectedCount: number
 }
 
 /** 把树拍平成带缩进的行；分组展开时才输出子项。 */
@@ -148,11 +152,23 @@ const bundleRows = computed<PickerRow[]>(() => {
     return []
   }
 
+  const selected = new Set(bundlePicker.value.selected)
+
+  // 只统计实际可勾选的节点；Dummymod 只做分组，本身没有选择语义。
+  const countSelected = (node: PickerNode): number =>
+    (node.mod.isDummy ? 0 : selected.has(node.mod.id) ? 1 : 0) +
+    node.children.reduce((sum, child) => sum + countSelected(child), 0)
+
   const rows: PickerRow[] = []
   const walk = (nodes: PickerNode[], depth: number) => {
     for (const node of nodes) {
       const hasChildren = node.children.length > 0
-      rows.push({ mod: node.mod, depth, hasChildren })
+      rows.push({
+        mod: node.mod,
+        depth,
+        hasChildren,
+        selectedCount: hasChildren ? countSelected(node) : 0,
+      })
       if (hasChildren && bundlePicker.value?.expanded[node.mod.id]) {
         walk(node.children, depth + 1)
       }
@@ -300,7 +316,19 @@ function rowName(row: ModRow) {
 }
 
 function rowBytes(row: ModRow) {
-  return rowMembers(row).reduce((sum, mod) => sum + modBytes(mod), 0)
+  const seenPackages = new Set<string>()
+  let total = 0
+  for (const mod of rowMembers(row)) {
+    // Fluffy 多个变体共用一个压缩包，合集行只算一次；展示实际占用的包大小，
+    // 而不是把所有变体的文件清单长度相加（会重复计算共享文件）。
+    if (mod.packagePath) {
+      const key = mod.packagePath.toLowerCase()
+      if (seenPackages.has(key)) continue
+      seenPackages.add(key)
+    }
+    total += modBytes(mod)
+  }
+  return total
 }
 
 function rowFileCount(row: ModRow) {
@@ -308,6 +336,11 @@ function rowFileCount(row: ModRow) {
 }
 
 function rowVersion(row: ModRow) {
+  if (row.kind === 'bundle') {
+    const bundleVersion = row.members.find((mod) => mod.bundleVersion)?.bundleVersion
+    if (bundleVersion) return bundleVersion
+  }
+
   const enabled = rowEnabledMembers(row)
   if (enabled.length === 1) return displayVersion(enabled[0])
   if (enabled.length > 1) return `${enabled.length} 个选项`
@@ -348,28 +381,20 @@ function rowMatches(row: ModRow, keyword: string) {
   ) || rowName(row).toLowerCase().includes(keyword)
 }
 
-function rowSortKey(row: ModRow) {
-  const enabled = rowEnabledMembers(row)
-  return enabled.length > 0
-    ? Math.min(...enabled.map((mod) => mod.order ?? 0))
-    : Number.MAX_SAFE_INTEGER
-}
-
 const visibleRows = computed(() => {
   const keyword = filter.value.trim().toLowerCase()
   const list = keyword ? rows.value.filter((row) => rowMatches(row, keyword)) : [...rows.value]
 
-  return list.sort(
-    (a, b) => rowSortKey(a) - rowSortKey(b) || rowName(a).localeCompare(rowName(b)),
-  )
+  return list.sort((a, b) => rowName(a).localeCompare(rowName(b)))
 })
 
 const entryCount = computed(() => rows.value.length)
 const enabledCount = computed(() => rows.value.filter((row) => rowEnabled(row)).length)
 const totalBytes = computed(() => rows.value.reduce((sum, row) => sum + rowBytes(row), 0))
 
-/** 大小以服务端 totalBytes 为准；老数据没有这个字段时再退回累加。 */
+/** 大小以实际占用的压缩包为准；目录来源才用服务端 totalBytes。 */
 function modBytes(mod: StagedMod) {
+  if (mod.packageBytes != null) return mod.packageBytes
   return mod.totalBytes ?? mod.files.reduce((sum, file) => sum + file.size, 0)
 }
 
@@ -390,7 +415,7 @@ function notifyChanged() {
 }
 
 function openModFolder(mod: StagedMod) {
-  void rpc.call('shell.openModFiles', { modId: mod.id })
+  void rpc.call('shell.openModFiles', { gameKey: props.gameKey, modId: mod.id })
 }
 
 function rowEditKey(row: ModRow) {
@@ -420,9 +445,9 @@ async function commitRenameRow(row: ModRow) {
 
   try {
     if (row.kind === 'mod') {
-      await rpc.call<{ id: string; name: string }>('mods.rename', { modId: row.mod.id, name })
+      await rpc.call<{ id: string; name: string }>('mods.rename', { gameKey: props.gameKey, modId: row.mod.id, name })
     } else {
-      await rpc.call('mods.renameBundle', { bundleId: row.key, name })
+      await rpc.call('mods.renameBundle', { gameKey: props.gameKey, bundleId: row.key, name })
     }
     await load()
   } catch (caught) {
@@ -518,7 +543,10 @@ function openBundlePicker(mod: StagedMod) {
 
 async function loadPreview(modId: string) {
   try {
-    const result = await rpc.call<{ preview?: string | null }>('mods.preview', { modId })
+    const result = await rpc.call<{ preview?: string | null }>('mods.preview', {
+      gameKey: props.gameKey,
+      modId,
+    })
     if (bundlePicker.value && result.preview) {
       bundlePicker.value.previews[modId] = result.preview
     }
@@ -576,18 +604,6 @@ async function disableBundle() {
   await setManyEnabled(picker.members, [], `停用 ${picker.bundleName}`)
 }
 
-async function move(mod: StagedMod, direction: 'up' | 'down') {
-  try {
-    await rpc.call('mods.move', { gameKey: props.gameKey, modId: mod.id, direction })
-    await load()
-  } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
-    return
-  }
-
-  await applyChanges(`调整 ${mod.name} 顺序`)
-}
-
 async function applyChanges(label: string) {
   await runWithProgress<{ written: number; removed: number; restored: number }>(
     label,
@@ -622,10 +638,22 @@ async function importFromFile() {
   }
 }
 
-async function importFromFolder() {
-  const path = await rpc.call<string | null>('file.pickFolder')
-  if (path) {
-    await importSourcePath(path)
+async function openGameFolder() {
+  if (!props.gameKey) return
+  await rpc.call('shell.openGameFolder', { gameKey: props.gameKey })
+}
+
+function downloadReframework() {
+  openExternal(reframeworkDownloadUrl)
+}
+
+async function launchGame() {
+  if (!props.gameKey) return
+  error.value = null
+  try {
+    await rpc.call('shell.launchGame', { gameKey: props.gameKey })
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
   }
 }
 
@@ -678,7 +706,7 @@ async function checkUpdates() {
       checkedCount: number
       updates: ModUpdateInfo[]
       message?: string | null
-    }>('mods.checkUpdates', {})
+    }>('mods.checkUpdates', { gameKey: props.gameKey })
 
     updates.value = Object.fromEntries(result.updates.map((item) => [item.modId, item]))
 
@@ -738,7 +766,7 @@ function menuOpenNexus() {
 
   const mod = menuNexusMod()
   if (mod?.nexus) {
-    void rpc.call('shell.openModPage', { modId: mod.id })
+    void rpc.call('shell.openModPage', { gameKey: props.gameKey, modId: mod.id })
   } else if (menu.value.row.kind === 'bundle' && props.gameKey) {
     void rpc.call('shell.openNexusSearch', {
       gameKey: props.gameKey,
@@ -782,9 +810,9 @@ async function menuDelete() {
 
   try {
     if (isBundle) {
-      await rpc.call('mods.deleteBundle', { bundleId: row.key })
+      await rpc.call('mods.deleteBundle', { gameKey: props.gameKey, bundleId: row.key })
     } else {
-      await rpc.call('mods.delete', { modId: row.mod.id })
+      await rpc.call('mods.delete', { gameKey: props.gameKey, modId: row.mod.id })
     }
     await load()
     notifyChanged()
@@ -835,7 +863,7 @@ const progressFraction = computed(() => {
 
 <template>
   <section class="relative flex h-full flex-col" @contextmenu.prevent="closeMenu">
-    <header class="flex shrink-0 items-center gap-3 border-b border-border/70 px-6 py-3 pr-40">
+    <header class="flex shrink-0 items-center gap-3 border-b border-border/70 px-6 py-3">
       <div class="min-w-0">
         <h1 class="text-base font-semibold">mod 库</h1>
         <p class="truncate text-xs text-muted-foreground">
@@ -847,8 +875,8 @@ const progressFraction = computed(() => {
         <button class="toolbar-button" :disabled="!gameKey" @click="importFromFile">
           <FileArchive class="size-3.5" /> 导入压缩包
         </button>
-        <button class="toolbar-button" :disabled="!gameKey" @click="importFromFolder">
-          <FolderOpen class="size-3.5" /> 导入目录
+        <button class="toolbar-button" :disabled="!gameKey" @click="openGameFolder">
+          <FolderOpen class="size-3.5" /> 游戏目录
         </button>
         <button class="toolbar-button" :disabled="!gameKey || checkingUpdates" @click="checkUpdates">
           <RefreshCw class="size-3.5" :class="checkingUpdates ? 'animate-spin' : ''" />
@@ -860,8 +888,25 @@ const progressFraction = computed(() => {
         <button class="toolbar-button" :disabled="!gameKey" @click="load">
           <RefreshCw class="size-3.5" />
         </button>
+        <button class="toolbar-button primary" :disabled="!gameKey" @click="launchGame">
+          <Play class="size-3.5" /> 启动游戏
+        </button>
       </div>
     </header>
+
+    <div
+      v-if="reframeworkMissing"
+      class="flex shrink-0 items-start gap-2 border-b border-destructive/40 bg-destructive/10 px-6 py-2 text-xs text-destructive"
+    >
+      <AlertTriangle class="mt-0.5 size-4 shrink-0" />
+      <div class="min-w-0 flex-1">
+        <span class="font-medium">缺少 REFramework</span>
+        —— 它是许多 mod 的<strong>必要前置</strong>，未安装时游戏不会加载松散文件或 pak_mods。
+        <button class="ml-1 font-medium underline underline-offset-2 hover:no-underline" @click="downloadReframework">
+          下载 REFramework
+        </button>
+      </div>
+    </div>
 
     <div v-if="job" class="border-b border-border/70 bg-accent/20 px-6 py-2" data-rrm-job-progress>
       <div class="flex items-center gap-2 text-xs text-muted-foreground">
@@ -885,7 +930,7 @@ const progressFraction = computed(() => {
         class="w-64 rounded-md border border-border bg-background px-3 py-1.5 text-xs outline-none focus:ring-1 focus:ring-ring"
       />
       <span class="text-[11px] text-muted-foreground">
-        打开开关即写入游戏；顺序用 ↑ ↓ 调整
+        打开开关即写入游戏
       </span>
       <span
         v-if="updateSummary"
@@ -898,7 +943,7 @@ const progressFraction = computed(() => {
 
     <div v-if="loading" class="px-6 py-10 text-sm text-muted-foreground">加载中…</div>
     <div v-else-if="visibleRows.length === 0" class="px-6 py-10 text-sm text-muted-foreground">
-      还没有导入 mod。用「导入压缩包 / 导入目录」，或把压缩包拖进窗口。
+      还没有导入 mod。用「导入压缩包」，或把压缩包/目录拖进窗口。
     </div>
 
     <div v-else class="flex-1 overflow-auto">
@@ -910,7 +955,6 @@ const progressFraction = computed(() => {
             <th class="px-3 py-2 font-medium">版本</th>
             <th class="px-3 py-2 font-medium">文件</th>
             <th class="px-3 py-2 font-medium">大小</th>
-            <th class="w-24 px-3 py-2 font-medium">顺序</th>
             <th class="w-16 px-3 py-2 font-medium">目录</th>
           </tr>
         </thead>
@@ -983,17 +1027,6 @@ const progressFraction = computed(() => {
             <td class="px-3 py-2 text-muted-foreground">{{ rowFileCount(row) }}</td>
             <td class="px-3 py-2 text-muted-foreground">{{ formatSize(rowBytes(row)) }}</td>
             <td class="px-3 py-2">
-              <div v-if="row.kind === 'mod' && row.mod.enabled" class="flex items-center gap-1">
-                <span class="w-5 text-center text-xs text-muted-foreground">{{ (row.mod.order ?? 0) + 1 }}</span>
-                <button class="icon-button" title="上移（更早加载）" @click="move(row.mod, 'up')">
-                  <ArrowUp class="size-3.5" />
-                </button>
-                <button class="icon-button" title="下移（更晚加载）" @click="move(row.mod, 'down')">
-                  <ArrowDown class="size-3.5" />
-                </button>
-              </div>
-            </td>
-            <td class="px-3 py-2">
               <button class="icon-button" title="打开 mod 文件所在文件夹" @click="openRowFolder(row)">
                 <FolderOpen class="size-3.5" />
               </button>
@@ -1041,7 +1074,7 @@ const progressFraction = computed(() => {
           <div class="w-[420px] shrink-0 overflow-auto border-r border-border p-3">
             <div class="mb-2 flex items-center justify-between px-1">
               <span class="text-[11px] text-muted-foreground">
-                树形选项；组内单选，悬停看右侧预览与说明。
+                树形选项；组内单选，组内有已选项时左侧显示 −，悬停看右侧预览与说明。
               </span>
               <button class="rounded border border-border px-2 py-0.5 text-[11px] hover:bg-accent" @click="toggleAllGroups">
                 全部展开/收起
@@ -1069,8 +1102,17 @@ const progressFraction = computed(() => {
 
               <span
                 v-if="row.hasChildren || row.mod.isDummy"
-                class="size-4 shrink-0 rounded-sm border border-border bg-muted"
-              />
+                class="flex size-4 shrink-0 items-center justify-center rounded-sm border"
+                :class="
+                  row.selectedCount > 0
+                    ? 'border-primary bg-primary/25 text-primary'
+                    : 'border-border bg-muted'
+                "
+                :title="row.selectedCount > 0 ? '组内有已选项' : undefined"
+                :aria-label="row.selectedCount > 0 ? '组内有已选项' : undefined"
+              >
+                <Minus v-if="row.selectedCount > 0" class="size-3" />
+              </span>
               <input
                 v-else
                 class="tree-check shrink-0"

@@ -40,17 +40,16 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 
 | 方法 | 说明 |
 |---|---|
-| `app.info` / `games.list` / `mods.list` / `status.get` / `plan.get` | 只读 |
+| `app.info` / `games.list` / `mods.list` `{gameKey}` / `status.get` / `plan.get` | 只读 |
 | `mods.import` `{gameKey, path}` | 导入（path 来自宿主的文件对话框） |
 | `fluffy.scan` `{path}` | 扫描 Fluffy 目录/压缩包里的 `modinfo.ini`，返回候选 mod |
 | `fluffy.import` `{gameKey, path, keys}` | 只导入选中的候选（keys 为相对路径） |
 | `games.setDirectory` `{gameKey, directory}` | 目录被移动/换盘后更新游戏路径 |
 | `mods.enable` `{gameKey, modId, enabled}` | 开关启用/禁用（界面随后自动 `deploy.run`） |
-| `mods.rename` `{modId, name}` | 改 mod 显示名（只改 meta） |
-| `mods.delete` `{modId}` | 从 staging 删除（仍启用时拒绝） |
-| `mods.preview` `{modId}` | 取 mod 预览图（data URL） |
-| `mods.move` `{gameKey, modId, direction}` | 调整加载顺序 |
-| `mods.checkUpdates` | 查 Nexus 来源的 mod 最新版本（返回 local/latest/hasUpdate） |
+| `mods.rename` `{gameKey, modId, name}` | 改 mod 显示名（只改 meta） |
+| `mods.delete` `{gameKey, modId}` | 从该游戏 mod 库删除（仍启用时拒绝） |
+| `mods.preview` `{gameKey, modId}` | 取 mod 预览图（data URL） |
+| `mods.checkUpdates` `{gameKey}` | 查 Nexus 来源的 mod 最新版本（返回 local/latest/hasUpdate） |
 | `deploy.run` / `purge.run` `{gameKey}` | 部署 / 卸载 |
 | `jobs.run` `{method, params}` | 把白名单里的写方法丢到后台执行，返回 `{jobId}` |
 | `file.pickArchive` / `file.pickFolder` | 宿主弹系统对话框（WebView2 拿不到本地路径） |
@@ -121,24 +120,26 @@ RRModManager.exe --self-test-update --root <目录>
 
 ## mod 库
 
-- 每个 mod 一个**启用开关**；打开/关闭立即应用（内部走 `deploy.run`），不需要再点"部署"。顺序用 ↑ ↓ 调整，调整后也会立即应用。
-- 白色标题是显示名，**双击可重命名**（写 `mods.rename`，只改 `meta.json`，不重新部署）；下面灰色一行显示资源名（Nexus 标题或导入的压缩包名）。
-- 版本列优先显示 modinfo.ini 的版本，没有则显示 Nexus 文件版本；点「检查更新」会逐个查 Nexus 文件版本（不是 mod 详情里的 version 字段），有更新时显示 `1.2 → 1.3` 并在筛选栏上方汇总。
+- 每个 mod 一个**启用开关**；打开/关闭立即应用（内部走 `deploy.run`），不需要再点"部署"。启用先后即写入顺序，不提供手动排序。
+- 白色标题是显示名，**双击可重命名**（写 `mods.rename`，只改 `mods.json`，不重新部署）；下面灰色一行显示资源名（Nexus 标题或导入的压缩包名）。
+- 版本列优先取来源包名（如 `... 1.1 ...`），合集行统一显示包版本；没有包名版本时才回退 modinfo.ini / Nexus 文件版本。点「检查更新」会按 Nexus 来源去重查询，有更新时显示 `1.2 → 1.3` 并在筛选栏上方汇总；手动导入的 Fluffy 包会从包名里的站点 id 自动补上 Nexus 来源，例如 `... 3093 1.1 ...`。
 - 多 mod 冲突**不再自动后者覆盖**：同一目标文件被两个启用的 mod 写入时整单阻塞，计划里标 `conflict`，要求先停用其中一个。
-- 大小用服务端 `totalBytes` 汇总，避免前端累加旧数据时显示错。
+- 大小按实际压缩包去重统计：合集里多个变体共用一个包时只算一次，不再显示成 1.20 GB 这种重复累加值。
 - **Fluffy 导入**：导入压缩包/目录时先扫描 `modinfo.ini`，所有候选都会入库；同一来源的多个变体共享 `bundleId`，**在 mod 库里只显示一行合集**。启用这个合集时弹出树形选择窗口：按 `AddonFor` / `Dummymod` 组织成二级列表，一级直接勾选，`2!`/`3!`/`4!` 这类条目用 `+` 展开、组内单选（例如 C3 测试包有两个 `4!` 组），悬停右侧显示预览图与说明；`Dummymod` 只作为分组节点，没有可部署文件。窗口支持「全部展开/收起」与「全部停用」。
 - **多文件夹包**：压缩包/目录没有 `modinfo.ini`，但有 ≥2 个非游戏根目录的顶层文件夹（如 `Red/`、`Blue/`），按文件夹名拆成变体合集；`natives/reframework/Polaris` 等游戏根目录不参与分组。
 - 如果 `modinfo.ini` 在压缩包根、实际文件都在单个子目录（如 `1) xxx files/`），会剥掉该子目录并从根读取 modinfo；`sb/1.jpg` 之类预览图不会进入部署计划。
 - 扫描与导入都是后台任务（`fluffy.scan`/`fluffy.import`/`mods.import`），大包只影响进度，不卡住界面。
-- **压缩包懒加载**：`import-fluffy` 遇到压缩包只读取 entry 名/modinfo/预览图并记录文件清单与哈希，不把包解压/复制到 staging；启用部署时才直接从压缩包把选中的 entry 写到游戏目标。目录来源仍按原方式复制导入。来源压缩包需保留；计划时会检查，丢失会报 `missing-source` 并提示重新导入。
 - **拖拽导入**：把压缩包/目录拖进窗口，宿主拦截 WebView2 的 file:// 打开/下载拿到真实路径，再按当前游戏的 mod 库导入。
+- **启动游戏**：mod 库右上角「启动游戏」用 `steam://rungameid/<AppID>` 交给 Steam 启动，保留覆盖层、云存档和 DRM；未识别 AppID 时提示先到游戏页「识别 Steam」。
+- **压缩包懒加载**：`import-fluffy` 遇到压缩包只读取 entry 名/modinfo/预览图并记录文件清单与哈希，不把包解压/复制到 staging；启用部署时才直接从压缩包把选中的 entry 写到游戏目标。目录来源仍按原方式复制导入。来源压缩包需保留；计划时会检查，丢失会报 `missing-source` 并提示重新导入。
+- **缺少 REFramework**：游戏需要且目录里没有 `dinput8.dll` / `reframework/` 时，mod 库顶部显示红色提示条，说明它是许多 mod 的必要前置，并提供官方 Releases 下载地址。
 - 右键 mod 行弹出自定义菜单：打开资源网页（Nexus 页面）、重命名、打开文件夹；右键其它区域不弹菜单（宿主已关闭 WebView2 默认菜单）。
 - SF6 这类受管路径含 `*.pak` 的 `pakMods` 游戏：根目录 `.pak` 部署时改名为 `re_chunk_000.pak.patch_NNN.pak`（按启用顺序，已有 patch 文件会跳过其编号）；manifest 记录源路径，重复部署复用同一编号，卸载删除。
-- 计划前会自动清掉 selection 里 staging 已不存在的 mod id（`missing-mod`），避免删过 mod 后永远卡住部署。
+- 计划前会自动清掉 selection 里 mod 库已不存在的 mod id（`missing-mod`），避免删过 mod 后永远卡住部署。
 - 非 `basic` 模式下，图片文件（`1.jpg`/预览图）不参与部署，旧 staging 里的图片也不会再触发 `out-of-scope`。
 - 开关即应用；「卸载」按 manifest 还原并清空该游戏的部署。重新启用/选择选项时自动重新部署。
 - 卸载或停用最后一个 mod 后，会从被删文件所在目录向上清理空目录（停在游戏根目录）；manifest 清空时还会清理受管路径下遗留的空目录，启动时也会做一次。
-- 右键 mod 行可删除 staging 里的 mod；仍被任何游戏启用时会拒绝，先停用再删。合集行右键始终有「打开资源网页」：有 Nexus 来源开原页，没有则按合集名在 Nexus 搜索。
+- 右键 mod 行可删除 mod 库里的 mod；仍被任何游戏启用时会拒绝，先停用再删。合集行右键始终有「打开资源网页」：有 Nexus 来源开原页，没有则按合集名在 Nexus 搜索。
 
 ## 下载中心
 

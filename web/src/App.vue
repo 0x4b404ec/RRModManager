@@ -21,6 +21,7 @@ const downloads = ref<DownloadItem[]>([])
 const activeDownloads = computed(
   () => downloads.value.filter((item) => item.status === 'running' || item.status === 'queued').length,
 )
+const currentGame = computed(() => games.value.find((game) => game.key === context.value) ?? null)
 
 const downloadPercent = computed(() => {
   const running = downloads.value.find(
@@ -208,7 +209,12 @@ function onDragStrip(event: MouseEvent) {
 
             <template v-else>
               <DownloadsView v-if="page === 'downloads'" :items="downloads" @changed="reloadDownloads" />
-              <ModsView v-else-if="page === 'mods'" :key="context" :game-key="context" />
+              <ModsView
+                v-else-if="page === 'mods'"
+                :key="context"
+                :game-key="context"
+                :reframework-missing="currentGame?.reframeworkMissing === true"
+              />
               <StatusView v-else :key="context" :game-key="context" />
             </template>
           </div>

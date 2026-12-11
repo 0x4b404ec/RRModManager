@@ -125,7 +125,7 @@ async function detectSteam(game: GameDefinition) {
             游戏目录
           </button>
           <button class="rounded border border-border px-2 py-0.5 text-xs hover:bg-accent" @click="openDownloads(game)">
-            下载目录
+            mod 目录
           </button>
         </div>
 
