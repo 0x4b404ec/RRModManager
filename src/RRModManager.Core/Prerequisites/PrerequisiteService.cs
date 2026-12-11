@@ -19,7 +19,8 @@ public sealed record PrerequisiteStatus(
     bool UpdateAvailable,
     bool FirstNativesInstalled,
     DateTimeOffset? FirstNativesDownloadedAt,
-    string? Error);
+    string? Error,
+    bool LooseFileLoaderEnabled = false);
 
 public sealed class PrerequisiteState
 {
@@ -38,14 +39,22 @@ public sealed class PrerequisiteState
 public sealed class PrerequisiteService
 {
     private const string ReframeworkApi = "https://api.github.com/repos/praydog/REFramework/releases/latest";
+    private const string ReframeworkNightlyApi = "https://api.github.com/repos/praydog/REFramework-nightly/releases/latest";
+    private const string ReframeworkNightlyAsset = "REFramework.zip";
     private const string FirstNativesUrl = "https://fluffyquack.com/tools/FirstNatives.rar";
+
+    /// <summary>REFramework 对所有 RE Engine 游戏都沿用这个历史文件名，位置在游戏根目录。</summary>
+    public const string ReframeworkConfigFile = "re2_fw_config.txt";
+
+    /// <summary>宽松文件加载开关；默认 false，natives 类 mod 不开启就不会被游戏读取。</summary>
+    public const string LooseFileLoaderKey = "LooseFileLoader_Enabled";
     private static readonly TimeSpan ReleaseCacheTime = TimeSpan.FromMinutes(10);
 
     private readonly HttpClient http;
     private readonly string dataRoot;
     private readonly string version;
-    private ReleaseInfo? releaseCache;
-    private DateTimeOffset releaseCachedAt;
+    private readonly Dictionary<string, (ReleaseInfo Release, DateTimeOffset At)> releaseCache =
+        new(StringComparer.OrdinalIgnoreCase);
 
     public PrerequisiteService(HttpClient http, string dataRoot, string version)
     {
@@ -59,8 +68,8 @@ public sealed class PrerequisiteService
         bool checkLatest = false,
         CancellationToken cancellationToken = default)
     {
-        var asset = AssetFor(game);
-        if (asset is null)
+        var source = SourceFor(game);
+        if (source is null)
         {
             return new PrerequisiteStatus(
                 game.Key, false, game.RequiresReframework, null, null, false, null, false,
@@ -68,15 +77,14 @@ public sealed class PrerequisiteService
         }
 
         var state = LoadState(game.Key);
-        var installed = Fs.FileExists(Path.Combine(game.GameDirectory, "dinput8.dll")) ||
-                        Fs.DirectoryExists(Path.Combine(game.GameDirectory, "reframework"));
+        var installed = IsReframeworkInstalled(game.GameDirectory);
         string? latest = null;
         string? error = null;
         if (checkLatest)
         {
             try
             {
-                latest = (await GetLatestAsync(cancellationToken).ConfigureAwait(false)).Tag;
+                latest = VersionLabel(await GetLatestAsync(source, cancellationToken).ConfigureAwait(false));
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
             {
@@ -100,14 +108,102 @@ public sealed class PrerequisiteService
             game.Key,
             true,
             game.RequiresReframework,
-            asset,
+            source.AssetName,
             installedVersion,
             installed,
             latest,
             latest is not null && !string.Equals(installedVersion, latest, StringComparison.OrdinalIgnoreCase),
             FirstNativesInstalled(game),
             FirstNativesDate(game),
-            error);
+            error,
+            installed && IsLooseFileLoaderEnabled(game.GameDirectory));
+    }
+
+    /// <summary>
+    /// 只有 dinput8.dll 才算装过：reframework/ 目录可能由 FirstNatives 或旧数据留下，
+    /// 没有代理 DLL 时游戏不会注入，不能据此判断已安装。
+    /// </summary>
+    public static bool IsReframeworkInstalled(string gameDirectory) =>
+        Fs.FileExists(Path.Combine(gameDirectory, "dinput8.dll"));
+
+    /// <summary>
+    /// 读取 reframework 配置里的松散文件加载开关；文件或键不存在都按关闭处理。
+    /// 配置按行 key=value 保存，允许 # / ; 注释与空行。
+    /// </summary>
+    public static bool IsLooseFileLoaderEnabled(string gameDirectory)
+    {
+        var path = Path.Combine(gameDirectory, ReframeworkConfigFile);
+        if (!Fs.FileExists(path))
+        {
+            return false;
+        }
+
+        foreach (var raw in File.ReadLines(Fs.Long(path)))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line[0] is '#' or ';')
+            {
+                continue;
+            }
+
+            var separator = line.IndexOf('=');
+            if (separator <= 0 ||
+                !line[..separator].Trim().Equals(LooseFileLoaderKey, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            return line[(separator + 1)..].Trim().Equals("true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 合并写入 LooseFileLoader_Enabled：保留用户其它键，重复键只保留一个。
+    /// REFramework 自己保存配置时会沿用已读取的值，所以这里不需要再触发游戏侧保存。
+    /// </summary>
+    public static void SetLooseFileLoaderEnabled(string gameDirectory, bool enabled)
+    {
+        var path = Path.Combine(gameDirectory, ReframeworkConfigFile);
+        var lines = Fs.FileExists(path)
+            ? File.ReadAllLines(Fs.Long(path)).ToList()
+            : [];
+
+        var replacement = $"{LooseFileLoaderKey}={(enabled ? "true" : "false")}";
+        var replaced = false;
+        for (var index = 0; index < lines.Count; index++)
+        {
+            var line = lines[index].Trim();
+            if (line.Length == 0 || line[0] is '#' or ';')
+            {
+                continue;
+            }
+
+            var separator = line.IndexOf('=');
+            if (separator <= 0 ||
+                !line[..separator].Trim().Equals(LooseFileLoaderKey, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (replaced)
+            {
+                lines.RemoveAt(index);
+                index--;
+                continue;
+            }
+
+            lines[index] = replacement;
+            replaced = true;
+        }
+
+        if (!replaced)
+        {
+            lines.Add(replacement);
+        }
+
+        Fs.WriteAllText(path, string.Join(Environment.NewLine, lines) + Environment.NewLine);
     }
 
     public async Task<PrerequisiteStatus> InstallReframeworkAsync(
@@ -115,12 +211,13 @@ public sealed class PrerequisiteService
         IProgress<OperationProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        var assetName = AssetFor(game)
-            ?? throw new UsageException("这个游戏没有可用的 REFramework stable 资产");
-        var release = await GetLatestAsync(cancellationToken).ConfigureAwait(false);
+        var source = SourceFor(game)
+            ?? throw new UsageException("这个游戏没有可用的 REFramework 资产");
+        var release = await GetLatestAsync(source, cancellationToken).ConfigureAwait(false);
         var asset = release.Assets.FirstOrDefault(item =>
-            item.Name.Equals(assetName, StringComparison.OrdinalIgnoreCase))
-            ?? throw new RrmException($"REFramework {release.Tag} 里找不到 {assetName}");
+            item.Name.Equals(source.AssetName, StringComparison.OrdinalIgnoreCase))
+            ?? throw new RrmException($"REFramework {release.Tag} 里找不到 {source.AssetName}");
+        var versionLabel = VersionLabel(release);
 
         var store = StoreFor(game.Key);
         var archive = Path.Combine(store, $"{release.Tag}-{asset.Name}");
@@ -130,22 +227,44 @@ public sealed class PrerequisiteService
                 .ConfigureAwait(false);
         }
 
-        using var source = new PackageSource(archive);
-        var entry = source.Entries.FirstOrDefault(item =>
+        using var package = new PackageSource(archive);
+        var entry = package.Entries.FirstOrDefault(item =>
             Path.GetFileName(item.Key).Equals("dinput8.dll", StringComparison.OrdinalIgnoreCase))
             ?? throw new RrmException($"{asset.Name} 里没有 dinput8.dll");
 
-        var state = LoadState(game.Key);
+        // 官方说明：非 VR 只放 dinput8.dll；openvr/openxr 一起解压会破坏抗锯齿并可能不稳定。
+        // reframework/ 目录与 autorun 由 DLL 首次运行时自己生成，不需要提前解压。
         BackupBeforeOverwrite(game.GameDirectory, "dinput8.dll", store);
         progress?.Report(new OperationProgress("prerequisite", "install", 1, 1, "REFramework"));
-        source.CopyTo(entry.Key, Path.Combine(game.GameDirectory, "dinput8.dll"));
+        package.CopyTo(entry.Key, Path.Combine(game.GameDirectory, "dinput8.dll"));
 
-        state.ReframeworkVersion = release.Tag;
-        state.ReframeworkLatestVersion = release.Tag;
+        // natives 松散文件必须显式开启；REFramework 默认是 false。
+        SetLooseFileLoaderEnabled(game.GameDirectory, enabled: true);
+
+        var state = LoadState(game.Key);
+        state.ReframeworkVersion = versionLabel;
+        state.ReframeworkLatestVersion = versionLabel;
         state.ReframeworkSha256 = Hashing.Sha256File(archive);
         state.ReframeworkInstalledAt = DateTimeOffset.Now;
         SaveState(game.Key, state);
         return await GetStatusAsync(game, checkLatest: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 已装 REFramework 但松散文件加载是关的（手动安装、旧版本或配置被覆盖），
+    /// 单独开一次即可；下次启动游戏生效。
+    /// </summary>
+    public async Task<PrerequisiteStatus> EnableLooseFileLoaderAsync(
+        GameDefinition game,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsReframeworkInstalled(game.GameDirectory))
+        {
+            throw new RrmException("游戏目录里没有 REFramework，先安装 REFramework");
+        }
+
+        SetLooseFileLoaderEnabled(game.GameDirectory, enabled: true);
+        return await GetStatusAsync(game, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<PrerequisiteStatus> InstallFirstNativesAsync(
@@ -198,6 +317,10 @@ public sealed class PrerequisiteService
         return await GetStatusAsync(game, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// stable 渠道的分游戏资产名。仅用于"是否有可用资产"的判断与旧测试；
+    /// 真正安装时看 <see cref="SourceFor"/>，SF6 会改走 nightly。
+    /// </summary>
     public static string? AssetFor(GameDefinition game)
     {
         var key = (game.PresetId ?? game.Key).Trim().ToLowerInvariant();
@@ -215,6 +338,63 @@ public sealed class PrerequisiteService
             "mhwilds" or "wilds" => "MHWILDS.zip",
             _ => null,
         };
+    }
+
+    /// <summary>
+    /// SF6 从 2026-05 的 Ingrid 更新起，stable 1.5.9.1 已注入失败/崩溃，必须用 nightly；
+    /// nightly 现在是单体 REFramework.zip（同一 dinput8.dll 识别所有游戏）。
+    /// 其它游戏维持 stable 分游戏包，避免改变既有行为。
+    /// </summary>
+    private static ReframeworkSource? SourceFor(GameDefinition game)
+    {
+        var stableAsset = AssetFor(game);
+        if (stableAsset is null)
+        {
+            return null;
+        }
+
+        var key = (game.PresetId ?? game.Key).Trim().ToLowerInvariant();
+        return key is "sf6" or "streetfighter6"
+            ? new ReframeworkSource(ReframeworkNightlyApi, ReframeworkNightlyAsset, Nightly: true)
+            : new ReframeworkSource(ReframeworkApi, stableAsset, Nightly: false);
+    }
+
+    /// <summary>该游戏是否走 nightly 渠道（当前只有 SF6）。</summary>
+    public static bool UsesNightlyChannel(GameDefinition game) =>
+        SourceFor(game) is { Nightly: true };
+
+    /// <summary>
+    /// 读取 state.json 记录的版本；状态文件损坏时按"未知"处理，
+    /// 避免一个坏文件让整个游戏列表 RPC 失败。
+    /// </summary>
+    public string? InstalledVersionLabel(string gameKey)
+    {
+        try
+        {
+            return LoadState(gameKey).ReframeworkVersion;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>state.json 里记录的版本是否来自 nightly；手动安装没有 state 时返回 false。</summary>
+    public static bool IsNightlyVersion(string? version) =>
+        version?.StartsWith("Nightly ", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>nightly tag 形如 nightly-01467-hash，取 01467 作为可读版本号。</summary>
+    private static string VersionLabel(ReleaseInfo release)
+    {
+        if (!release.Nightly)
+        {
+            return release.Tag;
+        }
+
+        var parts = release.Tag.Split('-');
+        return parts.Length >= 2 && parts[1].Length > 0
+            ? $"Nightly {parts[1]}"
+            : release.Tag;
     }
 
     private string StoreFor(string gameKey) =>
@@ -257,14 +437,17 @@ public sealed class PrerequisiteService
         }
     }
 
-    private async Task<ReleaseInfo> GetLatestAsync(CancellationToken cancellationToken)
+    private async Task<ReleaseInfo> GetLatestAsync(
+        ReframeworkSource source,
+        CancellationToken cancellationToken)
     {
-        if (releaseCache is not null && DateTimeOffset.Now - releaseCachedAt < ReleaseCacheTime)
+        if (releaseCache.TryGetValue(source.ApiUrl, out var cached) &&
+            DateTimeOffset.Now - cached.At < ReleaseCacheTime)
         {
-            return releaseCache;
+            return cached.Release;
         }
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, ReframeworkApi);
+        using var request = new HttpRequestMessage(HttpMethod.Get, source.ApiUrl);
         request.Headers.UserAgent.ParseAdd($"RRModManager/{version}");
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
@@ -296,9 +479,9 @@ public sealed class PrerequisiteService
             }
         }
 
-        releaseCache = new ReleaseInfo(tag, assets);
-        releaseCachedAt = DateTimeOffset.Now;
-        return releaseCache;
+        var release = new ReleaseInfo(tag, assets, source.Nightly);
+        releaseCache[source.ApiUrl] = (release, DateTimeOffset.Now);
+        return release;
     }
 
     private async Task DownloadAsync(
@@ -332,6 +515,7 @@ public sealed class PrerequisiteService
         }
     }
 
-    private sealed record ReleaseInfo(string Tag, IReadOnlyList<ReleaseAsset> Assets);
+    private sealed record ReframeworkSource(string ApiUrl, string AssetName, bool Nightly);
+    private sealed record ReleaseInfo(string Tag, IReadOnlyList<ReleaseAsset> Assets, bool Nightly);
     private sealed record ReleaseAsset(string Name, string Url);
 }

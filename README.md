@@ -80,16 +80,18 @@ data/                         内部状态
 
 ## REFramework 与 FirstNatives
 
-- REFramework 按游戏从 stable Release 下载对应资产，保存到 `data/prerequisites/<game>/`，只安装 `dinput8.dll`。
+- REFramework 按游戏下载，保存到 `data/prerequisites/<game>/`，只安装 `dinput8.dll`（官方要求非 VR 不要解压 `openvr_api.dll` / `openxr_loader.dll`）。
+- **SF6 使用 nightly 单体包**：stable `1.5.9.1` 停在 2025-03，SF6 2026-05 的 Ingrid 更新后 stable 会注入失败，必须用 `REFramework-nightly` 的 `REFramework.zip`。其它游戏仍用 stable 分游戏资产。
+- 安装后自动把游戏目录 `re2_fw_config.txt` 的 `LooseFileLoader_Enabled` 设为 `true`；`natives` 类 mod 必须开启并**重启游戏**才生效。
 - 不做全游戏共享：每个游戏有自己的版本记录。
-- FirstNatives 是可选旧插件，安装到 `reframework/plugins/FirstNatives.dll`；REFramework 1.5.5+ 可优先使用自带的 LooseFileLoader。
+- FirstNatives 是可选旧插件，安装到 `reframework/plugins/FirstNatives.dll`；SF6 与新版本 REFramework 优先使用自带的 LooseFileLoader。
 - 非光追版 RE2/RE3/RE7 需要对应 TDB 资产时，目前请手动下载对应 zip。
 
 ## 支持的游戏
 
 内置预设：`sf6`、`tekken8`、`re2`、`re3`、`re4`、`re8`、`re9`。
 
-REFramework stable 资产映射：`SF6`、`RE2`、`RE3`、`RE4`、`RE7`、`RE8`、`DMC5`、`MHRISE`、`DD2`、`MHWILDS`。没有 stable 映射的游戏会显示提示，不会假装安装成功。
+REFramework 资产：SF6 用 nightly 单体包；`RE2`、`RE3`、`RE4`、`RE7`、`RE8`、`DMC5`、`MHRISE`、`DD2`、`MHWILDS` 用 stable 分游戏包。没有可用资产映射的游戏会显示提示，不会假装安装成功。
 
 ## 第三方
 

@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 225 个用例应通过，耗时约 3 秒。
+全部 229 个用例应通过，耗时约 3 秒。
 
 ## 覆盖范围
 
@@ -24,6 +24,7 @@ dotnet test
 | 并发与进度 | `ActivityAndLockTests`：同一数据根二次加锁被拒、不同根互不影响、持锁时写命令退出 3 而只读命令仍可用、部署/导入/卸载的进度事件与 stderr 输出 |
 | 执行 | `DeployTests`：**部署→卸载后目录树哈希逐字节复原**、覆盖后还原、幂等部署、第三方改动保护、崩溃回滚、哈希单调性 |
 | CLI | `CliTests`：端到端流程、预设注册与覆盖、`--all` 跳过不适配的 mod、`version` 输出、`--post-update-cleanup` 无需命令即可执行、阻塞返回 3、未知命令返回 2、`--dry-run` 不落盘 |
+| 前置组件 | `PrerequisiteTests`：stable 资产映射、SF6 走 nightly 且只解压 `dinput8.dll`、`re2_fw_config.txt` 合并开启 `LooseFileLoader_Enabled` 且保留其它键 |
 
 ## 性能基线（本机测量）
 
@@ -45,6 +46,13 @@ dotnet test
 1. 用 `v0.1.0` 的 selfcontained 包解压，`rrm update` 升级到 `v0.1.1`；
 2. 确认自动重启后 `rrm version` 已是新版本、目录里没有残留 `.old-*`；
 3. 被墙/企业网环境可用 `RRM_UPDATE_API` 指向镜像，或手动替换 `rrm.exe`。
+
+**SF6 前置与松散加载**：nightly 下载链路已用 stub HTTP 单测覆盖；本机已用 `curl` 完整下载 `nightly-01467` 的 `REFramework.zip` 并确认包内只有 `dinput8.dll`（22.4MB）与 `reframework_revision.txt`，与应用只取 `dinput8.dll` 的逻辑一致。请在正常网络下用 SF6 实机确认：
+
+1. mod 库点「为本游戏安装」成功后，游戏根目录出现 `dinput8.dll`；
+2. `re2_fw_config.txt` 里 `LooseFileLoader_Enabled=true`；
+3. 启动游戏按 `Insert` 能看到 REFramework 菜单，LooseFileLoader 显示已启用；
+4. 启用一个 `natives` 类 mod 后重启游戏，确认模型/贴图变化。
 
 **Nexus 下载**：真实下载需要你的 API key（且 Premium/免费行为不同），本机只用匿名搜索验证了接口形状，下载/导入/启用链路是 stub 单测覆盖。请用真实 key 跑一次 `rrm nexus install <game> <modId>`，确认：
 

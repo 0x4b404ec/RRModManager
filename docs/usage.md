@@ -54,7 +54,7 @@ rrm game add sf6 --dir "D:\Steam\steamapps\common\Street Fighter 6" --preset sf6
 
 | 预设 | 部署模式 | 受管路径 | 备注 |
 |---|---|---|---|
-| `sf6` | pak | `natives`, `reframework`, `*.pak` | pak 放游戏根目录；不自动改写 patch 序号 |
+| `sf6` | pak | `natives`, `reframework`, `*.pak` | pak 放游戏根目录；`natives` 类 mod 需要 REFramework nightly，并在 `re2_fw_config.txt` 开启 `LooseFileLoader_Enabled` |
 | `tekken8` | pak | `Polaris/Content/Paks/Mods`, `.../~mods` | `.pak/.ucas/.utoc` 需同目录 |
 | `re2` `re3` `re4` `re8` | loose | `natives`, `reframework`, `dinput8.dll` | 需要 REFramework |
 | `re9` | pak | `pak_mods`, `reframework` | 2024+ 引擎封了 `natives` |

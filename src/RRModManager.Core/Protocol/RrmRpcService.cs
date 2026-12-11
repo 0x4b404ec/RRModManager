@@ -65,22 +65,34 @@ public sealed class RrmRpcService
             }),
         });
 
-        dispatcher.On("games.list", _ => session.Games.List().Select(game => new
+        dispatcher.On("games.list", _ => session.Games.List().Select(game =>
         {
-            game.Key,
-            game.DisplayName,
-            game.GameDirectory,
-            game.Mode,
-            game.ManagedPaths,
-            game.PresetId,
-            game.RequiresReframework,
-            game.NexusDomain,
-            game.SteamAppId,
-            DirectoryMissing = !Io.Fs.DirectoryExists(game.GameDirectory),
-            ReframeworkSupported = PrerequisiteService.AssetFor(game) is not null,
-            ReframeworkMissing = PrerequisiteService.AssetFor(game) is not null &&
-                                 !Io.Fs.FileExists(Path.Combine(game.GameDirectory, "dinput8.dll")) &&
-                                 !Io.Fs.DirectoryExists(Path.Combine(game.GameDirectory, "reframework")),
+            var supported = PrerequisiteService.AssetFor(game) is not null;
+            var installed = PrerequisiteService.IsReframeworkInstalled(game.GameDirectory);
+            return new
+            {
+                game.Key,
+                game.DisplayName,
+                game.GameDirectory,
+                game.Mode,
+                game.ManagedPaths,
+                game.PresetId,
+                game.RequiresReframework,
+                game.NexusDomain,
+                game.SteamAppId,
+                DirectoryMissing = !Io.Fs.DirectoryExists(game.GameDirectory),
+                ReframeworkSupported = supported,
+                ReframeworkMissing = supported && !installed,
+                // 已装 REF 但松散加载关闭：natives 类 mod 会"看起来启用了但不生效"。
+                LooseFileLoaderDisabled = supported && installed &&
+                                          !PrerequisiteService.IsLooseFileLoaderEnabled(game.GameDirectory),
+                // SF6 需要 nightly；旧版 stable 或手动安装（无 state）都提示更新一次。
+                ReframeworkChannelStale = supported &&
+                                          installed &&
+                                          PrerequisiteService.UsesNightlyChannel(game) &&
+                                          !PrerequisiteService.IsNightlyVersion(
+                                              prerequisites.InstalledVersionLabel(game.Key)),
+            };
         }));
 
         dispatcher.On("prereq.status", parameters =>
@@ -109,6 +121,12 @@ public sealed class RrmRpcService
         {
             var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
             return prerequisites.InstallFirstNativesAsync(game, Progress).GetAwaiter().GetResult();
+        });
+
+        dispatcher.On("prereq.enableLoose", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            return prerequisites.EnableLooseFileLoaderAsync(game).GetAwaiter().GetResult();
         });
 
         dispatcher.On("games.presets", _ =>

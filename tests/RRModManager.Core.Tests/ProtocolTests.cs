@@ -2,6 +2,7 @@ using System.Text.Json;
 using RRModManager.Core.Activities;
 using RRModManager.Core.Games;
 using RRModManager.Core.Nexus;
+using RRModManager.Core.Prerequisites;
 using RRModManager.Core.Protocol;
 
 namespace RRModManager.Core.Tests;
@@ -207,6 +208,40 @@ public class RrmRpcServiceTests
 
         Assert.True(game.GetProperty("reframeworkSupported").GetBoolean());
         Assert.True(game.GetProperty("reframeworkMissing").GetBoolean());
+    }
+
+    [Fact]
+    public void GamesListFlagsSf6StaleChannelAndLooseLoaderOff()
+    {
+        using var env = new TestEnv();
+        env.Session.RegisterGame(
+            "sf6",
+            env.GameDirectory,
+            "Street Fighter 6",
+            DeploymentMode.PakMods,
+            ["natives", "*.pak"],
+            presetId: "sf6");
+        File.WriteAllText(Path.Combine(env.GameDirectory, "dinput8.dll"), "dll");
+
+        using var document = Call(Create(env), "games.list");
+        var game = document.RootElement.GetProperty("result")[0];
+
+        Assert.False(game.GetProperty("reframeworkMissing").GetBoolean());
+        Assert.True(game.GetProperty("looseFileLoaderDisabled").GetBoolean());
+        Assert.True(game.GetProperty("reframeworkChannelStale").GetBoolean());
+
+        PrerequisiteService.SetLooseFileLoaderEnabled(env.GameDirectory, enabled: true);
+        var stateDirectory = Path.Combine(env.DataRoot, "prerequisites", "sf6");
+        Directory.CreateDirectory(stateDirectory);
+        File.WriteAllText(
+            Path.Combine(stateDirectory, "state.json"),
+            """{"reframeworkVersion":"Nightly 01467"}""");
+
+        using var updated = Call(Create(env), "games.list");
+        var updatedGame = updated.RootElement.GetProperty("result")[0];
+
+        Assert.False(updatedGame.GetProperty("looseFileLoaderDisabled").GetBoolean());
+        Assert.False(updatedGame.GetProperty("reframeworkChannelStale").GetBoolean());
     }
 
     [Fact]

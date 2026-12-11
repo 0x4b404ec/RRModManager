@@ -317,6 +317,9 @@ function onDragStrip(event: MouseEvent) {
                 :key="context"
                 :game-key="context"
                 :reframework-missing="currentGame?.reframeworkMissing === true"
+                :reframework-channel-stale="currentGame?.reframeworkChannelStale === true"
+                :loose-file-loader-disabled="currentGame?.looseFileLoaderDisabled === true"
+                :game-directory="currentGame?.gameDirectory"
               />
               <StatusView v-else :key="context" :game-key="context" />
             </template>

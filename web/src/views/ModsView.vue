@@ -21,7 +21,13 @@ import { runJob, type JobProgress } from '../jobs'
 import type { FluffyCandidate, ModUpdateInfo, StagedMod } from '../types'
 import Progress from '../components/ui/Progress.vue'
 
-const props = defineProps<{ gameKey: string | null; reframeworkMissing?: boolean }>()
+const props = defineProps<{
+  gameKey: string | null
+  reframeworkMissing?: boolean
+  reframeworkChannelStale?: boolean
+  looseFileLoaderDisabled?: boolean
+  gameDirectory?: string
+}>()
 
 const reframeworkDownloadUrl = 'https://github.com/praydog/REFramework/releases/latest'
 
@@ -762,6 +768,20 @@ async function installReframework() {
   }
 }
 
+/** natives 类 mod 需要 REFramework 的松散文件加载；开启后要重启游戏才生效。 */
+async function enableLooseFileLoader() {
+  if (!props.gameKey) return
+  error.value = null
+  try {
+    await rpc.call('prereq.enableLoose', { gameKey: props.gameKey })
+    updateSummary.value = '已开启松散文件加载，重启游戏后生效'
+    notifyChanged()
+    await load()
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
 async function launchGame() {
   if (!props.gameKey) return
   error.value = null
@@ -1096,6 +1116,40 @@ const progressFraction = computed(() => {
         <span class="mx-1 text-muted-foreground">/</span>
         <button class="font-medium underline underline-offset-2 hover:no-underline" @click="downloadReframework">
           打开下载页
+        </button>
+        <div v-if="gameDirectory" class="mt-0.5 break-all text-[11px] text-muted-foreground">
+          检查路径：{{ gameDirectory }}
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-else-if="reframeworkChannelStale"
+      class="flex shrink-0 items-start gap-2 border-b border-warning/40 bg-warning/10 px-6 py-2 text-xs text-warning"
+    >
+      <AlertTriangle class="mt-0.5 size-4 shrink-0" />
+      <div class="min-w-0 flex-1">
+        <span class="font-medium">REFramework 版本不适用于当前游戏</span>
+        —— SF6 需要 nightly 构建；stable 1.5.9.1 已无法注入当前版本。
+        <button class="ml-1 font-medium underline underline-offset-2 hover:no-underline" @click="installReframework">
+          更新到 nightly
+        </button>
+      </div>
+    </div>
+
+    <div
+      v-else-if="looseFileLoaderDisabled"
+      class="flex shrink-0 items-start gap-2 border-b border-warning/40 bg-warning/10 px-6 py-2 text-xs text-warning"
+    >
+      <AlertTriangle class="mt-0.5 size-4 shrink-0" />
+      <div class="min-w-0 flex-1">
+        <span class="font-medium">松散文件加载未开启</span>
+        —— REFramework 已安装，但 <code>natives</code> 类 mod 需要开启 LooseFileLoader 才会被读取。
+        <button
+          class="ml-1 font-medium underline underline-offset-2 hover:no-underline"
+          @click="enableLooseFileLoader"
+        >
+          开启（先关闭游戏，再重新启动）
         </button>
       </div>
     </div>

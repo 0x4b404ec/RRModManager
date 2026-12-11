@@ -13,6 +13,8 @@ export interface GameDefinition {
   steamAppId?: string | null
   directoryMissing?: boolean
   reframeworkMissing?: boolean
+  looseFileLoaderDisabled?: boolean
+  reframeworkChannelStale?: boolean
 }
 
 export interface StagedFile {
@@ -109,6 +111,7 @@ export interface PrerequisiteStatus {
   firstNativesInstalled: boolean
   firstNativesDownloadedAt?: string | null
   error?: string | null
+  looseFileLoaderEnabled: boolean
 }
 
 export interface AppInfo {

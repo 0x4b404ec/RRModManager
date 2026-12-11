@@ -94,11 +94,27 @@ async function installPrerequisite(gameKey: string, component: 'reframework' | '
       prereqProgress.value = `${progress.stage}${counter}${progress.message ? ` · ${progress.message}` : ''}`
     })
     await loadPrerequisites()
+    // 安装会改变 games.list 的 REFramework/松散加载状态，通知外层刷新左栏与 mod 库提示。
+    window.dispatchEvent(new CustomEvent('rrm:changed'))
   } catch (caught) {
     prereqMessage.value = caught instanceof Error ? caught.message : String(caught)
   } finally {
     prereqBusy.value = null
     prereqProgress.value = null
+  }
+}
+
+async function enableLooseLoader(gameKey: string) {
+  prereqBusy.value = `${gameKey}:loose`
+  prereqMessage.value = null
+  try {
+    await rpc.call('prereq.enableLoose', { gameKey })
+    await loadPrerequisites()
+    window.dispatchEvent(new CustomEvent('rrm:changed'))
+  } catch (caught) {
+    prereqMessage.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    prereqBusy.value = null
   }
 }
 
@@ -346,12 +362,23 @@ async function togglePinned(preset: PresetInfo) {
                       · 最新 {{ item.latestVersion }}
                     </template>
                     <template v-if="item.updateAvailable"> · 可更新</template>
+                    <template v-if="item.installed">
+                      · 松散加载 {{ item.looseFileLoaderEnabled ? '已开启' : '未开启' }}
+                    </template>
                   </template>
                   <span class="mx-1">·</span>
                   FirstNatives {{ item.firstNativesInstalled ? '已安装' : '未安装' }}
                 </div>
               </div>
               <div class="ml-auto flex shrink-0 items-center gap-1.5">
+                <button
+                  v-if="item.installed && !item.looseFileLoaderEnabled"
+                  class="rounded border border-warning/50 px-2 py-1 text-[11px] text-warning hover:bg-warning/10 disabled:opacity-40"
+                  :disabled="prereqBusy !== null"
+                  @click="enableLooseLoader(item.gameKey)"
+                >
+                  {{ prereqBusy === `${item.gameKey}:loose` ? '开启中…' : '开启松散加载' }}
+                </button>
                 <button
                   class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
                   :disabled="!item.supported || prereqBusy !== null"
