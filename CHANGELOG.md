@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.5.2
+
+- SF6 改用 REFramework nightly 单体 `REFramework.zip`：stable 1.5.9.1 停在 2025-03，SF6 2026-05 的 Ingrid 更新后 stable 会注入失败，必须用 nightly。其它游戏仍用 stable 分游戏资产。
+- 安装 REFramework 后自动开启 `re2_fw_config.txt` 的 `LooseFileLoader_Enabled=true`；`natives` 类 mod 必须开启并重启游戏才生效。
+- mod 库新增「松散文件加载未开启」提示与一键开启；设置页前置组件显示松散加载状态。
+- SF6 检测到旧 stable 或手动安装（无版本记录）时，提示「版本不适用于当前游戏」并可直接更新到 nightly。
+- REFramework 安装状态改为只认 `dinput8.dll`，避免只有 `reframework/` 目录时误判已安装；mod 库提示条显示程序实际检查的游戏路径。
+- 新增 `prereq.enableLoose` RPC。
+
 ## 0.5.1
 
 - 启动与首页优化：`app.info / games.list / games.presets / ui.settings` 并行请求，首页不再重复请求 `games.list`；游戏图标与下载状态移到首屏之后加载，启动页只等必要数据。
