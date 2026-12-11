@@ -112,6 +112,7 @@ export interface PrerequisiteStatus {
   firstNativesDownloadedAt?: string | null
   error?: string | null
   looseFileLoaderEnabled: boolean
+  gameRunning: boolean
 }
 
 export interface AppInfo {

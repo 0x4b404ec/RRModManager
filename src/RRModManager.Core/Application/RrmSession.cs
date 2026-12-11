@@ -853,6 +853,24 @@ public sealed class RrmSession
         return mod;
     }
 
+    /// <summary>
+    /// 启用/禁用 mod 的唯一入口：GUI、CLI 与 Nexus 自动启用都走这里，
+    /// 保证游戏运行中不会改启用集合（随后自动部署会写游戏目录）。
+    /// </summary>
+    public bool SetModEnabled(string gameKey, string modId, bool enabled)
+    {
+        var game = Games.GetRequired(gameKey);
+        GameProcessGuard.EnsureNotRunning(game);
+
+        if (enabled)
+        {
+            Selections.Enable(gameKey, modId);
+            return true;
+        }
+
+        return Selections.Disable(gameKey, modId);
+    }
+
     public DeployPlan Plan(string gameKey, bool allowOverwrite = false)
     {
         var game = Games.GetRequired(gameKey);
@@ -871,6 +889,7 @@ public sealed class RrmSession
         IProgress<OperationProgress>? progress = null)
     {
         var game = Games.GetRequired(gameKey);
+        GameProcessGuard.EnsureNotRunning(game);
         var plan = Plan(gameKey, allowOverwrite);
 
         if (plan.HasBlockers)
@@ -890,6 +909,7 @@ public sealed class RrmSession
     public DeployResult Purge(string gameKey, IProgress<OperationProgress>? progress = null)
     {
         var game = Games.GetRequired(gameKey);
+        GameProcessGuard.EnsureNotRunning(game);
         var manifest = Manifests.Read(gameKey)
             ?? throw new NeedsAttentionException($"游戏 '{gameKey}' 没有部署记录，无需卸载");
 
@@ -903,6 +923,7 @@ public sealed class RrmSession
     public RecoverResult Recover(string gameKey)
     {
         var game = Games.GetRequired(gameKey);
+        GameProcessGuard.EnsureNotRunning(game);
         return Deployer.Recover(game);
     }
 

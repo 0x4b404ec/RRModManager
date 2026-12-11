@@ -1,5 +1,6 @@
 using RRModManager.Core.Activities;
 using RRModManager.Core.Archives;
+using RRModManager.Core.Games;
 using RRModManager.Core.Io;
 using RRModManager.Core.Library;
 
@@ -29,6 +30,12 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
         CancellationToken cancellationToken = default)
     {
         var game = session.Games.GetRequired(gameKey);
+        if (enable)
+        {
+            // 自动启用会立刻写游戏目录；先拦掉运行中的游戏，避免下载完才失败。
+            GameProcessGuard.EnsureNotRunning(game);
+        }
+
         var domain = game.NexusDomain;
         if (string.IsNullOrWhiteSpace(domain))
         {
@@ -97,7 +104,7 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
 
             if (enable)
             {
-                session.Selections.Enable(gameKey, annotated.Id);
+                session.SetModEnabled(gameKey, annotated.Id, enabled: true);
             }
 
             // 压缩包导入时已经收进 Games/<game>/Mods；临时下载文件在 finally 清理。

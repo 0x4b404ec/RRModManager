@@ -129,6 +129,12 @@ public sealed class RrmRpcService
             return prerequisites.EnableLooseFileLoaderAsync(game).GetAwaiter().GetResult();
         });
 
+        dispatcher.On("game.running", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            return new { running = GameProcessGuard.IsRunning(game) };
+        });
+
         dispatcher.On("games.presets", _ =>
         {
             var registered = session.Games.List()
@@ -344,14 +350,7 @@ public sealed class RrmRpcService
             var modId = session.ResolveModId(gameKey, RpcParams.RequireString(parameters, "modId"));
             var enabled = RpcParams.GetBool(parameters, "enabled") ?? true;
 
-            if (enabled)
-            {
-                session.Selections.Enable(gameKey, modId);
-            }
-            else
-            {
-                session.Selections.Disable(gameKey, modId);
-            }
+            session.SetModEnabled(gameKey, modId, enabled);
 
             return new { modId, enabled };
         });

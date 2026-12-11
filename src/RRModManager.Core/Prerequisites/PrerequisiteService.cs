@@ -20,7 +20,8 @@ public sealed record PrerequisiteStatus(
     bool FirstNativesInstalled,
     DateTimeOffset? FirstNativesDownloadedAt,
     string? Error,
-    bool LooseFileLoaderEnabled = false);
+    bool LooseFileLoaderEnabled = false,
+    bool GameRunning = false);
 
 public sealed class PrerequisiteState
 {
@@ -73,10 +74,12 @@ public sealed class PrerequisiteService
         {
             return new PrerequisiteStatus(
                 game.Key, false, game.RequiresReframework, null, null, false, null, false,
-                FirstNativesInstalled(game), FirstNativesDate(game), null);
+                FirstNativesInstalled(game), FirstNativesDate(game), null,
+                GameRunning: GameProcessGuard.IsRunning(game));
         }
 
         var state = LoadState(game.Key);
+        var gameRunning = GameProcessGuard.IsRunning(game);
         var installed = IsReframeworkInstalled(game.GameDirectory);
         string? latest = null;
         string? error = null;
@@ -116,7 +119,8 @@ public sealed class PrerequisiteService
             FirstNativesInstalled(game),
             FirstNativesDate(game),
             error,
-            installed && IsLooseFileLoaderEnabled(game.GameDirectory));
+            installed && IsLooseFileLoaderEnabled(game.GameDirectory),
+            GameRunning: gameRunning);
     }
 
     /// <summary>
@@ -211,6 +215,8 @@ public sealed class PrerequisiteService
         IProgress<OperationProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        GameProcessGuard.EnsureNotRunning(game);
+
         var source = SourceFor(game)
             ?? throw new UsageException("这个游戏没有可用的 REFramework 资产");
         var release = await GetLatestAsync(source, cancellationToken).ConfigureAwait(false);
@@ -284,6 +290,7 @@ public sealed class PrerequisiteService
         GameDefinition game,
         CancellationToken cancellationToken = default)
     {
+        GameProcessGuard.EnsureNotRunning(game);
         if (!IsReframeworkInstalled(game.GameDirectory))
         {
             throw new RrmException("游戏目录里没有 REFramework，先安装 REFramework");
@@ -298,6 +305,7 @@ public sealed class PrerequisiteService
         IProgress<OperationProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        GameProcessGuard.EnsureNotRunning(game);
         var store = StoreFor(game.Key);
         using var installLock = AcquireInstallLock(store);
         Fs.EnsureDirectory(store);

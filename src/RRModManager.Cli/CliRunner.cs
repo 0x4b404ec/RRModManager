@@ -356,7 +356,7 @@ public static class CliRunner
         {
             foreach (var result in results)
             {
-                session.Selections.Enable(gameKey, result.Mod.Id);
+                session.SetModEnabled(gameKey, result.Mod.Id, enabled: true);
             }
         }
 
@@ -438,6 +438,7 @@ public static class CliRunner
     private static int SetEnabled(RrmSession session, List<string> rest, ParsedArgs parsed, TextWriter stdout, bool enabled)
     {
         var gameKey = parsed.Require("game");
+        GameProcessGuard.EnsureNotRunning(session.Games.GetRequired(gameKey));
 
         if (parsed.Has("all"))
         {
@@ -449,7 +450,7 @@ public static class CliRunner
 
                 foreach (var mod in deployable)
                 {
-                    session.Selections.Enable(gameKey, mod.Id);
+                    session.SetModEnabled(gameKey, mod.Id, enabled: true);
                 }
 
                 stdout.WriteLine($"已启用 {deployable.Count} 个适配该游戏的 mod（按启用先后写入）");
@@ -472,12 +473,12 @@ public static class CliRunner
 
         if (enabled)
         {
-            session.Selections.Enable(gameKey, modId);
+            session.SetModEnabled(gameKey, modId, enabled: true);
             stdout.WriteLine($"已启用: {modId}");
         }
         else
         {
-            stdout.WriteLine(session.Selections.Disable(gameKey, modId)
+            stdout.WriteLine(session.SetModEnabled(gameKey, modId, enabled: false)
                 ? $"已禁用: {modId}"
                 : $"{modId} 本来就没有启用");
         }

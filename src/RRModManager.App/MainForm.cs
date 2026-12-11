@@ -47,6 +47,9 @@ internal sealed class MainForm : Form
     private readonly Dictionary<string, CancellationTokenSource> downloadTokens = [];
     private bool pumpingDownloads;
 
+    /// <summary>后台刷新"游戏是否运行"，UI 轮询只读缓存，不扫进程。</summary>
+    private System.Threading.Timer? gameProcessTimer;
+
     public MainForm(
         string dataRoot,
         bool selfTest,
@@ -1155,10 +1158,27 @@ internal sealed class MainForm : Form
         base.OnFormClosing(e);
     }
 
+    private void RefreshGameProcesses()
+    {
+        try
+        {
+            if (session is { } current)
+            {
+                GameProcessGuard.Refresh(current.Games.List());
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            // 进程枚举是尽力而为：失败时保留上一次快照，下一次 tick 再试。
+        }
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            gameProcessTimer?.Dispose();
+            gameProcessTimer = null;
             trayIcon?.Dispose();
             trayIcon = null;
         }
@@ -1318,6 +1338,11 @@ internal sealed class MainForm : Form
 
             var session = this.session = new RrmSession(dataRoot, gamesRoot);
             closeToTray = session.UiSettings.Get().CloseToTray;
+            gameProcessTimer = new System.Threading.Timer(
+                _ => RefreshGameProcesses(),
+                null,
+                dueTime: TimeSpan.FromSeconds(1),
+                period: TimeSpan.FromSeconds(3));
             SetupTray();
             FluffyScanner.CleanTemp(session.DataRoot);
             PromptMissingGameDirectories(session);

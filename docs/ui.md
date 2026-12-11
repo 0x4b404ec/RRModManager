@@ -52,7 +52,8 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 | `prereq.enableLoose` `{gameKey}` | 已装 REFramework 时，把 `re2_fw_config.txt` 的 `LooseFileLoader_Enabled` 设为 true |
 | `prereq.installFirstNatives` `{gameKey}` | 下载并安装可选 FirstNatives 插件 |
 | `games.setDirectory` `{gameKey, directory}` | 目录被移动/换盘后更新游戏路径 |
-| `mods.enable` `{gameKey, modId, enabled}` | 开关启用/禁用（界面随后自动 `deploy.run`） |
+| `game.running` `{gameKey}` | 只读查询游戏进程是否运行（宿主后台刷新快照，页面轮询） |
+| `mods.enable` `{gameKey, modId, enabled}` | 开关启用/禁用（界面随后自动 `deploy.run`）；游戏运行中拒绝 |
 | `mods.rename` `{gameKey, modId, name}` | 改 mod 显示名（只改 meta） |
 | `mods.delete` `{gameKey, modId}` | 从该游戏 mod 库删除（仍启用时拒绝） |
 | `mods.preview` `{gameKey, modId}` | 取 mod 预览图（data URL） |
@@ -158,6 +159,7 @@ RRModManager.exe --self-test-update --root <目录>
 - 计划前会自动清掉 selection 里 mod 库已不存在的 mod id（`missing-mod`），避免删过 mod 后永远卡住部署。
 - 非 `basic` 模式下，图片文件（`1.jpg`/预览图）不参与部署，旧 staging 里的图片也不会再触发 `out-of-scope`。
 - 开关即应用；「卸载」按 manifest 还原并清空该游戏的部署与启用集合。重新启用/选择选项时自动重新部署。
+- **游戏运行中禁止写游戏目录**：按进程可执行文件路径是否落在游戏目录判断运行状态；运行中 mod 开关、卸载、合集应用全部置灰，后端 `mods.enable` / `deploy` / `purge` / `recover` 与前置安装也会再次拒绝（CLI 退出码 3）。宿主每 3 秒后台刷新，页面每 2 秒轮询只读缓存。
 - 卸载或停用最后一个 mod 后，会从被删文件所在目录向上清理空目录（停在游戏根目录）；manifest 清空时还会清理受管路径下遗留的空目录，启动时也会做一次。
 - 右键 mod 行可删除 mod 库里的 mod；仍被任何游戏启用时会拒绝，先停用再删。合集行右键始终有「打开资源网页」：有 Nexus 来源开原页，没有则按合集名在 Nexus 搜索。
 

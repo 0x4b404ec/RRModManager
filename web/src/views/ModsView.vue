@@ -38,6 +38,8 @@ const error = ref<string | null>(null)
 const filter = ref('')
 const importMenuOpen = ref(false)
 const job = ref<(JobProgress & { label: string }) | null>(null)
+const gameRunning = ref(false)
+let gameRunningTimer: number | null = null
 
 /** 双击标题进入重命名：只改显示名，不重新部署。 */
 const editingId = ref<string | null>(null)
@@ -1011,11 +1013,27 @@ function isTyping(target: EventTarget | null) {
   )
 }
 
+async function refreshGameRunning() {
+  if (!props.gameKey) {
+    gameRunning.value = false
+    return
+  }
+
+  try {
+    const result = await rpc.call<{ running: boolean }>('game.running', { gameKey: props.gameKey })
+    gameRunning.value = result.running
+  } catch {
+    // 检测失败不阻塞 mod 操作；真正的写入口仍会在后端强制复查。
+  }
+}
+
 onMounted(() => {
   window.addEventListener('click', closeMenu)
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('scroll', closeMenu, true)
   window.addEventListener('rrm:drop', onFilesDropped)
+  void refreshGameRunning()
+  gameRunningTimer = window.setInterval(refreshGameRunning, 2000)
 })
 
 onBeforeUnmount(() => {
@@ -1023,6 +1041,10 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('scroll', closeMenu, true)
   window.removeEventListener('rrm:drop', onFilesDropped)
+  if (gameRunningTimer !== null) {
+    window.clearInterval(gameRunningTimer)
+    gameRunningTimer = null
+  }
 })
 
 const progressText = computed(() => {
@@ -1084,7 +1106,7 @@ const progressFraction = computed(() => {
           <RefreshCw class="size-3.5" :class="checkingUpdates ? 'animate-spin' : ''" />
           {{ checkingUpdates ? '检查中…' : '检查更新' }}
         </button>
-        <button class="toolbar-button" :disabled="!gameKey" @click="purge">
+        <button class="toolbar-button" :disabled="!gameKey || gameRunning" @click="purge">
           <RotateCcw class="size-3.5" /> 卸载
         </button>
         <button class="toolbar-button" :disabled="!gameKey" @click="load(true)">
@@ -1097,6 +1119,17 @@ const progressFraction = computed(() => {
     </header>
 
     <div
+      v-if="gameRunning"
+      class="flex shrink-0 items-start gap-2 border-b border-primary/40 bg-primary/10 px-6 py-2 text-xs text-primary"
+    >
+      <AlertTriangle class="mt-0.5 size-4 shrink-0" />
+      <div class="min-w-0 flex-1">
+        <span class="font-medium">游戏正在运行</span>
+        —— 请先关闭游戏，再启用/禁用 mod、部署或卸载，避免写入被游戏占用或状态不一致。
+      </div>
+    </div>
+
+    <div
       v-if="reframeworkMissing"
       class="flex shrink-0 items-start gap-2 border-b border-warning/40 bg-warning/10 px-6 py-2 text-xs text-warning"
     >
@@ -1106,7 +1139,7 @@ const progressFraction = computed(() => {
         —— 它是许多 mod 的<strong>必要前置</strong>，未安装时游戏不会加载松散文件或 pak_mods。
         <button
           class="ml-1 font-medium underline underline-offset-2 hover:no-underline disabled:opacity-40"
-          :disabled="!!job"
+          :disabled="!!job || gameRunning"
           @click="installReframework"
         >
           为本游戏安装
@@ -1131,7 +1164,7 @@ const progressFraction = computed(() => {
         —— SF6 需要 nightly 构建；stable 1.5.9.1 已无法注入当前版本。
         <button
           class="ml-1 font-medium underline underline-offset-2 hover:no-underline disabled:opacity-40"
-          :disabled="!!job"
+          :disabled="!!job || gameRunning"
           @click="installReframework"
         >
           更新到 nightly
@@ -1148,7 +1181,8 @@ const progressFraction = computed(() => {
         <span class="font-medium">松散文件加载未开启</span>
         —— REFramework 已安装，但 <code>natives</code> 类 mod 需要开启 LooseFileLoader 才会被读取。
         <button
-          class="ml-1 font-medium underline underline-offset-2 hover:no-underline"
+          class="ml-1 font-medium underline underline-offset-2 hover:no-underline disabled:opacity-40"
+          :disabled="gameRunning"
           @click="enableLooseFileLoader"
         >
           开启（先关闭游戏，再重新启动）
@@ -1228,7 +1262,7 @@ const progressFraction = computed(() => {
                 type="button"
                 role="switch"
                 :aria-checked="rowEnabled(row) ? 'true' : 'false'"
-                :disabled="job !== null"
+                :disabled="job !== null || gameRunning"
                 class="relative inline-flex h-5 w-9 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                 :class="rowEnabled(row) ? 'bg-primary' : 'bg-border'"
                 :title="row.kind === 'bundle'
@@ -1388,6 +1422,7 @@ const progressFraction = computed(() => {
                 :type="row.depth > 0 ? 'radio' : 'checkbox'"
                 :name="row.depth > 0 ? `bundle-group-${row.mod.addonFor ?? row.depth}` : undefined"
                 :checked="bundlePicker.selected.includes(row.mod.id)"
+                :disabled="gameRunning"
                 @click.stop
                 @change="row.depth > 0 ? selectBundleChild(row.mod) : toggleBundleMember(row.mod.id)"
               />
@@ -1444,9 +1479,11 @@ const progressFraction = computed(() => {
         <div class="flex items-center justify-between border-t border-border px-5 py-3">
           <span class="text-[11px] text-muted-foreground">已选 {{ bundlePicker.selected.length }} 个</span>
           <div class="flex items-center gap-2">
-            <button class="toolbar-button" @click="disableBundle">全部停用</button>
+            <button class="toolbar-button" :disabled="gameRunning" @click="disableBundle">全部停用</button>
             <button class="toolbar-button" @click="bundlePicker = null">取消</button>
-            <button class="toolbar-button primary" @click="confirmBundleSelection">应用选择</button>
+            <button class="toolbar-button primary" :disabled="gameRunning" @click="confirmBundleSelection">
+              应用选择
+            </button>
           </div>
         </div>
       </div>

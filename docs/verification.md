@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 233 个用例应通过，耗时约 3 秒。
+全部 241 个用例应通过，耗时约 3 秒。
 
 ## 覆盖范围
 
@@ -25,6 +25,7 @@ dotnet test
 | 执行 | `DeployTests`：**部署→卸载后目录树哈希逐字节复原**、覆盖后还原、幂等部署、第三方改动保护、崩溃回滚、哈希单调性 |
 | CLI | `CliTests`：端到端流程、预设注册与覆盖、`--all` 跳过不适配的 mod、`version` 输出、`--post-update-cleanup` 无需命令即可执行、阻塞返回 3、未知命令返回 2、`--dry-run` 不落盘 |
 | 前置组件 | `PrerequisiteTests`：stable 资产映射、SF6 走 nightly 且只解压 `dinput8.dll`、`re2_fw_config.txt` 合并开启 `LooseFileLoader_Enabled` 且保留其它键、半包自动重下、安装锁占用时快速失败 |
+| 进程保护 | `GameProcessGuardTests`：进程路径必须在游戏目录内、旧快照必须重新检查、游戏运行中拒绝 `mods.enable` 与 `deploy` |
 
 ## 性能基线（本机测量）
 
@@ -53,6 +54,12 @@ dotnet test
 2. `re2_fw_config.txt` 里 `LooseFileLoader_Enabled=true`；
 3. 启动游戏按 `Insert` 能看到 REFramework 菜单，LooseFileLoader 显示已启用；
 4. 启用一个 `natives` 类 mod 后重启游戏，确认模型/贴图变化。
+
+**游戏运行中保护**：单测覆盖进程路径匹配与 `mods.enable`/`deploy` 拒绝；真机需确认：
+
+1. 启动游戏后进入 mod 库，顶部出现「游戏正在运行」，开关/卸载/合集应用置灰；
+2. 关闭游戏后 2–3 秒内提示消失、开关恢复；
+3. 游戏运行中执行 `rrm enable <mod> --game <key>` 返回退出码 3，而不是改启用集合。
 
 **自更新进度与并发安装**：进度事件由单测覆盖（下载/解包/替换），界面需在真实网络下走一次 0.5.2 → 0.5.3：
 

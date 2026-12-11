@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   Settings,
   FolderTree,
@@ -49,6 +49,7 @@ const prerequisites = ref<PrerequisiteStatus[]>([])
 const prereqBusy = ref<string | null>(null)
 const prereqProgress = ref<JobProgress | null>(null)
 const prereqMessage = ref<string | null>(null)
+let prereqRefreshTimer: number | null = null
 
 const prereqPercent = computed(() => {
   const job = prereqProgress.value
@@ -75,6 +76,15 @@ onMounted(async () => {
   }
 
   await loadPrerequisites()
+  // 游戏可能在使用设置页时启动/退出；定期刷新状态，避免按钮状态过期。
+  prereqRefreshTimer = window.setInterval(loadPrerequisites, 5000)
+})
+
+onBeforeUnmount(() => {
+  if (prereqRefreshTimer !== null) {
+    window.clearInterval(prereqRefreshTimer)
+    prereqRefreshTimer = null
+  }
 })
 
 async function loadPrerequisites() {
@@ -389,27 +399,31 @@ async function togglePinned(preset: PresetInfo) {
                   </template>
                   <span class="mx-1">·</span>
                   FirstNatives {{ item.firstNativesInstalled ? '已安装' : '未安装' }}
+                  <template v-if="item.gameRunning">
+                    <span class="mx-1">·</span>
+                    <span class="text-primary">游戏运行中</span>
+                  </template>
                 </div>
               </div>
               <div class="ml-auto flex shrink-0 items-center gap-1.5">
                 <button
                   v-if="item.installed && !item.looseFileLoaderEnabled"
                   class="rounded border border-warning/50 px-2 py-1 text-[11px] text-warning hover:bg-warning/10 disabled:opacity-40"
-                  :disabled="prereqBusy !== null"
+                  :disabled="prereqBusy !== null || item.gameRunning"
                   @click="enableLooseLoader(item.gameKey)"
                 >
                   {{ prereqBusy === `${item.gameKey}:loose` ? '开启中…' : '开启松散加载' }}
                 </button>
                 <button
                   class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
-                  :disabled="!item.supported || prereqBusy !== null"
+                  :disabled="!item.supported || prereqBusy !== null || item.gameRunning"
                   @click="installPrerequisite(item.gameKey, 'reframework')"
                 >
                   {{ prereqBusy === `${item.gameKey}:reframework` ? '安装中…' : item.updateAvailable ? '更新' : '安装' }}
                 </button>
                 <button
                   class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
-                  :disabled="prereqBusy !== null"
+                  :disabled="prereqBusy !== null || item.gameRunning"
                   @click="installPrerequisite(item.gameKey, 'firstnatives')"
                 >
                   {{ prereqBusy === `${item.gameKey}:firstnatives` ? '安装中…' : 'FirstNatives' }}
