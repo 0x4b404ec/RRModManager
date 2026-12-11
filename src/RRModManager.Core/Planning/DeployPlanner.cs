@@ -29,7 +29,9 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
         string SourceFullPath,
         string TargetFullPath,
         string Sha256,
-        long Size);
+        long Size,
+        string? PackagePath,
+        string? PackageEntry);
 
     public DeployPlan Build(IReadOnlyList<string> enabledModIds, Manifest? manifest, bool allowOverwrite)
     {
@@ -130,12 +132,30 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                     library.FilesDirectory(mod.Id),
                     file.Path.Replace('/', Path.DirectorySeparatorChar));
 
-                if (!Fs.FileExists(source))
+                if (mod.PackagePath is { Length: > 0 } packagePath)
+                {
+                    // 懒加载包：包文件必须还在；部署时直接从包读 entry。
+                    source = packagePath;
+                    if (!Fs.FileExists(packagePath))
+                    {
+                        problems.Add(new PlanProblem(
+                            PlanProblemKind.MissingSource,
+                            file.Path,
+                            mod.Id,
+                            $"来源压缩包不存在，请重新导入: {packagePath}"));
+                        continue;
+                    }
+                }
+                else if (!Fs.FileExists(source))
                 {
                     problems.Add(new PlanProblem(
                         PlanProblemKind.MissingSource, file.Path, mod.Id, "staging 库里的文件丢失，请重新导入该 mod"));
                     continue;
                 }
+
+                var packageEntry = mod.PackagePath is { Length: > 0 }
+                    ? PackageSource.CombineEntry(mod.PackageRoot, file.Path)
+                    : null;
 
                 var key = PathNormalizer.ToKey(targetRelative);
                 if (desired.TryGetValue(key, out var previous))
@@ -161,7 +181,16 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                     continue;
                 }
 
-                desired[key] = new DesiredFile(targetRelative, file.Path, mod.Id, source, target, file.Sha256, file.Size);
+                desired[key] = new DesiredFile(
+                    targetRelative,
+                    file.Path,
+                    mod.Id,
+                    source,
+                    target,
+                    file.Sha256,
+                    file.Size,
+                    mod.PackagePath,
+                    packageEntry);
             }
         }
 
@@ -240,7 +269,9 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                 file.Sha256,
                 file.Size,
                 exists ? ChangeKind.Update : ChangeKind.New,
-                diskSha));
+                diskSha,
+                file.PackagePath,
+                file.PackageEntry));
 
             nextEntries[key] = entry;
         }

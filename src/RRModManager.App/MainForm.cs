@@ -855,6 +855,24 @@ internal sealed class MainForm : Form
             .On("shell.openModFiles", parameters =>
             {
                 var modId = session.ResolveModId(RpcParams.RequireString(parameters, "modId"));
+                var mod = session.Library.Get(modId);
+
+                // 懒加载包没有 staging files 目录：直接定位到来源压缩包。
+                if (mod?.PackagePath is { Length: > 0 } package)
+                {
+                    if (Fs.DirectoryExists(package))
+                    {
+                        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{package}\"") { UseShellExecute = false });
+                        return null;
+                    }
+
+                    if (Fs.FileExists(package))
+                    {
+                        Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{package}\"") { UseShellExecute = false });
+                        return null;
+                    }
+                }
+
                 Reveal(session.Library.FilesDirectory(modId));
                 return null;
             })

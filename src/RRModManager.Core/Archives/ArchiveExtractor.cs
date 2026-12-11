@@ -81,16 +81,6 @@ public static class ArchiveExtractor
         }
     }
 
-    /// <summary>列出压缩包里的文件相对路径（不解包）。</summary>
-    public static IReadOnlyList<string> ListFileNames(string archivePath)
-    {
-        using var archive = ArchiveFactory.Open(archivePath, new ReaderOptions());
-        return archive.Entries
-            .Where(entry => !entry.IsDirectory && entry.Key is { Length: > 0 })
-            .Select(entry => entry.Key!.Replace('\\', '/'))
-            .ToList();
-    }
-
     public static ExtractOutcome Extract(string archivePath, string destinationDirectory)
     {
         Fs.EnsureDirectory(destinationDirectory);

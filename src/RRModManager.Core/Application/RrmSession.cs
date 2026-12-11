@@ -52,7 +52,7 @@ public sealed class RrmSession
         Library = new ModLibrary(DataRoot);
         Games = new GameRegistry(DataRoot);
         Importer = new ModImporter(DataRoot, Library);
-        Fluffy = new FluffyScanner(DataRoot);
+        Fluffy = new FluffyScanner();
         Manifests = new ManifestStore(DataRoot);
         Backups = new BackupStore(DataRoot);
         Journals = new JournalStore(DataRoot);
@@ -327,6 +327,18 @@ public sealed class RrmSession
         var isBundle = candidates.Count > 1;
         var bundleId = isBundle ? FluffyScanner.BundleKey(sourcePath) : null;
         var bundleName = isBundle ? FluffyScanner.BundleName(sourcePath) : null;
+        var packages = new Dictionary<string, PackageSource>(StringComparer.OrdinalIgnoreCase);
+
+        PackageSource GetPackage(string path)
+        {
+            if (!packages.TryGetValue(path, out var source))
+            {
+                source = new PackageSource(path);
+                packages[path] = source;
+            }
+
+            return source;
+        }
 
         try
         {
@@ -335,17 +347,20 @@ public sealed class RrmSession
                 progress?.Report(new OperationProgress(
                     "import", "fluffy", results.Count, candidates.Count, candidate.Name));
 
+                var packagePath = candidate.PackagePath;
+                var packageRoot = candidate.PackageRoot ?? string.Empty;
+
                 if (candidate.IsDummy)
                 {
                     // Dummymod 没有可部署文件，只作为二级列表的分组节点存在。
                     var dummyId = ModIdFactory.CreateFromText(
                         candidate.Name,
-                        Path.GetFullPath(sourcePath) + "|" + candidate.Key);
+                        (packagePath ?? Path.GetFullPath(sourcePath)) + "|" + candidate.Key);
                     var existing = Library.Get(dummyId);
                     var dummy = existing ?? new StagedMod
                     {
                         Id = dummyId,
-                        SourcePath = candidate.Directory,
+                        SourcePath = packagePath ?? candidate.Directory,
                         RootKind = RootKind.ModInfoDirectory,
                         RootPath = ".",
                         InstalledAt = DateTimeOffset.Now,
@@ -358,6 +373,8 @@ public sealed class RrmSession
                     dummy.Author = candidate.Author;
                     dummy.IsDummy = true;
                     dummy.AddonFor = candidate.AddonFor;
+                    dummy.PackagePath = packagePath;
+                    dummy.PackageRoot = packagePath is null ? null : packageRoot;
 
                     if (isBundle)
                     {
@@ -376,51 +393,122 @@ public sealed class RrmSession
                         dummy.PreviewFile = Library.SavePreview(dummy.Id, dummyPreview) ?? dummy.PreviewFile;
                     }
 
+                    if (packagePath is not null && candidate.PreviewEntry is { Length: > 0 } previewEntry)
+                    {
+                        dummy.PreviewFile = Library.SavePreviewBytes(
+                            dummy.Id,
+                            previewEntry,
+                            GetPackage(packagePath).ReadBytes(previewEntry)) ?? dummy.PreviewFile;
+                    }
+
                     Library.Save(dummy);
                     results.Add(new ImportResult(dummy, existing is not null));
                     continue;
                 }
 
-                // 候选目录根上就是 modinfo.ini，RootDetector 会返回 "."，名称/版本由 modinfo 提供。
+                if (packagePath is not null)
+                {
+                    // 压缩包懒加载：只记文件清单与哈希，部署时再从包里直接写到游戏目录。
+                    var id = ModIdFactory.CreateFromText(candidate.Name, packagePath + "|" + packageRoot);
+                    var existing = Library.Get(id);
+                    var mod = existing ?? new StagedMod
+                    {
+                        Id = id,
+                        SourcePath = packagePath,
+                        SourceHash = string.Empty,
+                        RootKind = RootKind.ModInfoDirectory,
+                        RootPath = ".",
+                        InstalledAt = DateTimeOffset.Now,
+                        Files = [],
+                        Warnings = [],
+                    };
+
+                    mod.Name = candidate.Name;
+                    mod.Version = candidate.Version;
+                    mod.Author = candidate.Author;
+                    mod.SourcePath = packagePath;
+                    mod.PackagePath = packagePath;
+                    mod.PackageRoot = packageRoot;
+                    mod.IsDummy = false;
+                    mod.AddonFor = candidate.AddonFor;
+                    mod.Files = [];
+
+                    var source = GetPackage(packagePath);
+                    foreach (var file in candidate.PackageFiles ?? [])
+                    {
+                        mod.Files.Add(new StagedFile
+                        {
+                            Path = file.Path,
+                            Size = file.Size,
+                            Sha256 = source.Sha256(PackageSource.CombineEntry(packageRoot, file.Path)),
+                        });
+                    }
+
+                    if (isBundle)
+                    {
+                        mod.BundleId = bundleId;
+                        mod.BundleName = bundleName;
+                        mod.VariantName = candidate.Name;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(candidate.Description))
+                    {
+                        mod.Description = candidate.Description;
+                    }
+
+                    if (candidate.PreviewEntry is { Length: > 0 } previewEntry)
+                    {
+                        mod.PreviewFile = Library.SavePreviewBytes(
+                            mod.Id,
+                            previewEntry,
+                            source.ReadBytes(previewEntry)) ?? mod.PreviewFile;
+                    }
+
+                    Library.Save(mod);
+                    results.Add(new ImportResult(mod, existing is not null));
+                    continue;
+                }
+
+                // 目录来源仍走原来的解包/复制导入。
                 var result = Importer.Import(
                     new ImportRequest(candidate.Directory),
                     protectedRoots,
                     game.ManagedPaths,
                     progress);
 
-                var mod = result.Mod;
+                var imported = result.Mod;
                 var changed = false;
 
-                mod.AddonFor = candidate.AddonFor;
-                mod.IsDummy = false;
+                imported.AddonFor = candidate.AddonFor;
+                imported.IsDummy = false;
 
                 if (isBundle)
                 {
-                    mod.BundleId = bundleId;
-                    mod.BundleName = bundleName;
-                    mod.VariantName = candidate.Name;
+                    imported.BundleId = bundleId;
+                    imported.BundleName = bundleName;
+                    imported.VariantName = candidate.Name;
                     changed = true;
                 }
 
                 if (!string.IsNullOrWhiteSpace(candidate.Description))
                 {
-                    mod.Description = candidate.Description;
+                    imported.Description = candidate.Description;
                     changed = true;
                 }
 
                 if (candidate.PreviewPath is { Length: > 0 } preview)
                 {
-                    var previewFile = Library.SavePreview(mod.Id, preview);
+                    var previewFile = Library.SavePreview(imported.Id, preview);
                     if (previewFile is not null)
                     {
-                        mod.PreviewFile = previewFile;
+                        imported.PreviewFile = previewFile;
                         changed = true;
                     }
                 }
 
-                if (changed || mod.AddonFor is not null)
+                if (changed || imported.AddonFor is not null)
                 {
-                    Library.Save(mod);
+                    Library.Save(imported);
                 }
 
                 results.Add(result);
@@ -428,7 +516,10 @@ public sealed class RrmSession
         }
         finally
         {
-            Fluffy.Cleanup(sourcePath);
+            foreach (var source in packages.Values)
+            {
+                source.Dispose();
+            }
         }
 
         return results;

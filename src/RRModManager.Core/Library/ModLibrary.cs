@@ -77,6 +77,12 @@ public sealed class StagedMod
     /// <summary>Dummymod：只用于组织菜单的节点，没有可部署文件。</summary>
     public bool IsDummy { get; set; }
 
+    /// <summary>压缩包来源：部署时直接从该包读取 entry，不预先解压到 staging。</summary>
+    public string? PackagePath { get; set; }
+
+    /// <summary>压缩包内的 mod 根前缀（相对包根）；根目录为空字符串。</summary>
+    public string? PackageRoot { get; set; }
+
     public long TotalBytes => Files.Sum(f => f.Size);
 }
 
@@ -109,7 +115,7 @@ public static partial class ModIdFactory
     /// <summary>用一段文本生成稳定 id（Dummymod 没有文件哈希，用来源路径 + 候选 key）。</summary>
     public static string CreateFromText(string? name, string text)
     {
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
         return Create(name, hash);
     }
 }
@@ -146,6 +152,27 @@ public sealed class ModLibrary(string dataRoot)
         var destination = PreviewPath(modId, fileName);
         Io.Fs.EnsureDirectory(Path.GetDirectoryName(destination)!);
         Io.Fs.Copy(sourcePath, destination, overwrite: true);
+        return fileName;
+    }
+
+    /// <summary>从压缩包 entry 保存预览图（Fluffy 懒加载模式不落 staging 文件）。</summary>
+    public string? SavePreviewBytes(string modId, string sourceName, byte[]? bytes)
+    {
+        if (bytes is null || bytes.Length == 0 || bytes.Length > 8 * 1024 * 1024)
+        {
+            return null;
+        }
+
+        var extension = Path.GetExtension(sourceName).ToLowerInvariant();
+        if (extension is not (".jpg" or ".jpeg" or ".png" or ".webp" or ".gif"))
+        {
+            return null;
+        }
+
+        var fileName = "preview" + extension;
+        var destination = PreviewPath(modId, fileName);
+        Io.Fs.EnsureDirectory(Path.GetDirectoryName(destination)!);
+        File.WriteAllBytes(Io.Fs.Long(destination), bytes);
         return fileName;
     }
 

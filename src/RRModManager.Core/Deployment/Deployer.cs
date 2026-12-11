@@ -1,4 +1,5 @@
 using RRModManager.Core.Activities;
+using RRModManager.Core.Archives;
 using RRModManager.Core.Games;
 using RRModManager.Core.Io;
 using RRModManager.Core.Planning;
@@ -54,6 +55,7 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
         var written = 0;
         var removed = 0;
         var restored = 0;
+        var packages = new Dictionary<string, PackageSource>(StringComparer.OrdinalIgnoreCase);
 
         try
         {
@@ -93,7 +95,22 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
                 });
 
                 var temp = write.TargetFullPath + ".rrm-" + tx + ".tmp";
-                Fs.Copy(write.SourceFullPath, temp, overwrite: true);
+                if (write.PackageEntry is { Length: > 0 } packageEntry)
+                {
+                    var packagePath = write.PackagePath
+                                      ?? throw new RrmException($"部署计划缺少来源包路径: {write.Path}");
+                    if (!packages.TryGetValue(packagePath, out var package))
+                    {
+                        package = new PackageSource(packagePath);
+                        packages[packagePath] = package;
+                    }
+
+                    package.CopyTo(packageEntry, temp);
+                }
+                else
+                {
+                    Fs.Copy(write.SourceFullPath, temp, overwrite: true);
+                }
 
                 var actual = Hashing.Sha256File(temp);
                 if (!actual.Equals(write.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -182,6 +199,13 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
         {
             // 保留 journal：交给 rrm recover 决定怎么收场，绝不半途"猜着修"。
             throw;
+        }
+        finally
+        {
+            foreach (var package in packages.Values)
+            {
+                package.Dispose();
+            }
         }
     }
 

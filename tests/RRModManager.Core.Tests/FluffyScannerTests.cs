@@ -197,6 +197,54 @@ public class FluffyScannerTests
     }
 
     [Fact]
+    public void PackageWithRootModInfoAndSingleContentFolderStripsRoot()
+    {
+        using var env = new TestEnv();
+        var zip = TestEnv.CreateZip(Path.Combine(env.SourcesDirectory, "root-modinfo.zip"),
+        [
+            ("modinfo.ini", "name=Root Mod\nversion=1.0"),
+            ("1) Folder/natives/a.txt", "a"),
+        ]);
+
+        var result = Assert.Single(env.Session.ImportFluffy("test", zip, null));
+        var mod = env.Session.Library.Get(result.Mod.Id)!;
+
+        Assert.Equal("Root Mod", mod.Name);
+        Assert.Equal("1) Folder", mod.PackageRoot);
+        Assert.Equal("natives/a.txt", Assert.Single(mod.Files).Path);
+
+        env.Session.Selections.Enable("test", mod.Id);
+        env.Session.Deploy("test");
+        Assert.Equal("a", env.ReadGameFile("natives/a.txt"));
+    }
+
+    [Fact]
+    public void ArchiveImportStagesMetadataOnlyAndDeploysFromPackage()
+    {
+        using var env = new TestEnv();
+        var zip = TestEnv.CreateZip(Path.Combine(env.SourcesDirectory, "package.zip"),
+        [
+            ("Mod/modinfo.ini", "name=Packaged Mod\nversion=1.0"),
+            ("Mod/natives/packaged.txt", "packaged"),
+        ]);
+
+        var result = Assert.Single(env.Session.ImportFluffy("test", zip, null));
+        var mod = env.Session.Library.Get(result.Mod.Id)!;
+
+        Assert.Equal(zip, mod.PackagePath);
+        Assert.Equal("Mod", mod.PackageRoot);
+        Assert.Single(mod.Files);
+        Assert.False(File.Exists(Path.Combine(env.Session.Library.FilesDirectory(mod.Id), "natives", "packaged.txt")));
+
+        env.Session.Selections.Enable("test", mod.Id);
+        env.Session.Deploy("test");
+        Assert.Equal("packaged", env.ReadGameFile("natives/packaged.txt"));
+
+        env.Session.Purge("test");
+        Assert.Null(env.ReadGameFile("natives/packaged.txt"));
+    }
+
+    [Fact]
     public void RemoveModRejectsEnabledModAndDeletesDisabledOne()
     {
         using var env = new TestEnv();

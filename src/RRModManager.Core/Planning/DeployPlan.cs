@@ -22,7 +22,9 @@ public sealed record PlannedWrite(
     string Sha256,
     long Size,
     ChangeKind Kind,
-    string? PreviousSha256);
+    string? PreviousSha256,
+    string? PackagePath = null,
+    string? PackageEntry = null);
 
 public sealed record PlannedRemove(
     string Path,

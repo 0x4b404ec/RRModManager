@@ -130,6 +130,7 @@ RRModManager.exe --self-test-update --root <目录>
 - **多文件夹包**：压缩包/目录没有 `modinfo.ini`，但有 ≥2 个非游戏根目录的顶层文件夹（如 `Red/`、`Blue/`），按文件夹名拆成变体合集；`natives/reframework/Polaris` 等游戏根目录不参与分组。
 - 如果 `modinfo.ini` 在压缩包根、实际文件都在单个子目录（如 `1) xxx files/`），会剥掉该子目录并从根读取 modinfo；`sb/1.jpg` 之类预览图不会进入部署计划。
 - 扫描与导入都是后台任务（`fluffy.scan`/`fluffy.import`/`mods.import`），大包只影响进度，不卡住界面。
+- **压缩包懒加载**：`import-fluffy` 遇到压缩包只读取 entry 名/modinfo/预览图并记录文件清单与哈希，不把包解压/复制到 staging；启用部署时才直接从压缩包把选中的 entry 写到游戏目标。目录来源仍按原方式复制导入。来源压缩包需保留；计划时会检查，丢失会报 `missing-source` 并提示重新导入。
 - **拖拽导入**：把压缩包/目录拖进窗口，宿主拦截 WebView2 的 file:// 打开/下载拿到真实路径，再按当前游戏的 mod 库导入。
 - 右键 mod 行弹出自定义菜单：打开资源网页（Nexus 页面）、重命名、打开文件夹；右键其它区域不弹菜单（宿主已关闭 WebView2 默认菜单）。
 - SF6 这类受管路径含 `*.pak` 的 `pakMods` 游戏：根目录 `.pak` 部署时改名为 `re_chunk_000.pak.patch_NNN.pak`（按启用顺序，已有 patch 文件会跳过其编号）；manifest 记录源路径，重复部署复用同一编号，卸载删除。
