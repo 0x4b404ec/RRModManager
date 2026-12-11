@@ -1,4 +1,5 @@
 using System.Reflection;
+using RRModManager.Core.Activities;
 
 namespace RRModManager.Core.Updates;
 
@@ -49,11 +50,14 @@ public sealed class UpdateService
     public Task<UpdateCheckResult> CheckAsync(CancellationToken cancellationToken = default) =>
         new UpdateChecker(Http, Repository, ApiBase).CheckAsync(CurrentVersion, cancellationToken);
 
-    public Task<StagedUpdate> StageAsync(UpdateCheckResult check, CancellationToken cancellationToken = default) =>
-        new UpdateDownloader(Http).StageAsync(check, Distribution, StagingDirectory, cancellationToken);
+    public Task<StagedUpdate> StageAsync(
+        UpdateCheckResult check,
+        CancellationToken cancellationToken = default,
+        IProgress<OperationProgress>? progress = null) =>
+        new UpdateDownloader(Http).StageAsync(check, Distribution, StagingDirectory, cancellationToken, progress);
 
     /// <summary>CLI 包替换单文件；UI 包替换整个安装目录（跳过 data/）。</summary>
-    public AppliedUpdate Apply(StagedUpdate staged)
+    public AppliedUpdate Apply(StagedUpdate staged, IProgress<OperationProgress>? progress = null)
     {
         if (!CanSelfUpdate)
         {
@@ -64,9 +68,10 @@ public sealed class UpdateService
 
         if (staged.IsFolder)
         {
-            return FolderReplacer.Apply(staged.PayloadDirectory, AppContext.BaseDirectory);
+            return FolderReplacer.Apply(staged.PayloadDirectory, AppContext.BaseDirectory, progress);
         }
 
+        progress?.Report(new OperationProgress("update", "替换", 1, 1, staged.ExecutablePath));
         var backup = ExeReplacer.Replace(Environment.ProcessPath!, staged.ExecutablePath);
         return new AppliedUpdate(backup, 1, 1, IsFolder: false);
     }

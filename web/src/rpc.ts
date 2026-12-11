@@ -376,6 +376,7 @@ class MockRpc implements RpcClient {
           notes: 'mock release notes',
           distribution: 'ui-dev',
           canSelfUpdate: false,
+          packageSize: 2320680,
         } as T
       case 'update.apply':
         return { updated: false, version: '0.2.0', filesWritten: 0, cleanupTarget: '' } as T

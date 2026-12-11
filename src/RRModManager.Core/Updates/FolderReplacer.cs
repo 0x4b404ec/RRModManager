@@ -1,3 +1,4 @@
+using RRModManager.Core.Activities;
 using RRModManager.Core.Io;
 
 namespace RRModManager.Core.Updates;
@@ -16,7 +17,10 @@ public static class FolderReplacer
 {
     private const string BackupSuffix = ".old";
 
-    public static AppliedUpdate Apply(string payloadDirectory, string installDirectory)
+    public static AppliedUpdate Apply(
+        string payloadDirectory,
+        string installDirectory,
+        IProgress<OperationProgress>? progress = null)
     {
         if (!Fs.DirectoryExists(payloadDirectory))
         {
@@ -39,8 +43,11 @@ public static class FolderReplacer
 
         try
         {
-            foreach (var relative in files)
+            for (var index = 0; index < files.Count; index++)
             {
+                var relative = files[index];
+                progress?.Report(new OperationProgress("update", "替换", index + 1, files.Count, relative));
+
                 var source = Path.Combine(payloadRoot, relative);
                 var target = Path.Combine(installDirectory, relative);
 

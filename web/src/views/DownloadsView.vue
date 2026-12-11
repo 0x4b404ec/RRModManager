@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { ListChecks, Trash2, Loader2, CheckCircle2, AlertCircle, Clock, Pause, Play, X, FolderOpen } from '@lucide/vue'
 import { rpc } from '../rpc'
+import { formatBytes } from '../format'
 import type { DownloadItem } from '../types'
 import Progress from '../components/ui/Progress.vue'
 
@@ -13,13 +14,6 @@ const active = computed(() => props.items.filter((item) => item.status === 'runn
 function percent(item: DownloadItem) {
   if (!item.total) return null
   return Math.min(100, Math.round((item.received / item.total) * 100))
-}
-
-function formatBytes(bytes: number) {
-  if (bytes >= 1 << 30) return `${(bytes / (1 << 30)).toFixed(2)} GB`
-  if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`
-  if (bytes >= 1 << 10) return `${(bytes / (1 << 10)).toFixed(0)} KB`
-  return `${bytes} B`
 }
 
 function progressDetail(item: DownloadItem) {

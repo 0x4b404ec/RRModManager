@@ -220,14 +220,40 @@ public sealed class PrerequisiteService
         var versionLabel = VersionLabel(release);
 
         var store = StoreFor(game.Key);
+        // 同一游戏同时只允许一个安装任务：双击或两个窗口并发下载会抢同一个 zip。
+        using var installLock = AcquireInstallLock(store);
+
         var archive = Path.Combine(store, $"{release.Tag}-{asset.Name}");
-        if (!Fs.FileExists(archive))
+        if (Fs.FileExists(archive) && !CanOpenArchive(archive, out var sharingViolation))
         {
-            await DownloadAsync(asset.Url, archive, progress, $"REFramework {asset.Name}", cancellationToken)
-                .ConfigureAwait(false);
+            if (sharingViolation)
+            {
+                throw new RrmException(
+                    $"REFramework 安装包正被另一个进程占用：{archive}。" +
+                    "请关闭重复启动的程序，或稍后重试。");
+            }
+
+            // 上次下载中断留下的半包：不能直接复用，删掉重新下。
+            Fs.DeleteFile(archive);
         }
 
-        using var package = new PackageSource(archive);
+        if (!Fs.FileExists(archive))
+        {
+            // 先写唯一临时文件再原子替换，避免半包被下次启动当成完整缓存。
+            var temp = Path.Combine(store, $".{asset.Name}.{Guid.NewGuid():N}.part");
+            try
+            {
+                await DownloadAsync(asset.Url, temp, progress, $"REFramework {asset.Name}", cancellationToken)
+                    .ConfigureAwait(false);
+                TryMoveDownloaded(temp, archive);
+            }
+            finally
+            {
+                Fs.DeleteFile(temp);
+            }
+        }
+
+        using var package = OpenArchive(archive);
         var entry = package.Entries.FirstOrDefault(item =>
             Path.GetFileName(item.Key).Equals("dinput8.dll", StringComparison.OrdinalIgnoreCase))
             ?? throw new RrmException($"{asset.Name} 里没有 dinput8.dll");
@@ -273,21 +299,25 @@ public sealed class PrerequisiteService
         CancellationToken cancellationToken = default)
     {
         var store = StoreFor(game.Key);
+        using var installLock = AcquireInstallLock(store);
         Fs.EnsureDirectory(store);
         var archive = Path.Combine(store, "FirstNatives.rar");
-        var temp = archive + ".tmp";
-        Fs.DeleteFile(temp);
-        await DownloadAsync(FirstNativesUrl, temp, progress, "FirstNatives", cancellationToken)
-            .ConfigureAwait(false);
-        var hash = Hashing.Sha256File(temp);
-
+        var temp = Path.Combine(store, $".FirstNatives.{Guid.NewGuid():N}.part");
         var state = LoadState(game.Key);
-        if (!string.Equals(state.FirstNativesSha256, hash, StringComparison.OrdinalIgnoreCase) ||
-            !Fs.FileExists(archive))
+        string hash;
+        try
         {
-            Fs.Move(temp, archive, overwrite: true);
+            await DownloadAsync(FirstNativesUrl, temp, progress, "FirstNatives", cancellationToken)
+                .ConfigureAwait(false);
+            hash = Hashing.Sha256File(temp);
+
+            if (!string.Equals(state.FirstNativesSha256, hash, StringComparison.OrdinalIgnoreCase) ||
+                !Fs.FileExists(archive))
+            {
+                TryMoveDownloaded(temp, archive);
+            }
         }
-        else
+        finally
         {
             Fs.DeleteFile(temp);
         }
@@ -420,6 +450,70 @@ public sealed class PrerequisiteService
             ? new DateTimeOffset(File.GetLastWriteTimeUtc(path))
             : null;
     }
+
+    /// <summary>
+    /// 用 data 目录下的锁文件做跨进程互斥：双击安装、两个窗口同时安装都会抢同一个 zip，
+    /// 表现为 "file is being used by another process"。锁随进程退出自动释放。
+    /// </summary>
+    private static FileStream AcquireInstallLock(string store)
+    {
+        Fs.EnsureDirectory(store);
+        var path = Path.Combine(store, "install.lock");
+        try
+        {
+            return new FileStream(Fs.Long(path), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException ex) when (IsSharingViolation(ex))
+        {
+            throw new RrmException("REFramework 正在下载或安装（另一个任务或窗口占用中），请等待完成后再试。");
+        }
+    }
+
+    private static bool CanOpenArchive(string path, out bool sharingViolation)
+    {
+        sharingViolation = false;
+        try
+        {
+            using var probe = new PackageSource(path);
+            return probe.Entries.Count > 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or RrmException)
+        {
+            sharingViolation = IsSharingViolation(ex);
+            return false;
+        }
+    }
+
+    private static PackageSource OpenArchive(string path)
+    {
+        try
+        {
+            return new PackageSource(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+        {
+            throw new RrmException(
+                $"无法打开 REFramework 安装包（可能不完整或正被占用）：{path}。删除该文件后重试。");
+        }
+    }
+
+    private static void TryMoveDownloaded(string temp, string archive)
+    {
+        try
+        {
+            Fs.Move(temp, archive, overwrite: true);
+        }
+        catch (IOException ex) when (IsSharingViolation(ex))
+        {
+            throw new RrmException(
+                $"无法写入 REFramework 安装包（文件被占用）：{archive}。" +
+                "请关闭重复启动的程序，或稍后重试。");
+        }
+    }
+
+    private static bool IsSharingViolation(Exception ex) =>
+        (ex.HResult & 0xFFFF) is 32 or 33 ||
+        (ex.InnerException is { } inner && IsSharingViolation(inner));
 
     private static void BackupBeforeOverwrite(string directory, string fileName, string store)
     {

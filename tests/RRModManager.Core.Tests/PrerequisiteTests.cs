@@ -124,4 +124,76 @@ public class PrerequisiteTests
             "LooseFileLoader_Enabled=true",
             File.ReadAllLines(Path.Combine(env.GameDirectory, PrerequisiteService.ReframeworkConfigFile)));
     }
+
+    [Fact]
+    public async Task CorruptCachedArchiveIsDownloadedAgain()
+    {
+        using var env = new TestEnv();
+        env.Session.RegisterGame(
+            "sf6",
+            env.GameDirectory,
+            "Street Fighter 6",
+            DeploymentMode.PakMods,
+            ["natives"],
+            presetId: "sf6");
+        var game = env.Session.Games.GetRequired("sf6");
+
+        const string tag = "nightly-01470-abc";
+        var fixture = TestEnv.CreateZip(
+            Path.Combine(env.DataRoot, "fixture.zip"),
+            [("dinput8.dll", "dll")]);
+        var zip = File.ReadAllBytes(fixture);
+        var store = Path.Combine(env.DataRoot, "prerequisites", "sf6");
+        Directory.CreateDirectory(store);
+        // 模拟上次下载中断留下的半包。
+        File.WriteAllText(Path.Combine(store, $"{tag}-REFramework.zip"), "not-a-zip");
+
+        using var http = new HttpClient(new StubHandler(request =>
+            request.RequestUri!.AbsolutePath.Contains("REFramework-nightly", StringComparison.OrdinalIgnoreCase)
+                ? Json(NightlyReleaseJson(tag))
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zip) }));
+        var service = new PrerequisiteService(http, env.DataRoot, "test");
+
+        var status = await service.InstallReframeworkAsync(game);
+
+        Assert.True(status.Installed);
+        Assert.True(File.Exists(Path.Combine(env.GameDirectory, "dinput8.dll")));
+        Assert.True(new FileInfo(Path.Combine(store, $"{tag}-REFramework.zip")).Length > 20);
+    }
+
+    [Fact]
+    public async Task InstallFailsFastWhenAnotherInstallHoldsTheLock()
+    {
+        using var env = new TestEnv();
+        env.Session.RegisterGame(
+            "sf6",
+            env.GameDirectory,
+            "Street Fighter 6",
+            DeploymentMode.PakMods,
+            ["natives"],
+            presetId: "sf6");
+        var game = env.Session.Games.GetRequired("sf6");
+
+        var store = Path.Combine(env.DataRoot, "prerequisites", "sf6");
+        Directory.CreateDirectory(store);
+        using var held = new FileStream(
+            Path.Combine(store, "install.lock"),
+            FileMode.OpenOrCreate,
+            FileAccess.ReadWrite,
+            FileShare.None);
+
+        using var http = new HttpClient(new StubHandler(_ =>
+            Json(NightlyReleaseJson("nightly-01470-abc"))));
+        var service = new PrerequisiteService(http, env.DataRoot, "test");
+
+        var ex = await Assert.ThrowsAsync<RrmException>(() => service.InstallReframeworkAsync(game));
+
+        Assert.Contains("正在下载或安装", ex.Message);
+    }
+
+    private static HttpResponseMessage Json(string json) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(json) };
+
+    private static string NightlyReleaseJson(string tag) =>
+        $$"""{"tag_name":"{{tag}}","assets":[{"name":"REFramework.zip","browser_download_url":"https://api.test/ref.zip"}]}""";
 }

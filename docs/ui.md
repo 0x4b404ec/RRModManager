@@ -111,7 +111,8 @@ RRModManager.exe --self-test-update --root <目录>
 
 ## 更新
 
-- 设置页「更新」：`update.check` 查最新版；`update.apply` 走后台任务（下载整包 → SHA256 校验 → 逐文件替换）。
+- 设置页「更新」：`update.check` 查最新版并返回当前安装包大小；`update.apply` 走后台任务（检查版本 → 下载 → SHA256 校验 → 解包 → 逐文件替换）。
+- 下载阶段显示真实字节进度（`1.2 / 2.3 MB · 52%`），校验/解包/替换显示阶段与文件计数；更新任务状态放在模块级，切到别的页面再回来仍显示同一进度，任务结束前不会重复触发第二次替换。
 - UI 包是整目录替换：旧文件改名为 `*.old` → 放新文件；失败则整体回滚。`data/` 永远跳过。
 - 替换完成后页面显示「重启生效」，`window.restart` 起新进程并关闭当前窗口；新进程用 `--post-update-cleanup <安装目录>` 删掉 `*.old`。
 - 本地构建（`Distribution=ui-dev`）不能自更新，只会提示手动下载。
@@ -144,7 +145,8 @@ RRModManager.exe --self-test-update --root <目录>
 - **Mods 目录自动识别**：直接往 `Games/<game>/Mods` 放压缩包即可；启动时后台扫描，进入 mod 库或点刷新时补齐。有 `modinfo.ini` 按 Fluffy 合集/变体处理，没有的按普通包；未启用且包已删除的条目会自动清理，启用中的保留并报告 `missing-source`。
 - **启动页**：深色光晕 + 小怪兽（弹跳、眨眼、眼睛跟随鼠标）+ `RR MOD MANAGER` 矢量字标 + 圆角滑片进度；显示“准备运行环境 / 整理 mod 库 / 加载界面 / 读取游戏库 / 完成”，等前端 `__rrmReady` 后淡出。启动失败时在页内显示错误与「重试 / 退出」。
 - **主题**：设置页顶部「外观」支持跟随系统 / 浅色 / 深色；浅色为 zinc 白内容 + 灰侧栏。主题存 `data/config/ui.json`，启动首帧前注入避免闪烁；左栏太阳/月亮按钮左键切换明暗、右键恢复跟随系统；启动页同步明暗。
-- **REFramework / FirstNatives**：设置页「前置组件」按游戏显示状态；SF6 用 nightly 单体 `REFramework.zip`，其它游戏用 stable 分游戏资产，均只安装 `dinput8.dll` 并缓存到 `data/prerequisites/<game>/`；安装后自动把 `re2_fw_config.txt` 的 `LooseFileLoader_Enabled` 设为 `true`。FirstNatives 可选安装到 `reframework/plugins`，手动检查更新。
+- **REFramework / FirstNatives**：设置页「前置组件」按游戏显示状态与下载进度条；SF6 用 nightly 单体 `REFramework.zip`，其它游戏用 stable 分游戏资产，均只安装 `dinput8.dll` 并缓存到 `data/prerequisites/<game>/`；安装后自动把 `re2_fw_config.txt` 的 `LooseFileLoader_Enabled` 设为 `true`。
+- 前置安装用 `data/prerequisites/<game>/install.lock` 做跨进程互斥，双击或两个窗口同时安装会直接提示“正在下载或安装”；下载先写唯一 `.part` 文件再原子替换，上次中断留下的半包会自动删除重下。FirstNatives 可选安装到 `reframework/plugins`，手动检查更新。
 - **左栏排序**：游戏/待添加预置图标可拖拽排序，顺序保存到 `data/config/ui.json` 的 `railOrder`；Home 与底部工具固定。
 - **README**：顶部图标、下载入口、GUI/CLI 快速开始、`data/backup` 说明、前置组件和开发文档入口。
 - **启动游戏**：mod 库右上角「启动游戏」用 `steam://rungameid/<AppID>` 交给 Steam 启动，保留覆盖层、云存档和 DRM；未识别 AppID 时提示先到游戏页「识别 Steam」。

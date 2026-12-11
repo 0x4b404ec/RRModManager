@@ -18,6 +18,7 @@ import {
 } from '@lucide/vue'
 import { openExternal, rpc } from '../rpc'
 import { runJob, type JobProgress } from '../jobs'
+import { formatBytes as formatSize } from '../format'
 import type { FluffyCandidate, ModUpdateInfo, StagedMod } from '../types'
 import Progress from '../components/ui/Progress.vue'
 
@@ -1024,13 +1025,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('rrm:drop', onFilesDropped)
 })
 
-function formatSize(bytes: number) {
-  if (bytes >= 1 << 30) return `${(bytes / (1 << 30)).toFixed(2)} GB`
-  if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`
-  if (bytes >= 1 << 10) return `${(bytes / (1 << 10)).toFixed(1)} KB`
-  return `${bytes} B`
-}
-
 const progressText = computed(() => {
   if (!job.value) return ''
   const counter = job.value.total ? ` ${job.value.current}/${job.value.total}` : ''
@@ -1110,7 +1104,11 @@ const progressFraction = computed(() => {
       <div class="min-w-0 flex-1">
         <span class="font-medium">缺少 REFramework</span>
         —— 它是许多 mod 的<strong>必要前置</strong>，未安装时游戏不会加载松散文件或 pak_mods。
-        <button class="ml-1 font-medium underline underline-offset-2 hover:no-underline" @click="installReframework">
+        <button
+          class="ml-1 font-medium underline underline-offset-2 hover:no-underline disabled:opacity-40"
+          :disabled="!!job"
+          @click="installReframework"
+        >
           为本游戏安装
         </button>
         <span class="mx-1 text-muted-foreground">/</span>
@@ -1131,7 +1129,11 @@ const progressFraction = computed(() => {
       <div class="min-w-0 flex-1">
         <span class="font-medium">REFramework 版本不适用于当前游戏</span>
         —— SF6 需要 nightly 构建；stable 1.5.9.1 已无法注入当前版本。
-        <button class="ml-1 font-medium underline underline-offset-2 hover:no-underline" @click="installReframework">
+        <button
+          class="ml-1 font-medium underline underline-offset-2 hover:no-underline disabled:opacity-40"
+          :disabled="!!job"
+          @click="installReframework"
+        >
           更新到 nightly
         </button>
       </div>

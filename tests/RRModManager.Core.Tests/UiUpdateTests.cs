@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using RRModManager.Core.Activities;
 using RRModManager.Core.Updates;
 
 namespace RRModManager.Core.Tests;
@@ -38,6 +39,40 @@ public class UiUpdateTests
             StageAsync(workspace, packageName, sha, zip, UpdateAssets.UiSelfContained));
 
         Assert.Contains("RRModManager.exe", ex.Message);
+    }
+
+    [Fact]
+    public async Task ReportsDownloadAndExtractProgress()
+    {
+        using var workspace = new TempWorkspace();
+        var packageName = UpdateAssets.PackageName("0.2.0", UpdateAssets.UiSelfContained);
+        var (zip, sha) = BuildZip(
+            ("RRModManager.exe", "ui-binary"),
+            ("wwwroot/index.html", "<html>ui</html>"));
+        var reports = new List<OperationProgress>();
+
+        await StageAsync(
+            workspace, packageName, sha, zip, UpdateAssets.UiSelfContained, new CollectingProgress(reports));
+
+        Assert.Contains(reports, report => report.Stage == "下载" && report.Total == zip.Length &&
+                                           report.Current == zip.Length);
+        Assert.Contains(reports, report => report.Stage == "解包" && report.Total == 2 && report.Current == 2);
+        Assert.Contains(reports, report => report.Stage == "校验文件" && report.Current == 1 && report.Total == 1);
+    }
+
+    [Fact]
+    public void FolderReplaceReportsProgress()
+    {
+        using var workspace = new TempWorkspace();
+        var install = Path.Combine(workspace.Path, "install");
+        var payload = Path.Combine(workspace.Path, "payload");
+        Write(Path.Combine(payload, "a.dll"), "a");
+        Write(Path.Combine(payload, "sub", "b.dll"), "b");
+        var reports = new List<OperationProgress>();
+
+        FolderReplacer.Apply(payload, install, new CollectingProgress(reports));
+
+        Assert.Contains(reports, report => report.Stage == "替换" && report.Total == 2 && report.Current == 2);
     }
 
     [Fact]
@@ -90,7 +125,8 @@ public class UiUpdateTests
         string packageName,
         string sha,
         byte[] zip,
-        string distribution)
+        string distribution,
+        IProgress<OperationProgress>? progress = null)
     {
         var downloader = new UpdateDownloader(new HttpClient(new StubHandler(request =>
             request.RequestUri!.AbsolutePath.EndsWith("SHA256SUMS.txt", StringComparison.Ordinal)
@@ -111,7 +147,7 @@ public class UiUpdateTests
                 new ReleaseAsset(UpdateAssets.ChecksumsName, "https://example.invalid/SHA256SUMS.txt", 1),
             ]);
 
-        return await downloader.StageAsync(check, distribution, workspace.Path);
+        return await downloader.StageAsync(check, distribution, workspace.Path, progress: progress);
     }
 
     private static (byte[] Zip, string Sha) BuildZip(params (string Path, string Content)[] entries)
@@ -135,5 +171,16 @@ public class UiUpdateTests
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, content);
+    }
+
+    private sealed class CollectingProgress(List<OperationProgress> sink) : IProgress<OperationProgress>
+    {
+        public void Report(OperationProgress value)
+        {
+            lock (sink)
+            {
+                sink.Add(value);
+            }
+        }
     }
 }

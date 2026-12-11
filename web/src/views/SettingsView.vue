@@ -19,6 +19,9 @@ import {
 } from '@lucide/vue'
 import { rpc, windowApi, openExternal } from '../rpc'
 import { runJob, type JobProgress } from '../jobs'
+import { formatBytes } from '../format'
+import { applyUpdate, updateState } from '../update'
+import Progress from '../components/ui/Progress.vue'
 import type { AppInfo, GameDefinition, PresetInfo, PrerequisiteStatus, ThemeMode } from '../types'
 const props = defineProps<{
   info: AppInfo | null
@@ -44,8 +47,24 @@ const supportedExpanded = ref(false)
 const closeToTray = ref(false)
 const prerequisites = ref<PrerequisiteStatus[]>([])
 const prereqBusy = ref<string | null>(null)
-const prereqProgress = ref<string | null>(null)
+const prereqProgress = ref<JobProgress | null>(null)
 const prereqMessage = ref<string | null>(null)
+
+const prereqPercent = computed(() => {
+  const job = prereqProgress.value
+  if (!job?.total || job.current == null) return null
+  return Math.min(100, Math.round((job.current / job.total) * 100))
+})
+
+const prereqText = computed(() => {
+  const job = prereqProgress.value
+  if (!job) return ''
+  const stage = job.stage === 'download' ? '下载' : job.stage === 'install' ? '安装' : job.stage
+  if (job.total && job.current != null) {
+    return `${stage} ${formatBytes(job.current)} / ${formatBytes(job.total)} · ${prereqPercent.value}%`
+  }
+  return job.message ? `${stage} · ${job.message}` : stage
+})
 
 onMounted(async () => {
   try {
@@ -71,7 +90,7 @@ async function checkPrerequisites() {
   prereqMessage.value = null
   try {
     prerequisites.value = await runJob<PrerequisiteStatus[]>('prereq.check', {}, (progress) => {
-      prereqProgress.value = progress.message ?? progress.stage
+      prereqProgress.value = progress
     })
   } catch (caught) {
     prereqMessage.value = caught instanceof Error ? caught.message : String(caught)
@@ -90,8 +109,7 @@ async function installPrerequisite(gameKey: string, component: 'reframework' | '
   prereqMessage.value = null
   try {
     await runJob<PrerequisiteStatus>(method, { gameKey }, (progress) => {
-      const counter = progress.total ? ` ${progress.current}/${progress.total}` : ''
-      prereqProgress.value = `${progress.stage}${counter}${progress.message ? ` · ${progress.message}` : ''}`
+      prereqProgress.value = progress
     })
     await loadPrerequisites()
     // 安装会改变 games.list 的 REFramework/松散加载状态，通知外层刷新左栏与 mod 库提示。
@@ -160,40 +178,43 @@ interface UpdateCheck {
   notes?: string | null
   distribution: string
   canSelfUpdate: boolean
+  packageSize: number
 }
 
 const update = ref<UpdateCheck | null>(null)
-const updateError = ref<string | null>(null)
+const checkError = ref<string | null>(null)
 const checking = ref(false)
-const updateJob = ref<JobProgress | null>(null)
-const appliedVersion = ref<string | null>(null)
+
+const updatePercent = computed(() => {
+  const job = updateState.job
+  if (!job?.total || job.current == null) return null
+  return Math.min(100, Math.round((job.current / job.total) * 100))
+})
+
+const updateJobText = computed(() => {
+  const job = updateState.job
+  if (!job) return ''
+  if (job.total && job.current != null) {
+    return `${job.stage} ${formatBytes(job.current)} / ${formatBytes(job.total)} · ${updatePercent.value}%`
+  }
+  return job.message ? `${job.stage} · ${job.message}` : job.stage
+})
+
+const updateSizeText = computed(() =>
+  update.value?.packageSize ? `（${formatBytes(update.value.packageSize)}）` : '',
+)
+
+const updateErrorText = computed(() => checkError.value ?? updateState.error)
 
 async function checkUpdate() {
   checking.value = true
-  updateError.value = null
+  checkError.value = null
   try {
     update.value = await rpc.call<UpdateCheck>('update.check')
   } catch (caught) {
-    updateError.value = caught instanceof Error ? caught.message : String(caught)
+    checkError.value = caught instanceof Error ? caught.message : String(caught)
   } finally {
     checking.value = false
-  }
-}
-
-async function applyUpdate() {
-  updateError.value = null
-  appliedVersion.value = null
-  try {
-    const result = await runJob<{ updated: boolean; version: string }>('update.apply', {}, (progress) => {
-      updateJob.value = progress
-    })
-    if (result.updated) {
-      appliedVersion.value = result.version
-    }
-  } catch (caught) {
-    updateError.value = caught instanceof Error ? caught.message : String(caught)
-  } finally {
-    updateJob.value = null
   }
 }
 
@@ -398,8 +419,9 @@ async function togglePinned(preset: PresetInfo) {
             <div v-if="item.error" class="mt-1 text-[11px] text-destructive">{{ item.error }}</div>
           </div>
         </div>
-        <div v-if="prereqProgress" class="border-t border-border/60 px-5 py-2 text-[11px] text-muted-foreground">
-          {{ prereqProgress }}
+        <div v-if="prereqProgress" class="border-t border-border/60 px-5 py-2">
+          <Progress :value="prereqPercent === null ? 35 : prereqPercent" />
+          <p class="mt-1 text-[11px] text-muted-foreground">{{ prereqText }}</p>
         </div>
         <div v-if="prereqMessage" class="border-t border-border/60 px-5 py-2 text-[11px] text-destructive">
           {{ prereqMessage }}
@@ -597,7 +619,7 @@ async function togglePinned(preset: PresetInfo) {
         <div class="flex flex-wrap items-center gap-2">
           <button
             class="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-40"
-            :disabled="checking || !!updateJob"
+            :disabled="checking || updateState.running"
             @click="checkUpdate"
           >
             <RefreshCw class="size-3.5" :class="checking ? 'animate-spin' : ''" />
@@ -607,15 +629,15 @@ async function togglePinned(preset: PresetInfo) {
           <button
             v-if="update?.isNewer"
             class="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-40"
-            :disabled="!update.canSelfUpdate || !!updateJob || !!appliedVersion"
+            :disabled="!update.canSelfUpdate || updateState.running || !!updateState.appliedVersion"
             @click="applyUpdate"
           >
             <Download class="size-3.5" />
-            {{ updateJob ? '更新中…' : `更新到 ${update.latest}` }}
+            {{ updateState.running ? '更新中…' : `更新到 ${update.latest}${updateSizeText}` }}
           </button>
 
           <button
-            v-if="appliedVersion"
+            v-if="updateState.appliedVersion"
             class="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground"
             @click="windowApi.restart()"
           >
@@ -629,11 +651,14 @@ async function togglePinned(preset: PresetInfo) {
           </span>
         </div>
 
-        <p v-if="updateJob" class="mt-2 text-xs text-muted-foreground">
-          {{ updateJob.stage }}{{ updateJob.message ? ' · ' + updateJob.message : '' }}
+        <div v-if="updateState.running" class="mt-2">
+          <Progress :value="updatePercent === null ? 35 : updatePercent" />
+          <p class="mt-1 text-xs text-muted-foreground">{{ updateJobText || '准备中…' }}</p>
+        </div>
+        <p v-if="updateState.appliedVersion" class="mt-1 text-xs text-primary">
+          已替换为 {{ updateState.appliedVersion }}，重启后生效。
         </p>
-        <p v-if="appliedVersion" class="mt-1 text-xs text-primary">已替换为 {{ appliedVersion }}，重启后生效。</p>
-        <p v-if="updateError" class="mt-2 text-xs text-destructive">{{ updateError }}</p>
+        <p v-if="updateErrorText" class="mt-2 text-xs text-destructive">{{ updateErrorText }}</p>
 
         <div class="my-4 h-px bg-border/70" />
 
