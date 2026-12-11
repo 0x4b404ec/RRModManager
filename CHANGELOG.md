@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.5.0
+
+- 新增 REFramework / FirstNatives 前置组件：按游戏从 REFramework stable Release 下载对应资产，缓存到 `data/prerequisites/<game>/`，只安装 `dinput8.dll`；FirstNatives 可选安装到 `reframework/plugins`，支持手动检查更新。
+- 最左栏游戏图标支持拖拽排序，顺序保存在 `data/config/ui.json` 的 `railOrder`；新游戏追加、移除后清理。
+- README 重写：新增图标、下载入口、GUI/CLI 快速开始、`data/backup` 说明、前置组件与开发文档入口；新增 GitHub About 文案。
+
 ## 0.4.0
 
 - UI 优化：最小窗口 1100×700，游戏侧栏 192px，正文/表格字号下限 12px、徽标 11px；新增 warning 语义色。
