@@ -49,6 +49,9 @@ const prerequisites = ref<PrerequisiteStatus[]>([])
 const prereqBusy = ref<string | null>(null)
 const prereqProgress = ref<JobProgress | null>(null)
 const prereqMessage = ref<string | null>(null)
+const prereqNote = ref<string | null>(null)
+const cleanupTarget = ref<PrerequisiteStatus | null>(null)
+const cleanupStep = ref<1 | 2>(1)
 let prereqRefreshTimer: number | null = null
 
 const prereqPercent = computed(() => {
@@ -98,6 +101,7 @@ async function loadPrerequisites() {
 async function checkPrerequisites() {
   prereqBusy.value = 'check'
   prereqMessage.value = null
+  prereqNote.value = null
   try {
     prerequisites.value = await runJob<PrerequisiteStatus[]>('prereq.check', {}, (progress) => {
       prereqProgress.value = progress
@@ -117,6 +121,7 @@ async function installPrerequisite(gameKey: string, component: 'reframework' | '
   prereqBusy.value = `${gameKey}:${component}`
   prereqProgress.value = null
   prereqMessage.value = null
+  prereqNote.value = null
   try {
     await runJob<PrerequisiteStatus>(method, { gameKey }, (progress) => {
       prereqProgress.value = progress
@@ -135,6 +140,7 @@ async function installPrerequisite(gameKey: string, component: 'reframework' | '
 async function enableLooseLoader(gameKey: string) {
   prereqBusy.value = `${gameKey}:loose`
   prereqMessage.value = null
+  prereqNote.value = null
   try {
     await rpc.call('prereq.enableLoose', { gameKey })
     await loadPrerequisites()
@@ -145,6 +151,87 @@ async function enableLooseLoader(gameKey: string) {
     prereqBusy.value = null
   }
 }
+
+function askCleanup(item: PrerequisiteStatus) {
+  cleanupTarget.value = item
+  cleanupStep.value = 1
+}
+
+function cancelCleanup() {
+  cleanupTarget.value = null
+  cleanupStep.value = 1
+}
+
+function confirmCleanupStep() {
+  const item = cleanupTarget.value
+  if (!item) {
+    return
+  }
+
+  // 没有安装记录时无法确认 dinput8 来源，按 Q2 C 再确认一次。
+  if (cleanupStep.value === 1 && !item.installedVersion) {
+    cleanupStep.value = 2
+    return
+  }
+
+  void runCleanup(item)
+}
+
+async function runCleanup(item: PrerequisiteStatus) {
+  cleanupTarget.value = null
+  cleanupStep.value = 1
+  prereqBusy.value = `${item.gameKey}:cleanup`
+  prereqProgress.value = null
+  prereqMessage.value = null
+  prereqNote.value = null
+  try {
+    const result = await runJob<{ removed: string[]; failed: string[] }>(
+      'prereq.cleanup',
+      { gameKey: item.gameKey },
+      (progress) => {
+        prereqProgress.value = progress
+      },
+    )
+    await loadPrerequisites()
+    // 清理会改变 games.list 的前置状态，通知外层刷新 mod 库提示。
+    window.dispatchEvent(new CustomEvent('rrm:changed'))
+    if (result.failed.length > 0) {
+      prereqMessage.value = `清理未完成：${result.failed.slice(0, 3).join('；')}`
+    } else {
+      prereqNote.value = result.removed.length > 0 ? 'REFramework 已清理' : '没有可清理的 REFramework 文件'
+    }
+  } catch (caught) {
+    prereqMessage.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    prereqBusy.value = null
+    prereqProgress.value = null
+  }
+}
+
+const cleanupGameName = computed(() => {
+  const item = cleanupTarget.value
+  if (!item) return ''
+  return games.find((game) => game.key === item.gameKey)?.displayName ?? item.gameKey
+})
+
+const cleanupMessage = computed(() => {
+  if (!cleanupTarget.value) return ''
+  if (cleanupStep.value === 2) {
+    return '这些文件没有本程序的安装记录，无法确认 dinput8.dll 是否由本程序安装。删除后无法自动还原，是否仍要清理？'
+  }
+
+  return [
+    `将清理 ${cleanupGameName.value} 的 REFramework：`,
+    '· dinput8.dll',
+    '· re2_fw_config.txt',
+    '· reframework/（含插件与日志）',
+    '· reframework_revision.txt / reframework_*.txt',
+    '· openvr_api.dll / openxr_loader.dll（如果存在）',
+    '· data/prerequisites 下该游戏的下载包、state 和备份',
+    '',
+    'mod、游戏存档和游戏本体不会被删除。',
+  ].join('\n')
+})
 
 async function setCloseBehavior(value: boolean) {
   closeToTray.value = value
@@ -407,6 +494,14 @@ async function togglePinned(preset: PresetInfo) {
               </div>
               <div class="ml-auto flex shrink-0 items-center gap-1.5">
                 <button
+                  v-if="item.canCleanup"
+                  class="rounded border border-destructive/40 px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-40"
+                  :disabled="prereqBusy !== null || item.gameRunning"
+                  @click="askCleanup(item)"
+                >
+                  {{ prereqBusy === `${item.gameKey}:cleanup` ? '清理中…' : '清理' }}
+                </button>
+                <button
                   v-if="item.installed && !item.looseFileLoaderEnabled"
                   class="rounded border border-warning/50 px-2 py-1 text-[11px] text-warning hover:bg-warning/10 disabled:opacity-40"
                   :disabled="prereqBusy !== null || item.gameRunning"
@@ -436,6 +531,9 @@ async function togglePinned(preset: PresetInfo) {
         <div v-if="prereqProgress" class="border-t border-border/60 px-5 py-2">
           <Progress :value="prereqPercent === null ? 35 : prereqPercent" />
           <p class="mt-1 text-[11px] text-muted-foreground">{{ prereqText }}</p>
+        </div>
+        <div v-if="prereqNote" class="border-t border-border/60 px-5 py-2 text-[11px] text-primary">
+          {{ prereqNote }}
         </div>
         <div v-if="prereqMessage" class="border-t border-border/60 px-5 py-2 text-[11px] text-destructive">
           {{ prereqMessage }}
@@ -703,6 +801,33 @@ async function togglePinned(preset: PresetInfo) {
         <p class="mt-2 text-xs text-muted-foreground">
           便携存储：数据放在程序目录下的 data/，不写用户目录。
         </p>
+      </div>
+    </div>
+
+    <div
+      v-if="cleanupTarget"
+      class="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-6"
+      @click.self="cancelCleanup"
+    >
+      <div class="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl">
+        <h2 class="text-sm font-semibold">
+          {{ cleanupStep === 1 ? `清理 ${cleanupGameName} 的 REFramework` : '再次确认清理' }}
+        </h2>
+        <p class="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+          {{ cleanupMessage }}
+        </p>
+        <div class="mt-5 flex justify-end gap-2">
+          <button class="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent" @click="cancelCleanup">
+            取消
+          </button>
+          <button
+            class="rounded-md px-3 py-1.5 text-xs text-white"
+            :class="cleanupStep === 1 ? 'bg-primary hover:bg-primary/90' : 'bg-destructive hover:bg-destructive/90'"
+            @click="confirmCleanupStep"
+          >
+            {{ cleanupStep === 1 ? '继续' : '仍要清理' }}
+          </button>
+        </div>
       </div>
     </div>
   </section>

@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 241 个用例应通过，耗时约 3 秒。
+全部 245 个用例应通过，耗时约 3 秒。
 
 ## 覆盖范围
 
@@ -24,7 +24,7 @@ dotnet test
 | 并发与进度 | `ActivityAndLockTests`：同一数据根二次加锁被拒、不同根互不影响、持锁时写命令退出 3 而只读命令仍可用、部署/导入/卸载的进度事件与 stderr 输出 |
 | 执行 | `DeployTests`：**部署→卸载后目录树哈希逐字节复原**、覆盖后还原、幂等部署、第三方改动保护、崩溃回滚、哈希单调性 |
 | CLI | `CliTests`：端到端流程、预设注册与覆盖、`--all` 跳过不适配的 mod、`version` 输出、`--post-update-cleanup` 无需命令即可执行、阻塞返回 3、未知命令返回 2、`--dry-run` 不落盘 |
-| 前置组件 | `PrerequisiteTests`：stable 资产映射、SF6 走 nightly 且只解压 `dinput8.dll`、`re2_fw_config.txt` 合并开启 `LooseFileLoader_Enabled` 且保留其它键、半包自动重下、安装锁占用时快速失败 |
+| 前置组件 | `PrerequisiteTests`：stable 资产映射、SF6 走 nightly 且只解压 `dinput8.dll`、`re2_fw_config.txt` 合并开启 `LooseFileLoader_Enabled` 且保留其它键、半包自动重下、安装锁占用时快速失败、清理全部 REF 痕迹且保留 mod、清理幂等、只有残留时可清理、游戏运行中拒绝清理 |
 | 进程保护 | `GameProcessGuardTests`：进程路径必须在游戏目录内、旧快照必须重新检查、游戏运行中拒绝 `mods.enable` 与 `deploy` |
 
 ## 性能基线（本机测量）
@@ -54,6 +54,13 @@ dotnet test
 2. `re2_fw_config.txt` 里 `LooseFileLoader_Enabled=true`；
 3. 启动游戏按 `Insert` 能看到 REFramework 菜单，LooseFileLoader 显示已启用；
 4. 启用一个 `natives` 类 mod 后重启游戏，确认模型/贴图变化。
+
+**REFramework 清理**：单测覆盖删除清单、保留 mod、幂等与运行中拒绝；真机需确认：
+
+1. 设置页每个游戏行出现「清理」，手动安装/只有残留时先弹列表、再弹一次“无法确认来源”；
+2. 清理后 `dinput8.dll`、`re2_fw_config.txt`、`reframework/` 与 `data/prerequisites/<game>/` 都不存在；
+3. `Games/<game>/Mods` 与游戏 `natives` 文件仍在；
+4. 重新安装 REFramework 能正常下载并恢复状态。
 
 **游戏运行中保护**：单测覆盖进程路径匹配与 `mods.enable`/`deploy` 拒绝；真机需确认：
 

@@ -113,6 +113,7 @@ export interface PrerequisiteStatus {
   error?: string | null
   looseFileLoaderEnabled: boolean
   gameRunning: boolean
+  canCleanup: boolean
 }
 
 export interface AppInfo {

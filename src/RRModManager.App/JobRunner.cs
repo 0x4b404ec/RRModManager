@@ -23,6 +23,8 @@ internal sealed class JobRunner
         "fluffy.importLibrary",
         "prereq.installReframework",
         "prereq.installFirstNatives",
+        "prereq.enableLoose",
+        "prereq.cleanup",
         "prereq.check",
         "mods.checkUpdates",
         "deploy.run",

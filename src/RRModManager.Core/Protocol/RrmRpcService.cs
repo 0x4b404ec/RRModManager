@@ -129,6 +129,12 @@ public sealed class RrmRpcService
             return prerequisites.EnableLooseFileLoaderAsync(game).GetAwaiter().GetResult();
         });
 
+        dispatcher.On("prereq.cleanup", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            return prerequisites.CleanupAsync(game, Progress).GetAwaiter().GetResult();
+        });
+
         dispatcher.On("game.running", parameters =>
         {
             var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));

@@ -21,7 +21,13 @@ public sealed record PrerequisiteStatus(
     DateTimeOffset? FirstNativesDownloadedAt,
     string? Error,
     bool LooseFileLoaderEnabled = false,
-    bool GameRunning = false);
+    bool GameRunning = false,
+    bool CanCleanup = false);
+
+public sealed record PrerequisiteCleanupResult(
+    IReadOnlyList<string> Removed,
+    IReadOnlyList<string> Failed,
+    PrerequisiteStatus Status);
 
 public sealed class PrerequisiteState
 {
@@ -49,6 +55,20 @@ public sealed class PrerequisiteService
 
     /// <summary>宽松文件加载开关；默认 false，natives 类 mod 不开启就不会被游戏读取。</summary>
     public const string LooseFileLoaderKey = "LooseFileLoader_Enabled";
+
+    /// <summary>清理时按 REFramework 已知文件名删除；目录 reframework/ 单独处理。</summary>
+    private static readonly string[] ReframeworkFiles =
+    [
+        "dinput8.dll",
+        ReframeworkConfigFile,
+        "reframework_revision.txt",
+        "reframework_accessed_files.txt",
+        "reframework_loose_files.txt",
+        "reframework_faulty_files.txt",
+        "openvr_api.dll",
+        "openxr_loader.dll",
+    ];
+
     private static readonly TimeSpan ReleaseCacheTime = TimeSpan.FromMinutes(10);
 
     private readonly HttpClient http;
@@ -75,7 +95,8 @@ public sealed class PrerequisiteService
             return new PrerequisiteStatus(
                 game.Key, false, game.RequiresReframework, null, null, false, null, false,
                 FirstNativesInstalled(game), FirstNativesDate(game), null,
-                GameRunning: GameProcessGuard.IsRunning(game));
+                GameRunning: GameProcessGuard.IsRunning(game),
+                CanCleanup: CanCleanupFiles(game));
         }
 
         var state = LoadState(game.Key);
@@ -120,7 +141,8 @@ public sealed class PrerequisiteService
             FirstNativesDate(game),
             error,
             installed && IsLooseFileLoaderEnabled(game.GameDirectory),
-            GameRunning: gameRunning);
+            GameRunning: gameRunning,
+            CanCleanup: CanCleanupFiles(game));
     }
 
     /// <summary>
@@ -129,6 +151,24 @@ public sealed class PrerequisiteService
     /// </summary>
     public static bool IsReframeworkInstalled(string gameDirectory) =>
         Fs.FileExists(Path.Combine(gameDirectory, "dinput8.dll"));
+
+    /// <summary>
+    /// 只要还有任意 REF 痕迹就允许清理，包括 dinput8 已丢失但目录/配置/缓存仍在的情况。
+    /// </summary>
+    private bool CanCleanupFiles(GameDefinition game)
+    {
+        if (Fs.DirectoryExists(Path.Combine(game.GameDirectory, "reframework")))
+        {
+            return true;
+        }
+
+        if (ReframeworkFiles.Any(name => Fs.FileExists(Path.Combine(game.GameDirectory, name))))
+        {
+            return true;
+        }
+
+        return Fs.DirectoryExists(StoreFor(game.Key));
+    }
 
     /// <summary>
     /// 读取 reframework 配置里的松散文件加载开关；文件或键不存在都按关闭处理。
@@ -353,6 +393,132 @@ public sealed class PrerequisiteService
         state.FirstNativesDownloadedAt = DateTimeOffset.Now;
         SaveState(game.Key, state);
         return await GetStatusAsync(game, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 清理 REFramework / FirstNatives：删除代理 DLL、配置、reframework/ 运行时目录、
+    /// REF 日志/版本文件、VR DLL 和整个下载缓存。mod 库、游戏存档与游戏本体不动。
+    /// </summary>
+    public async Task<PrerequisiteCleanupResult> CleanupAsync(
+        GameDefinition game,
+        IProgress<OperationProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        GameProcessGuard.EnsureNotRunning(game);
+
+        var store = StoreFor(game.Key);
+        var storeExistedBefore = Fs.DirectoryExists(store);
+        var removed = new List<string>();
+        var failed = new List<string>();
+        var targets = ReframeworkFiles
+            .Select(name => (Path: Path.Combine(game.GameDirectory, name), IsDirectory: false))
+            .Append((Path.Combine(game.GameDirectory, "reframework"), true))
+            .ToList();
+        var total = targets.Count + 1;
+
+        using (var installLock = AcquireInstallLock(store))
+        {
+            var index = 0;
+            foreach (var (path, isDirectory) in targets)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                index++;
+                progress?.Report(new OperationProgress(
+                    "prerequisite", "cleanup", index, total, Path.GetFileName(path)));
+                DeletePrerequisitePath(path, isDirectory, removed, failed);
+            }
+
+            // 下载缓存/备份/state 只保留安装锁，锁释放后再删整个目录。
+            if (Fs.DirectoryExists(store))
+            {
+                foreach (var file in Directory.EnumerateFiles(Fs.Long(store)))
+                {
+                    if (Path.GetFileName(file).Equals("install.lock", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        Fs.DeleteFile(file);
+                        removed.Add(file);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        failed.Add($"{Path.GetFileName(file)}: {ex.Message}");
+                    }
+                }
+
+                foreach (var directory in Directory.EnumerateDirectories(Fs.Long(store)))
+                {
+                    try
+                    {
+                        Fs.DeleteDirectory(directory);
+                        removed.Add(directory);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        failed.Add($"{Path.GetFileName(directory)}: {ex.Message}");
+                    }
+                }
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        progress?.Report(new OperationProgress("prerequisite", "cleanup", total, total, "安装缓存"));
+        try
+        {
+            if (Fs.DirectoryExists(store))
+            {
+                Fs.DeleteDirectory(store);
+                if (storeExistedBefore)
+                {
+                    removed.Add(store);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            failed.Add($"{Path.GetFileName(store)}: {ex.Message}");
+        }
+
+        var status = await GetStatusAsync(game, cancellationToken: cancellationToken).ConfigureAwait(false);
+        return new PrerequisiteCleanupResult(removed, failed, status);
+    }
+
+    private static void DeletePrerequisitePath(
+        string path,
+        bool isDirectory,
+        List<string> removed,
+        List<string> failed)
+    {
+        try
+        {
+            if (isDirectory)
+            {
+                if (!Fs.DirectoryExists(path))
+                {
+                    return;
+                }
+
+                Fs.DeleteDirectory(path);
+            }
+            else
+            {
+                if (!Fs.FileExists(path))
+                {
+                    return;
+                }
+
+                Fs.DeleteFile(path);
+            }
+
+            removed.Add(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            failed.Add($"{Path.GetFileName(path)}: {ex.Message}");
+        }
     }
 
     /// <summary>

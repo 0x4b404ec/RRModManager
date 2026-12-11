@@ -50,6 +50,7 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 | `prereq.list` / `prereq.check` | 读取各游戏前置状态 / 手动检查最新版 |
 | `prereq.installReframework` `{gameKey}` | 下载并安装当前游戏的 REFramework；SF6 用 nightly 单体包，其它游戏用 stable 分游戏包 |
 | `prereq.enableLoose` `{gameKey}` | 已装 REFramework 时，把 `re2_fw_config.txt` 的 `LooseFileLoader_Enabled` 设为 true |
+| `prereq.cleanup` `{gameKey}` | 删除该游戏的 REFramework/FirstNatives、配置、运行时目录、日志/VR DLL 与下载缓存；不动 mod |
 | `prereq.installFirstNatives` `{gameKey}` | 下载并安装可选 FirstNatives 插件 |
 | `games.setDirectory` `{gameKey, directory}` | 目录被移动/换盘后更新游戏路径 |
 | `game.running` `{gameKey}` | 只读查询游戏进程是否运行（宿主后台刷新快照，页面轮询） |
@@ -148,6 +149,7 @@ RRModManager.exe --self-test-update --root <目录>
 - **主题**：设置页顶部「外观」支持跟随系统 / 浅色 / 深色；浅色为 zinc 白内容 + 灰侧栏。主题存 `data/config/ui.json`，启动首帧前注入避免闪烁；左栏太阳/月亮按钮左键切换明暗、右键恢复跟随系统；启动页同步明暗。
 - **REFramework / FirstNatives**：设置页「前置组件」按游戏显示状态与下载进度条；SF6 用 nightly 单体 `REFramework.zip`，其它游戏用 stable 分游戏资产，均只安装 `dinput8.dll` 并缓存到 `data/prerequisites/<game>/`；安装后自动把 `re2_fw_config.txt` 的 `LooseFileLoader_Enabled` 设为 `true`。
 - 前置安装用 `data/prerequisites/<game>/install.lock` 做跨进程互斥，双击或两个窗口同时安装会直接提示“正在下载或安装”；下载先写唯一 `.part` 文件再原子替换，上次中断留下的半包会自动删除重下。FirstNatives 可选安装到 `reframework/plugins`，手动检查更新。
+- **清理 REFramework**：设置页每个游戏行有「清理」按钮，只要有任意 REF 残留就显示。确认后删除 `dinput8.dll`、`re2_fw_config.txt`、`reframework/`、REF 日志/revision、两个 VR DLL 和整个下载缓存；mod、存档和游戏本体不动。没有安装记录（手动/未知）会再弹一次确认，游戏运行中禁用。
 - **左栏排序**：游戏/待添加预置图标可拖拽排序，顺序保存到 `data/config/ui.json` 的 `railOrder`；Home 与底部工具固定。
 - **README**：顶部图标、下载入口、GUI/CLI 快速开始、`data/backup` 说明、前置组件和开发文档入口。
 - **启动游戏**：mod 库右上角「启动游戏」用 `steam://rungameid/<AppID>` 交给 Steam 启动，保留覆盖层、云存档和 DRM；未识别 AppID 时提示先到游戏页「识别 Steam」。

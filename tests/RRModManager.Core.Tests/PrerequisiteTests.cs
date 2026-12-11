@@ -191,6 +191,119 @@ public class PrerequisiteTests
         Assert.Contains("正在下载或安装", ex.Message);
     }
 
+    [Fact]
+    public async Task CleanupRemovesReframeworkAndKeepsMods()
+    {
+        using var env = new TestEnv();
+        env.Session.RegisterGame(
+            "sf6",
+            env.GameDirectory,
+            "Street Fighter 6",
+            DeploymentMode.PakMods,
+            ["natives"],
+            presetId: "sf6");
+        var game = env.Session.Games.GetRequired("sf6");
+        WriteGameFile(env.GameDirectory, "dinput8.dll", "dll");
+        WriteGameFile(env.GameDirectory, "re2_fw_config.txt", "LooseFileLoader_Enabled=true");
+        WriteGameFile(env.GameDirectory, "reframework/plugins/FirstNatives.dll", "plugin");
+        WriteGameFile(env.GameDirectory, "reframework/log/ref.log", "log");
+        WriteGameFile(env.GameDirectory, "reframework_revision.txt", "rev");
+        WriteGameFile(env.GameDirectory, "reframework_accessed_files.txt", "accessed");
+        WriteGameFile(env.GameDirectory, "reframework_loose_files.txt", "loose");
+        WriteGameFile(env.GameDirectory, "reframework_faulty_files.txt", "faulty");
+        WriteGameFile(env.GameDirectory, "openvr_api.dll", "vr");
+        WriteGameFile(env.GameDirectory, "openxr_loader.dll", "xr");
+        WriteGameFile(env.GameDirectory, "natives/stm/keep.txt", "keep");
+
+        var store = Path.Combine(env.DataRoot, "prerequisites", "sf6");
+        Directory.CreateDirectory(store);
+        File.WriteAllText(Path.Combine(store, "nightly.zip"), "zip");
+        File.WriteAllText(Path.Combine(store, "state.json"), "{}");
+        File.WriteAllText(Path.Combine(store, "dinput8-backup-20260101-000000.dll"), "old");
+
+        using var http = new HttpClient();
+        var service = new PrerequisiteService(http, env.DataRoot, "test");
+
+        var result = await service.CleanupAsync(game);
+
+        Assert.Empty(result.Failed);
+        Assert.False(File.Exists(Path.Combine(env.GameDirectory, "dinput8.dll")));
+        Assert.False(File.Exists(Path.Combine(env.GameDirectory, "re2_fw_config.txt")));
+        Assert.False(Directory.Exists(Path.Combine(env.GameDirectory, "reframework")));
+        Assert.False(File.Exists(Path.Combine(env.GameDirectory, "openvr_api.dll")));
+        Assert.False(File.Exists(Path.Combine(env.GameDirectory, "openxr_loader.dll")));
+        Assert.False(Directory.Exists(store));
+        Assert.True(File.Exists(Path.Combine(env.GameDirectory, "natives", "stm", "keep.txt")));
+        Assert.False(result.Status.Installed);
+        Assert.False(result.Status.CanCleanup);
+    }
+
+    [Fact]
+    public async Task CleanupIsIdempotent()
+    {
+        using var env = new TestEnv();
+        env.Session.RegisterGame("sf6", env.GameDirectory, "Street Fighter 6", DeploymentMode.PakMods, presetId: "sf6");
+        var game = env.Session.Games.GetRequired("sf6");
+        WriteGameFile(env.GameDirectory, "dinput8.dll", "dll");
+        using var http = new HttpClient();
+        var service = new PrerequisiteService(http, env.DataRoot, "test");
+
+        await service.CleanupAsync(game);
+        var second = await service.CleanupAsync(game);
+
+        Assert.Empty(second.Failed);
+        Assert.Empty(second.Removed);
+        Assert.False(second.Status.CanCleanup);
+    }
+
+    [Fact]
+    public async Task CanCleanupWhenOnlyResidueRemains()
+    {
+        using var env = new TestEnv();
+        env.Session.RegisterGame("sf6", env.GameDirectory, "Street Fighter 6", DeploymentMode.PakMods, presetId: "sf6");
+        var game = env.Session.Games.GetRequired("sf6");
+        Directory.CreateDirectory(Path.Combine(env.GameDirectory, "reframework"));
+        WriteGameFile(env.GameDirectory, "reframework/log/ref.log", "log");
+        using var http = new HttpClient();
+        var service = new PrerequisiteService(http, env.DataRoot, "test");
+
+        var status = await service.GetStatusAsync(game);
+
+        Assert.False(status.Installed);
+        Assert.True(status.CanCleanup);
+    }
+
+    [Fact]
+    public async Task CleanupIsBlockedWhileGameIsRunning()
+    {
+        using var env = new TestEnv();
+        env.Session.RegisterGame("sf6", env.GameDirectory, "Street Fighter 6", DeploymentMode.PakMods, presetId: "sf6");
+        var game = env.Session.Games.GetRequired("sf6");
+        WriteGameFile(env.GameDirectory, "dinput8.dll", "dll");
+        using var http = new HttpClient();
+        var service = new PrerequisiteService(http, env.DataRoot, "test");
+
+        try
+        {
+            GameProcessGuard.ProcessPathsOverride = () => [Path.Combine(env.GameDirectory, "game.exe")];
+            GameProcessGuard.Refresh([game]);
+
+            await Assert.ThrowsAsync<NeedsAttentionException>(() => service.CleanupAsync(game));
+            Assert.True(File.Exists(Path.Combine(env.GameDirectory, "dinput8.dll")));
+        }
+        finally
+        {
+            GameProcessGuard.ResetForTests();
+        }
+    }
+
+    private static void WriteGameFile(string root, string relativePath, string content)
+    {
+        var path = Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
+    }
+
     private static HttpResponseMessage Json(string json) =>
         new(HttpStatusCode.OK) { Content = new StringContent(json) };
 
