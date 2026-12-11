@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { ListChecks, Trash2, Loader2, CheckCircle2, AlertCircle, Clock, Pause, Play, X, FolderOpen } from '@lucide/vue'
 import { rpc } from '../rpc'
 import type { DownloadItem } from '../types'
+import Progress from '../components/ui/Progress.vue'
 
 const props = defineProps<{ items: DownloadItem[] }>()
 const emit = defineEmits<{ (event: 'changed'): void }>()
@@ -147,12 +148,7 @@ async function clearFinished() {
         </div>
 
         <div v-if="item.status === 'running'" class="mt-2">
-          <div class="h-1 overflow-hidden rounded-full bg-border">
-            <div
-              class="h-full rounded-full bg-primary transition-all"
-              :style="{ width: percent(item) === null ? '35%' : `${percent(item)}%` }"
-            />
-          </div>
+          <Progress :value="percent(item) ?? 35" />
           <div class="mt-1 flex justify-between text-[11px] text-muted-foreground">
             <span>{{ progressDetail(item) }}</span>
             <span v-if="percent(item) !== null" class="text-primary">{{ percent(item) }}%</span>

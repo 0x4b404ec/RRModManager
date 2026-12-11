@@ -3,11 +3,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   ArrowDown,
   ArrowUp,
-  ClipboardList,
   ExternalLink,
   FileArchive,
   FolderOpen,
+  Minus,
   Pencil,
+  Plus,
   RefreshCw,
   RotateCcw,
   Trash2,
@@ -15,7 +16,8 @@ import {
 } from '@lucide/vue'
 import { rpc } from '../rpc'
 import { runJob, type JobProgress } from '../jobs'
-import type { DeployPlanView, FluffyCandidate, ModUpdateInfo, StagedMod } from '../types'
+import type { FluffyCandidate, ModUpdateInfo, StagedMod } from '../types'
+import Progress from '../components/ui/Progress.vue'
 
 const props = defineProps<{ gameKey: string | null }>()
 
@@ -24,8 +26,6 @@ const loading = ref(false)
 const error = ref<string | null>(null)
 const filter = ref('')
 const job = ref<(JobProgress & { label: string }) | null>(null)
-const plan = ref<DeployPlanView | null>(null)
-const planOpen = ref(false)
 
 /** 双击标题进入重命名：只改显示名，不重新部署。 */
 const editingId = ref<string | null>(null)
@@ -41,6 +41,7 @@ const bundlePicker = ref<{
   selected: string[]
   previews: Record<string, string>
   hovered: StagedMod | null
+  expanded: Record<string, boolean>
 } | null>(null)
 
 interface PickerNode {
@@ -77,10 +78,7 @@ const bundleTree = computed(() => {
     }
   }
 
-  const sortMembers = (list: StagedMod[]) =>
-    [...list].sort(
-      (a, b) => variantOrder(a) - variantOrder(b) || variantLabel(a).localeCompare(variantLabel(b)),
-    )
+  const sortMembers = (list: StagedMod[]) => [...list].sort(compareMembers)
 
   const build = (mod: StagedMod): PickerNode => {
     const key = (mod.variantName ?? '').trim().toLowerCase()
@@ -96,12 +94,20 @@ const bundleTree = computed(() => {
   ) ?? roots.find((mod) => mod.isDummy)
 
   const top = base
-    ? sortMembers(children.get((base.variantName ?? '').trim().toLowerCase()) ?? [])
+    ? [
+        ...sortMembers(children.get((base.variantName ?? '').trim().toLowerCase()) ?? []),
+        ...roots.filter((mod) => mod.id !== base.id),
+      ]
     : sortMembers(roots)
+
+  const unique = new Map<string, StagedMod>()
+  for (const mod of top) {
+    unique.set(mod.id, mod)
+  }
 
   return {
     title: base?.variantName ?? picker.bundleName,
-    top: top.map(build),
+    top: [...unique.values()].map(build),
   }
 })
 
@@ -111,9 +117,16 @@ function variantLabel(mod: StagedMod) {
 
 function variantOrder(mod: StagedMod) {
   const folder = (mod.sourcePath ?? '').split(/[\\/]/).filter(Boolean).pop() ?? ''
-  const text = folder || variantLabel(mod)
-  const match = text.match(/^(\d+)/)
-  return match ? Number(match[1]) * 1000 + text.length / 1000 : 100000
+  const label = variantLabel(mod)
+  const match = label.match(/^(\d+)/) ?? folder.match(/^(\d+)/)
+  return match ? Number(match[1]) * 1000 : 100000
+}
+
+function compareMembers(a: StagedMod, b: StagedMod) {
+  const byPrefix = variantOrder(a) - variantOrder(b)
+  return byPrefix !== 0
+    ? byPrefix
+    : variantLabel(a).localeCompare(variantLabel(b), undefined, { numeric: true, sensitivity: 'base' })
 }
 
 /** 分组文件夹的 2! / 3! 前缀；用于在二级菜单标题上标出来。 */
@@ -121,6 +134,82 @@ function groupPrefix(mod: StagedMod) {
   const folder = (mod.sourcePath ?? '').split(/[\\/]/).filter(Boolean).pop() ?? ''
   const match = folder.match(/^(\d+!)/)
   return match ? match[1] : ''
+}
+
+interface PickerRow {
+  mod: StagedMod
+  depth: number
+  hasChildren: boolean
+}
+
+/** 把树拍平成带缩进的行；分组展开时才输出子项。 */
+const bundleRows = computed<PickerRow[]>(() => {
+  if (!bundlePicker.value) {
+    return []
+  }
+
+  const rows: PickerRow[] = []
+  const walk = (nodes: PickerNode[], depth: number) => {
+    for (const node of nodes) {
+      const hasChildren = node.children.length > 0
+      rows.push({ mod: node.mod, depth, hasChildren })
+      if (hasChildren && bundlePicker.value?.expanded[node.mod.id]) {
+        walk(node.children, depth + 1)
+      }
+    }
+  }
+
+  walk(bundleTree.value.top, 0)
+  return rows
+})
+
+function toggleGroup(modId: string) {
+  if (!bundlePicker.value) {
+    return
+  }
+
+  bundlePicker.value.expanded = {
+    ...bundlePicker.value.expanded,
+    [modId]: !bundlePicker.value.expanded[modId],
+  }
+}
+
+function clickRow(row: PickerRow) {
+  if (row.hasChildren || row.mod.isDummy) {
+    toggleGroup(row.mod.id)
+    return
+  }
+
+  if (row.depth > 0) {
+    selectBundleChild(row.mod)
+    return
+  }
+
+  toggleBundleMember(row.mod.id)
+}
+
+function allGroupIds(): string[] {
+  const ids: string[] = []
+  const walk = (nodes: PickerNode[]) => {
+    for (const node of nodes) {
+      if (node.children.length > 0) {
+        ids.push(node.mod.id)
+        walk(node.children)
+      }
+    }
+  }
+  walk(bundleTree.value.top)
+  return ids
+}
+
+function toggleAllGroups() {
+  if (!bundlePicker.value) {
+    return
+  }
+
+  const ids = allGroupIds()
+  const anyExpanded = ids.some((id) => bundlePicker.value?.expanded[id])
+  bundlePicker.value.expanded = Object.fromEntries(ids.map((id) => [id, !anyExpanded]))
 }
 
 /** Nexus 更新检查结果（只在用户点「检查更新」后填充）。 */
@@ -419,6 +508,7 @@ function openBundlePicker(mod: StagedMod) {
       .map((member) => member.id),
     previews: {},
     hovered: members.find((member) => !member.isDummy) ?? members[0] ?? null,
+    expanded: {},
   }
 
   for (const member of members) {
@@ -609,32 +699,12 @@ async function checkUpdates() {
   }
 }
 
-async function deploy() {
-  const result = await runWithProgress<{ written: number; removed: number; restored: number }>(
-    '应用变更',
-    'deploy.run',
-    { gameKey: props.gameKey },
-  )
-  if (result) {
-    planOpen.value = false
-  }
-}
-
 async function purge() {
   if (!window.confirm('确定卸载该游戏的全部受管文件？原始文件会从备份还原。')) {
     return
   }
 
   await runWithProgress('卸载', 'purge.run', { gameKey: props.gameKey })
-}
-
-async function openPlan() {
-  try {
-    plan.value = await rpc.call<DeployPlanView>('plan.get', { gameKey: props.gameKey })
-    planOpen.value = true
-  } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
-  }
 }
 
 function openMenu(event: MouseEvent, row: ModRow) {
@@ -780,9 +850,6 @@ const progressFraction = computed(() => {
         <button class="toolbar-button" :disabled="!gameKey" @click="importFromFolder">
           <FolderOpen class="size-3.5" /> 导入目录
         </button>
-        <button class="toolbar-button" :disabled="!gameKey" @click="openPlan">
-          <ClipboardList class="size-3.5" /> 计划
-        </button>
         <button class="toolbar-button" :disabled="!gameKey || checkingUpdates" @click="checkUpdates">
           <RefreshCw class="size-3.5" :class="checkingUpdates ? 'animate-spin' : ''" />
           {{ checkingUpdates ? '检查中…' : '检查更新' }}
@@ -798,15 +865,13 @@ const progressFraction = computed(() => {
 
     <div v-if="job" class="border-b border-border/70 bg-accent/20 px-6 py-2" data-rrm-job-progress>
       <div class="flex items-center gap-2 text-xs text-muted-foreground">
-        <span class="font-medium text-foreground">{{ job.label }}</span>
-        <span>{{ progressText }}</span>
+        <span class="shrink-0 font-medium text-foreground">{{ job.label }}</span>
+        <span class="min-w-0 flex-1 truncate">{{ progressText }}</span>
       </div>
-      <div class="mt-1.5 h-1 overflow-hidden rounded-full bg-border">
-        <div
-          class="h-full rounded-full bg-primary transition-all"
-          :style="{ width: progressFraction === null ? '35%' : `${progressFraction * 100}%` }"
-        />
-      </div>
+      <Progress
+        class="mt-1.5"
+        :value="progressFraction === null ? 35 : progressFraction * 100"
+      />
     </div>
 
     <div v-if="error" class="border-b border-destructive/40 bg-destructive/10 px-6 py-2 text-xs text-destructive">
@@ -974,89 +1039,63 @@ const progressFraction = computed(() => {
 
         <div class="flex min-h-0 flex-1">
           <div class="w-[420px] shrink-0 overflow-auto border-r border-border p-3">
-            <p class="mb-2 px-1 text-[11px] text-muted-foreground">
-              一级选项直接勾选；带「组」的条目是二级菜单，组内单选。悬停看右侧预览与说明。
-            </p>
+            <div class="mb-2 flex items-center justify-between px-1">
+              <span class="text-[11px] text-muted-foreground">
+                树形选项；组内单选，悬停看右侧预览与说明。
+              </span>
+              <button class="rounded border border-border px-2 py-0.5 text-[11px] hover:bg-accent" @click="toggleAllGroups">
+                全部展开/收起
+              </button>
+            </div>
 
-            <div v-for="node in bundleTree.top" :key="node.mod.id" class="mb-1">
-              <template v-if="node.mod.isDummy">
-                <div
-                  class="rounded-md px-2 py-1.5"
-                  :class="bundlePicker.hovered?.id === node.mod.id ? 'bg-accent' : ''"
-                  @mouseenter="bundlePicker.hovered = node.mod"
-                >
-                  <div class="flex items-center gap-2">
-                    <span class="rounded bg-primary/15 px-1 py-0.5 text-[10px] text-primary">组</span>
-                    <span v-if="groupPrefix(node.mod)" class="rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
-                      {{ groupPrefix(node.mod) }}
-                    </span>
-                    <span class="truncate text-sm font-medium">{{ variantLabel(node.mod) }}</span>
-                  </div>
-                  <div class="mt-0.5 truncate pl-7 text-[11px] text-muted-foreground">
-                    {{ node.mod.description || `${node.children.length} 个选项` }}
-                  </div>
-                </div>
-
-                <label
-                  v-for="child in node.children"
-                  :key="child.mod.id"
-                  class="ml-4 mt-0.5 flex cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 transition-colors"
-                  :class="bundlePicker.hovered?.id === child.mod.id ? 'bg-accent' : 'hover:bg-accent/50'"
-                  @mouseenter="bundlePicker.hovered = child.mod"
-                >
-                  <input
-                    type="radio"
-                    class="size-4 accent-[var(--primary)]"
-                    :name="`bundle-group-${node.mod.id}`"
-                    :checked="bundlePicker.selected.includes(child.mod.id)"
-                    @change="selectBundleChild(child.mod)"
-                  />
-                  <img
-                    v-if="bundlePicker.previews[child.mod.id]"
-                    :src="bundlePicker.previews[child.mod.id]"
-                    alt=""
-                    class="h-8 w-12 shrink-0 rounded object-cover"
-                  />
-                  <div class="min-w-0 flex-1">
-                    <div class="truncate text-sm">
-                      {{ variantLabel(child.mod) }}
-                      <span v-if="displayVersion(child.mod)" class="text-xs text-muted-foreground">v{{ displayVersion(child.mod) }}</span>
-                    </div>
-                    <div class="truncate text-[11px] text-muted-foreground">
-                      {{ child.mod.files.length }} 文件 · {{ formatSize(modBytes(child.mod)) }}
-                    </div>
-                  </div>
-                </label>
-              </template>
-
-              <label
-                v-else
-                class="flex cursor-pointer items-center gap-3 rounded-md px-2 py-2 transition-colors"
-                :class="bundlePicker.hovered?.id === node.mod.id ? 'bg-accent' : 'hover:bg-accent/50'"
-                @mouseenter="bundlePicker.hovered = node.mod"
+            <div
+              v-for="row in bundleRows"
+              :key="row.mod.id"
+              class="tree-row flex cursor-pointer items-center gap-2 rounded-md py-1.5 pr-2 transition-colors"
+              :class="bundlePicker.hovered?.id === row.mod.id ? 'bg-accent' : 'hover:bg-accent/50'"
+              :style="{ paddingLeft: `${8 + row.depth * 20}px` }"
+              @mouseenter="bundlePicker.hovered = row.mod"
+              @click="clickRow(row)"
+            >
+              <button
+                v-if="row.hasChildren"
+                class="tree-toggle"
+                :title="bundlePicker.expanded[row.mod.id] ? '收起' : '展开'"
+                @click.stop="toggleGroup(row.mod.id)"
               >
-                <input
-                  type="checkbox"
-                  class="size-4 accent-[var(--primary)]"
-                  :checked="bundlePicker.selected.includes(node.mod.id)"
-                  @change="toggleBundleMember(node.mod.id)"
-                />
-                <img
-                  v-if="bundlePicker.previews[node.mod.id]"
-                  :src="bundlePicker.previews[node.mod.id]"
-                  alt=""
-                  class="h-8 w-12 shrink-0 rounded object-cover"
-                />
-                <div class="min-w-0 flex-1">
-                  <div class="truncate text-sm">
-                    {{ variantLabel(node.mod) }}
-                    <span v-if="displayVersion(node.mod)" class="text-xs text-muted-foreground">v{{ displayVersion(node.mod) }}</span>
-                  </div>
-                  <div class="truncate text-[11px] text-muted-foreground">
-                    {{ node.mod.files.length }} 文件 · {{ formatSize(modBytes(node.mod)) }}
-                  </div>
-                </div>
-              </label>
+                <component :is="bundlePicker.expanded[row.mod.id] ? Minus : Plus" class="size-3" />
+              </button>
+              <span v-else class="size-4 shrink-0" />
+
+              <span
+                v-if="row.hasChildren || row.mod.isDummy"
+                class="size-4 shrink-0 rounded-sm border border-border bg-muted"
+              />
+              <input
+                v-else
+                class="tree-check shrink-0"
+                :type="row.depth > 0 ? 'radio' : 'checkbox'"
+                :name="row.depth > 0 ? `bundle-group-${row.mod.addonFor ?? row.depth}` : undefined"
+                :checked="bundlePicker.selected.includes(row.mod.id)"
+                @click.stop
+                @change="row.depth > 0 ? selectBundleChild(row.mod) : toggleBundleMember(row.mod.id)"
+              />
+
+              <span
+                class="min-w-0 flex-1 truncate text-sm"
+                :class="row.hasChildren || row.mod.isDummy ? 'font-medium' : ''"
+              >
+                <span
+                  v-if="row.hasChildren && groupPrefix(row.mod)"
+                  class="mr-1 rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground"
+                >
+                  {{ groupPrefix(row.mod) }}
+                </span>
+                {{ variantLabel(row.mod) }}
+              </span>
+              <span v-if="displayVersion(row.mod)" class="shrink-0 text-[11px] text-muted-foreground">
+                v{{ displayVersion(row.mod) }}
+              </span>
             </div>
 
             <div v-if="bundleTree.top.length === 0" class="px-2 py-6 text-xs text-muted-foreground">
@@ -1102,71 +1141,6 @@ const progressFraction = computed(() => {
       </div>
     </div>
 
-    <!-- 计划预览：部署前看清楚改哪些文件、有没有冲突/阻塞 -->
-    <div
-      v-if="planOpen && plan"
-      class="absolute inset-0 z-40 flex items-center justify-center bg-black/60 p-6"
-      @click.self="planOpen = false"
-    >
-      <div class="flex max-h-full w-[720px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
-        <div class="flex items-center gap-2 border-b border-border px-5 py-3">
-          <h2 class="text-sm font-semibold">部署计划</h2>
-          <span class="text-xs text-muted-foreground">
-            写入 {{ plan.writes.length }} · 删除 {{ plan.removes.length }} · 还原 {{ plan.restores.length }}
-          </span>
-          <button class="icon-button ml-auto" @click="planOpen = false"><X class="size-4" /></button>
-        </div>
-
-        <div class="flex-1 space-y-3 overflow-auto px-5 py-4 text-xs">
-          <p v-if="plan.isNoOp" class="text-muted-foreground">已经是目标状态，无需变更。</p>
-
-          <div v-if="plan.problems.length" class="rounded-md border border-destructive/40 bg-destructive/10 p-3">
-            <div class="mb-1 font-medium text-destructive">阻塞 {{ plan.problems.length }} 项</div>
-            <ul class="space-y-1">
-              <li v-for="problem in plan.problems.slice(0, 20)" :key="problem.path + problem.kind" class="text-destructive/90">
-                [{{ problem.kind }}] {{ problem.path }} {{ problem.message }}
-              </li>
-            </ul>
-          </div>
-
-          <div v-if="plan.conflicts.length" class="rounded-md border border-destructive/40 bg-destructive/10 p-3">
-            <div class="mb-1 font-medium text-destructive">冲突 {{ plan.conflicts.length }} 处（会阻塞部署，请先停用其中一个）</div>
-            <ul class="space-y-1">
-              <li v-for="conflict in plan.conflicts.slice(0, 20)" :key="conflict.path">
-                {{ conflict.path }} ← {{ conflict.winnerModId }}
-              </li>
-            </ul>
-          </div>
-
-          <div v-if="plan.writes.length">
-            <div class="mb-1 font-medium">写入/更新</div>
-            <ul class="space-y-0.5 font-mono text-muted-foreground">
-              <li v-for="write in plan.writes.slice(0, 100)" :key="write.path">{{ write.kind }} {{ write.path }}</li>
-            </ul>
-            <p v-if="plan.writes.length > 100" class="mt-1 text-muted-foreground">… 另有 {{ plan.writes.length - 100 }} 项</p>
-          </div>
-
-          <div v-if="plan.removes.length">
-            <div class="mb-1 font-medium">删除</div>
-            <ul class="space-y-0.5 font-mono text-muted-foreground">
-              <li v-for="path in plan.removes.slice(0, 50)" :key="path">{{ path }}</li>
-            </ul>
-          </div>
-
-          <div v-if="plan.restores.length">
-            <div class="mb-1 font-medium">还原原文件</div>
-            <ul class="space-y-0.5 font-mono text-muted-foreground">
-              <li v-for="path in plan.restores.slice(0, 50)" :key="path">{{ path }}</li>
-            </ul>
-          </div>
-        </div>
-
-        <div class="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
-          <button class="toolbar-button" @click="planOpen = false">关闭</button>
-          <button class="toolbar-button primary" :disabled="plan.hasBlockers" @click="deploy">应用变更</button>
-        </div>
-      </div>
-    </div>
   </section>
 </template>
 
@@ -1232,5 +1206,38 @@ const progressFraction = computed(() => {
 
 .menu-item:hover {
   background: var(--accent);
+}
+
+.tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+
+.tree-toggle:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.tree-check {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 1rem;
+  height: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.2rem;
+  background: transparent;
+}
+
+.tree-check:checked {
+  border-color: var(--primary);
+  background: var(--primary);
 }
 </style>
