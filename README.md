@@ -1,46 +1,134 @@
-# RRModManager
+<p align="center">
+  <img src="docs/assets/icon-512.png" width="128" alt="RRModManager icon" />
+</p>
 
-RE Engine 系游戏（RE2/3/4 Remake、RE8、DMC5、MH Rise 等）的 mod 管理器。只复制文件并记账，**不改写游戏 `.pak`**；松散文件加载交给 REFramework。当前只有 CLI（`rrm`）。
+<h1 align="center">RRModManager</h1>
+
+<p align="center">
+  RE Engine 游戏 mod 管理器：松散文件部署、Fluffy 导入、Nexus 接入、REFramework 前置管理。
+  <br />
+  Windows · .NET 8 · WebView2 + Vue 3
+</p>
+
+<p align="center">
+  <a href="https://github.com/0x4b404ec/RRModManager/releases/latest"><strong>下载最新版</strong></a>
+  ·
+  <a href="docs/usage.md">使用文档</a>
+  ·
+  <a href="docs/verification.md">测试与限制</a>
+</p>
+
+## 特点
+
+- **不改写游戏 `.pak`**：只部署松散文件和 `pak_mods`，加载交给 REFramework。
+- **部署可撤销**：覆盖前备份原文件，卸载时按 SHA256 精确还原。
+- **Fluffy 兼容**：支持 Fluffy 压缩包/目录，按 `modinfo.ini` 拆成合集，`AddonFor` / `Dummymod` 组成二级选项树。
+- **Fluffy 游戏目录导入**：直接选择或拖入 `Games/<游戏>` / `Mods`，逐项导入压缩包和文件夹。
+- **压缩包懒加载**：导入只记录元数据与文件清单，启用部署时才从 `Mods` 里的压缩包写目标。
+- **Nexus 接入**：API key 本地加密；支持搜索、安装、检查更新和 `nxm://` 链接。
+- **前置组件**：每个游戏独立下载并安装 REFramework；FirstNatives 作为可选组件。
+- **现代界面**：明暗主题、无标题栏、小怪兽启动页、拖拽排序、应用内确认框。
+- **左栏排序**：游戏与待添加预置图标可拖拽排序，顺序保存在 `data/config/ui.json`。
+
+![启动页](docs/assets/splash-preview-light.png)
 
 ## 快速开始
 
-```powershell
-dotnet build
-$rrm = "src/RRModManager.Cli/bin/Debug/net8.0/rrm.exe"
+1. 从 [Releases](https://github.com/0x4b404ec/RRModManager/releases/latest) 下载：
+   - `RRModManager-<版本>-win-x64-ui-selfcontained.zip`（推荐，自带运行时）
+   - 或 `ui-frameworkdependent.zip`（需要 .NET 8 Desktop Runtime）
+2. 解压后运行 `RRModManager.exe`。
+3. 在「设置 → 支持的游戏」选择游戏目录。
+4. 进入「mod 库」：
+   - 「导入压缩包」导入单个 mod；
+   - 下拉里的「导入 Fluffy 目录」接管整个 Fluffy `Mods`；
+   - 打开开关即写入游戏，关闭即移除。
 
-& $rrm game add re4 --dir "D:\Steam\steamapps\common\RESIDENT EVIL 4  BIOHAZARD RE4" --preset re4
-& $rrm game presets           # 内置 sf6 / tekken8 / re2 / re3 / re4 / re8 / re9
-& $rrm import "D:\Downloads\HD Alice.zip" --game re4
-& $rrm enable hd-alice --game re4
-& $rrm plan   --game re4      # 先看影响面
-& $rrm deploy --game re4
-& $rrm purge  --game re4      # 回到原版
+游戏目录里没有 REFramework 时，mod 库顶部会提示并可直接为本游戏安装。
+
+## CLI
+
+```powershell
+rrm game add re4 --dir "D:\Steam\steamapps\common\RESIDENT EVIL 4  BIOHAZARD RE4" --preset re4
+rrm import "D:\Downloads\HD Alice.zip" --game re4
+rrm enable hd-alice --game re4
+rrm plan   --game re4
+rrm deploy --game re4
+rrm purge  --game re4
+rrm status --game re4
 ```
 
-数据放在程序目录下的 `data/`（便携，不写用户目录），`--root <目录>` 可改；程序目录不可写时会直接报错提示换目录。
+## 数据目录
+
+默认数据放在程序目录下，便携、不写用户目录：
+
+```text
+RRModManager.exe
+Games/                        玩家可见的 mod 与下载包（与 exe 同级）
+  <game>/Mods/                压缩包直接放这里；目录来源使用 <modId>/files/
+  <game>/mods.json            该游戏的 mod 元数据索引
+data/                         内部状态
+  config/                     游戏、UI、Nexus 配置
+  state/                      manifest / selection / journal
+  backup/<sha256>             被覆盖原文件的内容寻址备份
+  prerequisites/<game>/       REFramework / FirstNatives 下载缓存
+  tmp/                        导入临时区
+```
+
+`data/backup` **不是 mod 备份**：部署覆盖游戏原文件前，按 SHA256 保存一份原文件；同一文件只存一次，卸载时按哈希还原。
+
+## REFramework 与 FirstNatives
+
+- REFramework 按游戏从 stable Release 下载对应资产，保存到 `data/prerequisites/<game>/`，只安装 `dinput8.dll`。
+- 不做全游戏共享：每个游戏有自己的版本记录。
+- FirstNatives 是可选旧插件，安装到 `reframework/plugins/FirstNatives.dll`；REFramework 1.5.5+ 可优先使用自带的 LooseFileLoader。
+- 非光追版 RE2/RE3/RE7 需要对应 TDB 资产时，目前请手动下载对应 zip。
+
+## 支持的游戏
+
+内置预设：`sf6`、`tekken8`、`re2`、`re3`、`re4`、`re8`、`re9`。
+
+REFramework stable 资产映射：`SF6`、`RE2`、`RE3`、`RE4`、`RE7`、`RE8`、`DMC5`、`MHRISE`、`DD2`、`MHWILDS`。没有 stable 映射的游戏会显示提示，不会假装安装成功。
+
+## 开发
+
+```powershell
+dotnet build
+dotnet test
+dotnet build src/RRModManager.App -c Release
+```
+
+前端：
+
+```powershell
+cd web
+npm install
+npm run dev
+```
+
+目录：
+
+```text
+src/RRModManager.Core    领域层：库、计划、部署、Nexus、前置组件、JSON-RPC
+src/RRModManager.Cli     rrm 命令行
+src/RRModManager.App     WinForms + WebView2 薄宿主
+web/                     Vue 3 + Tailwind 4 + shadcn-vue 约定
+tests/                   xunit
+docs/                    使用、UI、Nexus、发布、设计文档
+```
+
+## 第三方
+
+- REFramework（praydog，MIT）— 松散文件 / pak_mods 加载；
+- FirstNatives（nfh994 / FluffyQuack fork）— 可选 natives 优先加载插件；
+- SharpCompress（MIT）— zip / 7z / rar / tar 读取；
+- WebView2（Microsoft）— 桌面界面宿主。
 
 ## 文档
 
 - [使用手册](docs/usage.md)
-  全部命令、参数、退出码，以及冲突、收编、拒绝覆盖等行为约定。
-- [Nexus Mods 集成](docs/nexus.md)
-  在工具里搜 mod、下载、导入并启用；API key 本地 DPAPI 加密，支持免费账号的下载键。
 - [桌面界面](docs/ui.md)
-  WebView2 薄宿主 + Vue 3 + Tailwind 4 的分层与开发方式；P1 提供库/游戏/部署状态只读页。
+- [Nexus Mods 集成](docs/nexus.md)
 - [测试与已知限制](docs/verification.md)
-  怎么跑测试、覆盖了什么、7z/rar 与预设路径的手工验证步骤、M1 的边界。
 - [发布与更新](docs/release.md)
-  tag 触发 GitHub Release 出两个单文件包 + SHA256SUMS（只在 `v*` tag 跑，其余提交不跑 Actions）。
 - [设计文档](docs/superpowers/specs/2026-12-09-rrmodmanager-design.md)
-  部署模型（staging + manifest + 事务日志）、路径白名单、顶层目录判定、CLI 契约与验收标准。
-
-## 目录
-
-```
-src/RRModManager.Core   领域层：路径、解包、库、游戏配置、计划、事务、状态、Nexus、JSON-RPC
-src/RRModManager.Cli    rrm 命令（只做参数校验与排版）
-src/RRModManager.App    WebView2 薄宿主（窗口 + 消息转发，无业务）
-web/                    Vue 3 + Vite + Tailwind 4 前端
-tests/                  xunit，假游戏目录 + 临时压缩包
-docs/                   文档
-```
