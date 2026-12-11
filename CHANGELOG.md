@@ -1,5 +1,15 @@
 # 更新记录
 
+## 0.5.3
+
+- 应用自更新显示完整进度：检查版本 → 下载（真实字节百分比）→ SHA256 校验 → 解包 → 替换文件；更新按钮同时显示安装包大小。
+- 更新任务状态提升到模块级：切到其它页面再回设置页仍显示同一进度，任务结束前不会重复触发第二次替换。
+- REFramework / FirstNatives 安装在设置页显示进度条与已下载/总大小；下载中禁用重复安装按钮。
+- 修复并发安装或上次下载中断导致的 `The process cannot access the file ... because it is being used by another process`：
+  - `data/prerequisites/<game>/install.lock` 跨进程互斥，双击或双窗口同时安装会提示“正在下载或安装”；
+  - 先写唯一 `.part` 临时文件再原子替换，半包不会再被当成完整缓存；
+  - 启动安装前探测缓存，损坏/半包自动删除重下，被其它进程占用时给出明确提示。
+
 ## 0.5.2
 
 - SF6 改用 REFramework nightly 单体 `REFramework.zip`：stable 1.5.9.1 停在 2025-03，SF6 2026-05 的 Ingrid 更新后 stable 会注入失败，必须用 nightly。其它游戏仍用 stable 分游戏资产。
