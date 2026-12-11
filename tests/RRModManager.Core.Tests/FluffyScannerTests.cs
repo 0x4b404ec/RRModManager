@@ -254,6 +254,63 @@ public class FluffyScannerTests
     }
 
     [Fact]
+    public void ImportFluffyLibraryImportsEachArchiveAndFolder()
+    {
+        using var env = new TestEnv();
+        var gameFolder = Path.Combine(env.BaseDirectory, "fluffy-game");
+        var modsRoot = Path.Combine(gameFolder, "Mods");
+        Directory.CreateDirectory(modsRoot);
+
+        TestEnv.CreateZip(Path.Combine(modsRoot, "Outfit Pack 1.1.zip"),
+        [
+            ("Pack/(Base)/modinfo.ini", "name=(Base)\nDummymod=True"),
+            ("Pack/1) Main/modinfo.ini", "name=1) Main\nAddonFor=(Base)"),
+            ("Pack/1) Main/natives/a.txt", "a"),
+        ]);
+        TestEnv.CreateZip(Path.Combine(modsRoot, "Plain.zip"),
+        [
+            ("natives/plain.txt", "p"),
+        ]);
+
+        var folderMod = Path.Combine(modsRoot, "Folder Mod");
+        Directory.CreateDirectory(Path.Combine(folderMod, "natives"));
+        File.WriteAllText(Path.Combine(folderMod, "modinfo.ini"), "name=Folder Mod");
+        File.WriteAllText(Path.Combine(folderMod, "natives", "folder.txt"), "f");
+        File.WriteAllText(Path.Combine(modsRoot, "readme.txt"), "not a mod");
+
+        var scan = env.Session.Fluffy.ScanLibrary(gameFolder);
+        Assert.True(scan.IsLibrary);
+        Assert.Equal(3, scan.Items.Count);
+        Assert.Contains(scan.Skipped, item => item.Contains("readme.txt", StringComparison.Ordinal));
+
+        var result = env.Session.ImportFluffyLibrary("test", gameFolder);
+
+        Assert.Equal(3, result.ImportedSources);
+        Assert.Empty(result.Failed);
+        Assert.Contains(result.Warnings, warning => warning.Contains("fluffy-game", StringComparison.Ordinal));
+
+        var mods = env.Library.List();
+        Assert.Contains(mods, mod => mod.Name == "Plain" && mod.PackagePath is not null);
+        Assert.Contains(mods, mod => mod.Name == "Folder Mod");
+        Assert.Equal(2, mods.Count(mod => mod.BundleId is not null));
+        Assert.Single(mods.Where(mod => mod.BundleId is not null).Select(mod => mod.BundleId).Distinct());
+
+        var before = mods.Count;
+        env.Session.ImportFluffyLibrary("test", gameFolder);
+        Assert.Equal(before, env.Library.List().Count);
+    }
+
+    [Fact]
+    public void ScanLibraryRejectsDirectoryWithoutMods()
+    {
+        using var env = new TestEnv();
+        var scan = env.Session.Fluffy.ScanLibrary(env.SourcesDirectory);
+
+        Assert.False(scan.IsLibrary);
+        Assert.Empty(scan.Items);
+    }
+
+    [Fact]
     public void RemoveModRejectsEnabledModAndDeletesDisabledOne()
     {
         using var env = new TestEnv();

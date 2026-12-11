@@ -144,6 +144,34 @@ public sealed class RrmRpcService
             };
         });
 
+        dispatcher.On("fluffy.importLibrary", parameters =>
+        {
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
+            var path = RpcParams.RequireString(parameters, "path");
+            var result = session.ImportFluffyLibrary(gameKey, path, Progress);
+
+            return new
+            {
+                imported = result.ImportedSources,
+                skipped = result.Skipped,
+                failed = result.Failed,
+                warnings = result.Warnings,
+            };
+        });
+
+        dispatcher.On("fluffy.scanLibrary", parameters =>
+        {
+            var scan = session.Fluffy.ScanLibrary(RpcParams.RequireString(parameters, "path"));
+            return new
+            {
+                isLibrary = scan.IsLibrary,
+                modsRoot = scan.ModsRoot,
+                gameFolderName = scan.GameFolderName,
+                items = scan.Items.Count,
+                skipped = scan.Skipped.Count,
+            };
+        });
+
         dispatcher.On("games.setPinned", parameters =>
         {
             var presetId = RpcParams.RequireString(parameters, "presetId");
@@ -508,9 +536,14 @@ public sealed class RrmRpcService
             };
         });
 
-        dispatcher.On("ui.settings.get", _ => new
+        dispatcher.On("ui.settings.get", _ =>
         {
-            closeToTray = session.UiSettings.Get().CloseToTray,
+            var settings = session.UiSettings.Get();
+            return new
+            {
+                closeToTray = settings.CloseToTray,
+                theme = NormalizeTheme(settings.Theme),
+            };
         });
 
         dispatcher.On("ui.settings.set", parameters =>
@@ -521,8 +554,13 @@ public sealed class RrmRpcService
                 settings.CloseToTray = closeToTray;
             }
 
+            if (RpcParams.GetString(parameters, "theme") is { Length: > 0 } theme)
+            {
+                settings.Theme = NormalizeTheme(theme);
+            }
+
             session.UiSettings.Save(settings);
-            return new { closeToTray = settings.CloseToTray };
+            return new { closeToTray = settings.CloseToTray, theme = settings.Theme };
         });
 
         dispatcher.On("nexus.status", _ =>
@@ -601,6 +639,13 @@ public sealed class RrmRpcService
 
         return dispatcher;
     }
+
+    private static string NormalizeTheme(string? theme) => theme?.Trim().ToLowerInvariant() switch
+    {
+        "light" => "light",
+        "dark" => "dark",
+        _ => "system",
+    };
 
     private static string ModeName(DeploymentMode mode) => mode switch
     {

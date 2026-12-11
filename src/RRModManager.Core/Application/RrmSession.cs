@@ -37,6 +37,13 @@ public sealed record GameRegistration(
     IReadOnlyList<string> ManagedPaths,
     bool RequiresReframework);
 
+public sealed record FluffyLibraryImportResult(
+    int ImportedSources,
+    IReadOnlyList<ImportResult> Imported,
+    IReadOnlyList<string> Skipped,
+    IReadOnlyList<string> Failed,
+    IReadOnlyList<string> Warnings);
+
 /// <summary>
 /// CLI 与未来 GUI 共用的门面：把"库 + 游戏配置 + 选择 + 计划 + 执行"拼成一个动作，
 /// 界面层不需要知道 manifest / journal 的存在。
@@ -363,7 +370,8 @@ public sealed class RrmSession
         IProgress<OperationProgress>? progress = null)
     {
         var game = Games.GetRequired(gameKey);
-        var candidates = Fluffy.Scan(sourcePath);        if (selectedKeys is { Count: > 0 })
+        var candidates = Fluffy.Scan(sourcePath);
+        if (selectedKeys is { Count: > 0 })
         {
             var selected = new HashSet<string>(selectedKeys, StringComparer.OrdinalIgnoreCase);
             candidates = candidates.Where(candidate => selected.Contains(candidate.Key)).ToList();
@@ -622,6 +630,80 @@ public sealed class RrmSession
         }
 
         return results;
+    }
+
+    /// <summary>
+    /// 导入 Fluffy 游戏目录（或 Mods 目录）下的每个压缩包/文件夹。
+    /// 每个直接子项独立成来源；坏包/空目录跳过并汇总，不中止整次导入。
+    /// </summary>
+    public FluffyLibraryImportResult ImportFluffyLibrary(
+        string gameKey,
+        string sourcePath,
+        IProgress<OperationProgress>? progress = null)
+    {
+        var game = Games.GetRequired(gameKey);
+        var scan = Fluffy.ScanLibrary(sourcePath);
+        if (!scan.IsLibrary)
+        {
+            throw new UsageException("不是 Fluffy 游戏目录：请选择 Games/<游戏> 或其中的 Mods 目录");
+        }
+
+        if (scan.Items.Count == 0)
+        {
+            var suffix = scan.Skipped.Count == 0 ? string.Empty : $"（跳过 {scan.Skipped.Count} 项）";
+            throw new UsageException($"Mods 目录里没有可导入的压缩包或 mod 文件夹{suffix}");
+        }
+
+        var imported = new List<ImportResult>();
+        var importedSources = 0;
+        var failed = new List<string>();
+        var warnings = new List<string>();
+        if (!string.IsNullOrWhiteSpace(scan.GameFolderName) &&
+            !LooksLikeGameFolder(game, scan.GameFolderName))
+        {
+            warnings.Add($"来源目录「{scan.GameFolderName}」与当前游戏「{game.DisplayName}」不同，已按当前游戏导入");
+        }
+
+        for (var index = 0; index < scan.Items.Count; index++)
+        {
+            var item = scan.Items[index];
+            progress?.Report(new OperationProgress(
+                ActivityNames.Import, "fluffy-library", index, scan.Items.Count, item.Name));
+
+            try
+            {
+                if (item.IsSingle)
+                {
+                    imported.Add(Import(item.SourcePath, gameKey));
+                }
+                else
+                {
+                    imported.AddRange(ImportFluffy(gameKey, item.SourcePath));
+                }
+
+                importedSources++;
+            }
+            catch (Exception ex) when (
+                ex is RrmException or IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                failed.Add($"{item.Name}: {ex.Message}");
+            }
+        }
+
+        progress?.Report(new OperationProgress(
+            ActivityNames.Import, "fluffy-library", scan.Items.Count, scan.Items.Count, "完成"));
+        return new FluffyLibraryImportResult(importedSources, imported, scan.Skipped, failed, warnings);
+    }
+
+    private static bool LooksLikeGameFolder(GameDefinition game, string folder)
+    {
+        var normalized = folder.Replace(" ", string.Empty, StringComparison.Ordinal).ToLowerInvariant();
+        var key = game.Key.Replace(" ", string.Empty, StringComparison.Ordinal).ToLowerInvariant();
+        var display = game.DisplayName.Replace(" ", string.Empty, StringComparison.Ordinal).ToLowerInvariant();
+        return normalized.Contains(key, StringComparison.Ordinal) ||
+               key.Contains(normalized, StringComparison.Ordinal) ||
+               normalized.Contains(display, StringComparison.Ordinal) ||
+               display.Contains(normalized, StringComparison.Ordinal);
     }
 
     /// <summary>写操作的独占锁；GUI 会持有整个进程生命周期，CLI 只在单条命令期间持有。</summary>

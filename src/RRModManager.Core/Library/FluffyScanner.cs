@@ -28,6 +28,22 @@ public sealed record FluffyCandidate(
     IReadOnlyList<PackageFile>? PackageFiles = null,
     string? PreviewEntry = null);
 
+/// <summary>Fluffy Mods 目录下的一次导入来源：一个压缩包或一个文件夹。</summary>
+public sealed record FluffyLibraryItem(
+    string SourcePath,
+    string Name,
+    bool IsSingle,
+    IReadOnlyList<FluffyCandidate> Candidates);
+
+/// <summary>Fluffy 游戏目录扫描结果。</summary>
+public sealed record FluffyLibraryScan(
+    bool IsLibrary,
+    string? ModsRoot,
+    string? GameFolderName,
+    IReadOnlyList<FluffyLibraryItem> Items,
+    IReadOnlyList<string> Skipped);
+
+
 /// <summary>
 /// 扫描 Fluffy Mod Manager 的 mod 来源（目录或压缩包）。
 ///
@@ -57,6 +73,99 @@ public sealed class FluffyScanner
         }
 
         return ScanArchive(full);
+    }
+
+    /// <summary>
+    /// 扫描 Fluffy 游戏目录（&lt;game&gt;）或其 Mods 目录：
+    /// 只看 Mods 的直接子项，每个压缩包/文件夹独立成来源，不递归整个 Games。
+    /// </summary>
+    public FluffyLibraryScan ScanLibrary(string sourcePath)
+    {
+        var full = Path.GetFullPath(sourcePath);
+        if (!Fs.DirectoryExists(full))
+        {
+            throw new UsageException($"Fluffy 目录不存在: {full}");
+        }
+
+        var modsRoot = ResolveModsRoot(full);
+        if (modsRoot is null)
+        {
+            return new FluffyLibraryScan(false, null, null, [], []);
+        }
+
+        var gameFolder = Path.GetFileName(Path.GetDirectoryName(modsRoot.TrimEnd(
+            Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+        var items = new List<FluffyLibraryItem>();
+        var skipped = new List<string>();
+
+        foreach (var entry in Directory.EnumerateFileSystemEntries(Fs.Long(modsRoot))
+                     .OrderBy(path => path, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var name = Path.GetFileName(entry);
+            if (Fs.DirectoryExists(entry))
+            {
+                var candidates = ScanDirectory(entry);
+                if (candidates.Count > 0)
+                {
+                    items.Add(new FluffyLibraryItem(entry, name, false, candidates));
+                }
+                else if (LooksLikeContentDirectory(entry))
+                {
+                    items.Add(new FluffyLibraryItem(entry, name, true, []));
+                }
+                else
+                {
+                    skipped.Add($"跳过空/非 mod 文件夹: {name}");
+                }
+
+                continue;
+            }
+
+            if (!ArchiveExtractor.IsSupportedArchive(entry))
+            {
+                skipped.Add($"跳过非压缩文件: {name}");
+                continue;
+            }
+
+            try
+            {
+                var candidates = ScanArchive(entry);
+                items.Add(new FluffyLibraryItem(
+                    entry,
+                    Path.GetFileNameWithoutExtension(entry),
+                    candidates.Count == 0,
+                    candidates));
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                skipped.Add($"{name}: {ex.Message}");
+            }
+        }
+
+        return new FluffyLibraryScan(true, modsRoot, gameFolder, items, skipped);
+    }
+
+    private static string? ResolveModsRoot(string directory)
+    {
+        var trimmed = directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (Path.GetFileName(trimmed).Equals("Mods", StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed;
+        }
+
+        var mods = Path.Combine(trimmed, "Mods");
+        return Fs.DirectoryExists(mods) ? mods : null;
+    }
+
+    private static bool LooksLikeContentDirectory(string directory)
+    {
+        var names = RelativeFiles(directory);
+        return names.Any(name =>
+            name.EndsWith(".pak", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("natives/", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("nativePC/", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("reframework/", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Polaris/", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>启动时清理老版本遗留的解包目录。</summary>

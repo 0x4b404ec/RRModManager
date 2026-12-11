@@ -174,6 +174,41 @@ public class RrmRpcServiceTests
     }
 
     [Fact]
+    public void UiSettingsRoundTripsTheme()
+    {
+        using var env = new TestEnv();
+        var dispatcher = Create(env);
+
+        Call(dispatcher, "ui.settings.set", """{"theme":"light"}""").Dispose();
+        using var document = Call(dispatcher, "ui.settings.get");
+
+        Assert.Equal("light", document.RootElement
+            .GetProperty("result")
+            .GetProperty("theme")
+            .GetString());
+    }
+
+    [Fact]
+    public void FluffyImportLibraryImportsModsFolderThroughRpc()
+    {
+        using var env = new TestEnv();
+        var gameRoot = Path.Combine(env.BaseDirectory, "fluffy-game");
+        var modsRoot = Path.Combine(gameRoot, "Mods");
+        Directory.CreateDirectory(modsRoot);
+        TestEnv.CreateZip(Path.Combine(modsRoot, "Plain.zip"), [("natives/a.txt", "a")]);
+
+        using var document = Call(
+            Create(env),
+            "fluffy.importLibrary",
+            JsonSerializer.Serialize(new { gameKey = "test", path = gameRoot }));
+
+        var result = document.RootElement.GetProperty("result");
+        Assert.Equal(1, result.GetProperty("imported").GetInt32());
+        Assert.Equal(0, result.GetProperty("failed").GetArrayLength());
+        Assert.Single(env.Library.List());
+    }
+
+    [Fact]
     public void ImportDeployAndPurgeThroughRpc()
     {
         using var env = new TestEnv();
