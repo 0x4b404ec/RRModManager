@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.5.1
+
+- 启动与首页优化：`app.info / games.list / games.presets / ui.settings` 并行请求，首页不再重复请求 `games.list`；游戏图标与下载状态移到首屏之后加载，启动页只等必要数据。
+- 自检日志新增启动阶段与前端 RPC 耗时，便于定位冷启动瓶颈。
+- README 默认推荐框架依赖版（约 2–3 MB），自包含版保留为免运行时备选。
+- `Mods` 目录里直接放入的压缩包会自动识别：有 `modinfo.ini` 按 Fluffy 合集/变体导入，没有的按普通包导入；启动时后台识别，进入 mod 库和手动刷新时补齐；未启用且来源已消失的条目自动清理，仍启用的保留并等待 `missing-source`。
+- 卸载（purge）成功后清空该游戏的启用集合，mod 库开关同步变为关闭。
+- REFramework 缺失提示改为按可获取的 stable 资产判断；SF6 等 `requiresReframework=false` 但支持 REFramework 的游戏也会提示并能直接安装。
+
 ## 0.5.0
 
 - 新增 REFramework / FirstNatives 前置组件：按游戏从 REFramework stable Release 下载对应资产，缓存到 `data/prerequisites/<game>/`，只安装 `dinput8.dll`；FirstNatives 可选安装到 `reframework/plugins`，支持手动检查更新。
