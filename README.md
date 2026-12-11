@@ -90,33 +90,6 @@ data/                         内部状态
 
 REFramework stable 资产映射：`SF6`、`RE2`、`RE3`、`RE4`、`RE7`、`RE8`、`DMC5`、`MHRISE`、`DD2`、`MHWILDS`。没有 stable 映射的游戏会显示提示，不会假装安装成功。
 
-## 开发
-
-```powershell
-dotnet build
-dotnet test
-dotnet build src/RRModManager.App -c Release
-```
-
-前端：
-
-```powershell
-cd web
-npm install
-npm run dev
-```
-
-目录：
-
-```text
-src/RRModManager.Core    领域层：库、计划、部署、Nexus、前置组件、JSON-RPC
-src/RRModManager.Cli     rrm 命令行
-src/RRModManager.App     WinForms + WebView2 薄宿主
-web/                     Vue 3 + Tailwind 4 + shadcn-vue 约定
-tests/                   xunit
-docs/                    使用、UI、Nexus、发布、设计文档
-```
-
 ## 第三方
 
 - REFramework（praydog，MIT）— 松散文件 / pak_mods 加载；
@@ -126,6 +99,8 @@ docs/                    使用、UI、Nexus、发布、设计文档
 
 ## 文档
 
+- [开发与构建](docs/development.md)
+  环境、构建、前端开发、自检命令与目录结构。
 - [使用手册](docs/usage.md)
 - [桌面界面](docs/ui.md)
 - [Nexus Mods 集成](docs/nexus.md)
