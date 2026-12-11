@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.5.5
+
+- 设置页「前置组件」新增「清理」：删除 `dinput8.dll`、`re2_fw_config.txt`、`reframework/`、REF 日志、`reframework_revision.txt`、`openvr_api.dll` / `openxr_loader.dll`，以及 `data/prerequisites/<game>/` 下载包、state、备份和锁；mod、存档和游戏本体不动。
+- 只有残余文件（没有 `dinput8.dll`）也显示清理；手动/未知安装需二次确认；游戏运行中禁用清理。
+- 清理走后台任务并显示进度，完成后刷新前置状态。
+
 ## 0.5.4
 
 - 游戏运行中禁止写游戏目录：mod 启用/禁用、部署、卸载、恢复以及 REFramework / FirstNatives 安装都会被拒绝，并提示先关闭游戏。
