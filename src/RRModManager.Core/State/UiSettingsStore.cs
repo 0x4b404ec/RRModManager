@@ -15,6 +15,9 @@ public sealed class UiSettings
 
     /// <summary>主题：system / light / dark。</summary>
     public string Theme { get; set; } = "system";
+
+    /// <summary>最左栏游戏图标的顺序；空表示按注册/预置默认顺序。</summary>
+    public List<string> RailOrder { get; set; } = [];
 }
 
 public sealed class UiSettingsStore(string dataRoot)

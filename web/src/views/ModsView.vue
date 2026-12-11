@@ -723,6 +723,16 @@ function downloadReframework() {
   openExternal(reframeworkDownloadUrl)
 }
 
+async function installReframework() {
+  if (!props.gameKey) return
+  error.value = null
+  try {
+    await runWithProgress('安装 REFramework', 'prereq.installReframework', { gameKey: props.gameKey })
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
 async function launchGame() {
   if (!props.gameKey) return
   error.value = null
@@ -1051,8 +1061,12 @@ const progressFraction = computed(() => {
       <div class="min-w-0 flex-1">
         <span class="font-medium">缺少 REFramework</span>
         —— 它是许多 mod 的<strong>必要前置</strong>，未安装时游戏不会加载松散文件或 pak_mods。
-        <button class="ml-1 font-medium underline underline-offset-2 hover:no-underline" @click="downloadReframework">
-          下载 REFramework
+        <button class="ml-1 font-medium underline underline-offset-2 hover:no-underline" @click="installReframework">
+          为本游戏安装
+        </button>
+        <span class="mx-1 text-muted-foreground">/</span>
+        <button class="font-medium underline underline-offset-2 hover:no-underline" @click="downloadReframework">
+          打开下载页
         </button>
       </div>
     </div>

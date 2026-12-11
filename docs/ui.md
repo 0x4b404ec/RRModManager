@@ -46,6 +46,9 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 | `fluffy.import` `{gameKey, path, keys}` | 只导入选中的候选（keys 为相对路径） |
 | `fluffy.importLibrary` `{gameKey, path}` | 扫描并导入 Fluffy 游戏目录/Mods 下的每个压缩包与文件夹 |
 | `fluffy.scanLibrary` `{path}` | 只读探测是否为 Fluffy 游戏目录/Mods（拖拽前识别） |
+| `prereq.list` / `prereq.check` | 读取各游戏前置状态 / 手动检查最新版 |
+| `prereq.installReframework` `{gameKey}` | 下载并安装当前游戏的 stable REFramework |
+| `prereq.installFirstNatives` `{gameKey}` | 下载并安装可选 FirstNatives 插件 |
 | `games.setDirectory` `{gameKey, directory}` | 目录被移动/换盘后更新游戏路径 |
 | `mods.enable` `{gameKey, modId, enabled}` | 开关启用/禁用（界面随后自动 `deploy.run`） |
 | `mods.rename` `{gameKey, modId, name}` | 改 mod 显示名（只改 meta） |
@@ -138,6 +141,9 @@ RRModManager.exe --self-test-update --root <目录>
 - **拖拽导入**：把压缩包/目录拖进窗口，宿主拦截 WebView2 的 file:// 打开/下载拿到真实路径；目录会先探测是否为 Fluffy 游戏目录，是则逐项导入，否则按普通目录导入。
 - **启动页**：深色光晕 + 小怪兽（弹跳、眨眼、眼睛跟随鼠标）+ `RR MOD MANAGER` 矢量字标 + 圆角滑片进度；显示“准备运行环境 / 整理 mod 库 / 加载界面 / 读取游戏库 / 完成”，等前端 `__rrmReady` 后淡出。启动失败时在页内显示错误与「重试 / 退出」。
 - **主题**：设置页顶部「外观」支持跟随系统 / 浅色 / 深色；浅色为 zinc 白内容 + 灰侧栏。主题存 `data/config/ui.json`，启动首帧前注入避免闪烁；左栏太阳/月亮按钮左键切换明暗、右键恢复跟随系统；启动页同步明暗。
+- **REFramework / FirstNatives**：设置页「前置组件」按游戏显示状态；REFramework 从 stable Release 按游戏下载对应资产并只安装 `dinput8.dll`，缓存到 `data/prerequisites/<game>/`；FirstNatives 可选安装到 `reframework/plugins`，手动检查更新。
+- **左栏排序**：游戏/待添加预置图标可拖拽排序，顺序保存到 `data/config/ui.json` 的 `railOrder`；Home 与底部工具固定。
+- **README**：顶部图标、下载入口、GUI/CLI 快速开始、`data/backup` 说明、前置组件和开发文档入口。
 - **启动游戏**：mod 库右上角「启动游戏」用 `steam://rungameid/<AppID>` 交给 Steam 启动，保留覆盖层、云存档和 DRM；未识别 AppID 时提示先到游戏页「识别 Steam」。
 - **压缩包懒加载**：`import-fluffy` 遇到压缩包只读取 entry 名/modinfo/预览图并记录文件清单与哈希，不把包解压/复制到 staging；启用部署时才直接从压缩包把选中的 entry 写到游戏目标。目录来源仍按原方式复制导入。来源压缩包需保留；计划时会检查，丢失会报 `missing-source` 并提示重新导入。
 - **缺少 REFramework**：游戏需要且目录里没有 `dinput8.dll` / `reframework/` 时，mod 库顶部显示红色提示条，说明它是许多 mod 的必要前置，并提供官方 Releases 下载地址。

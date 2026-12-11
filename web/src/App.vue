@@ -33,6 +33,7 @@ const info = ref<AppInfo | null>(null)
 const error = ref<string | null>(null)
 const themeMode = ref<ThemeMode>('system')
 const dark = ref(true)
+const railOrder = ref<string[]>([])
 const themeMedia = window.matchMedia('(prefers-color-scheme: dark)')
 
 function applyTheme(mode: ThemeMode, notifyHost = true) {
@@ -62,6 +63,24 @@ function resetTheme() {
   void setTheme('system')
 }
 
+function setRailOrder(order: string[]) {
+  railOrder.value = order
+  void rpc.call('ui.settings.set', { railOrder: order }).catch(() => {})
+}
+
+function pruneRailOrder() {
+  const valid = new Set<string>([
+    ...games.value.map((game) => `game:${game.key}`),
+    ...presets.value
+      .filter((preset) => preset.pinned && !preset.registered)
+      .map((preset) => `preset:${preset.id}`),
+  ])
+  const next = railOrder.value.filter((id) => valid.has(id))
+  if (next.length !== railOrder.value.length) {
+    setRailOrder(next)
+  }
+}
+
 function onSystemThemeChanged() {
   if (themeMode.value === 'system') {
     applyTheme('system')
@@ -79,8 +98,10 @@ onMounted(async () => {
     info.value = await rpc.call<AppInfo>('app.info')
     await reloadGames()
     await reloadDownloads()
-    const uiSettings = await rpc.call<{ theme?: ThemeMode }>('ui.settings.get')
+    const uiSettings = await rpc.call<{ theme?: ThemeMode; railOrder?: string[] }>('ui.settings.get')
     applyTheme(uiSettings.theme ?? 'system')
+    railOrder.value = uiSettings.railOrder ?? []
+    pruneRailOrder()
     themeMedia.addEventListener('change', onSystemThemeChanged)
     // 窗口控制是宿主能力：这里顺带验证宿主注册了 window.*，缺了就是装配错误。
     await windowApi.state()
@@ -95,7 +116,7 @@ onMounted(async () => {
 
   // 导入/部署/下载完成都走这个事件：刷新游戏图标与下载状态。
   window.addEventListener('rrm:changed', () => {
-    void reloadGames()
+    void reloadGames().then(pruneRailOrder)
     void reloadDownloads()
   })
 })
@@ -215,12 +236,14 @@ function onDragStrip(event: MouseEvent) {
         :context="context"
         :theme-mode="themeMode"
         :dark="dark"
+        :rail-order="railOrder"
         @select="selectContext"
         @register-preset="registerPreset"
         @open-downloads="openDownloads"
         @open-settings="openSettings"
         @toggle-theme="toggleTheme"
         @reset-theme="resetTheme"
+        @reorder-rail="setRailOrder"
       />
       <Sidebar
         :games="games"

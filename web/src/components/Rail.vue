@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { Plus, Loader2, Settings, RotateCcw, Sun, Moon } from '@lucide/vue'
 import type { GameDefinition, PresetInfo, ThemeMode } from '../types'
 
@@ -14,6 +14,7 @@ const props = defineProps<{
   context: string
   themeMode: ThemeMode
   dark: boolean
+  railOrder: string[]
 }>()
 
 const emit = defineEmits<{
@@ -23,10 +24,92 @@ const emit = defineEmits<{
   (event: 'openSettings'): void
   (event: 'toggleTheme'): void
   (event: 'resetTheme'): void
+  (event: 'reorderRail', order: string[]): void
 }>()
 
 /** 预置但还没指定目录的游戏：出现在左栏，点了先选目录。 */
 const pinnedPresets = computed(() => props.presets.filter((preset) => preset.pinned && !preset.registered))
+
+interface RailItem {
+  id: string
+  kind: 'game' | 'preset'
+  key: string
+  title: string
+  initial: string
+  icon?: string
+  active: boolean
+}
+
+const railItems = computed<RailItem[]>(() => {
+  const items: RailItem[] = [
+    ...props.games.map((game) => ({
+      id: `game:${game.key}`,
+      kind: 'game' as const,
+      key: game.key,
+      title: game.displayName,
+      initial: game.displayName.slice(0, 1).toUpperCase(),
+      icon: props.icons[game.key],
+      active: props.context === game.key,
+    })),
+    ...pinnedPresets.value.map((preset) => ({
+      id: `preset:${preset.id}`,
+      kind: 'preset' as const,
+      key: preset.id,
+      title: `添加 ${preset.displayName}（点击选择游戏目录）`,
+      initial: preset.displayName.slice(0, 1).toUpperCase(),
+      active: false,
+    })),
+  ]
+
+  const order = new Map(props.railOrder.map((id, index) => [id, index]))
+  return items.sort((a, b) => {
+    const ai = order.get(a.id) ?? Number.MAX_SAFE_INTEGER
+    const bi = order.get(b.id) ?? Number.MAX_SAFE_INTEGER
+    return ai - bi || a.title.localeCompare(b.title)
+  })
+})
+
+const draggingId = ref<string | null>(null)
+const dragOverId = ref<string | null>(null)
+
+function startDrag(event: DragEvent, item: RailItem) {
+  draggingId.value = item.id
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', item.id)
+  }
+}
+
+function dropOn(event: DragEvent, target: RailItem) {
+  event.preventDefault()
+  const source = draggingId.value ?? event.dataTransfer?.getData('text/plain') ?? null
+  draggingId.value = null
+  dragOverId.value = null
+  if (!source || source === target.id) {
+    return
+  }
+
+  const ids = railItems.value.map((item) => item.id)
+  const from = ids.indexOf(source)
+  const to = ids.indexOf(target.id)
+  if (from < 0 || to < 0) {
+    return
+  }
+
+  ids.splice(to, 0, ids.splice(from, 1)[0])
+  emit('reorderRail', ids)
+}
+
+function endDrag() {
+  draggingId.value = null
+  dragOverId.value = null
+}
+
+function leaveDrag(item: RailItem) {
+  if (dragOverId.value === item.id) {
+    dragOverId.value = null
+  }
+}
 
 /** 游戏图标先用首字母 + 稳定色相，等有封面资源再换图。 */
 function hue(key: string) {
@@ -52,49 +135,55 @@ function hue(key: string) {
     <div class="my-1 h-px w-8 bg-border" />
 
     <button
-      v-for="game in games"
-      :key="game.key"
-      class="group relative flex size-11 items-center justify-center rounded-lg text-sm font-semibold transition-colors"
-      :class="context === game.key ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/50'"
-      :title="game.displayName"
-      @click="emit('select', game.key)"
+      v-for="item in railItems"
+      :key="item.id"
+      class="group relative flex size-11 cursor-grab items-center justify-center rounded-lg text-sm font-semibold transition-colors active:cursor-grabbing"
+      :class="[
+        item.active ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/50',
+        item.kind === 'preset' ? 'text-muted-foreground/70 hover:text-muted-foreground' : '',
+        draggingId === item.id ? 'opacity-40' : '',
+        dragOverId === item.id && draggingId !== item.id ? 'ring-2 ring-primary/70' : '',
+      ]"
+      :title="item.title"
+      draggable="true"
+      @click="item.kind === 'game' ? emit('select', item.key) : emit('registerPreset', item.key)"
+      @dragstart="startDrag($event, item)"
+      @dragover.prevent="dragOverId = item.id"
+      @dragenter.prevent="dragOverId = item.id"
+      @dragleave="leaveDrag(item)"
+      @drop="dropOn($event, item)"
+      @dragend="endDrag"
     >
       <img
-        v-if="icons[game.key]"
+        v-if="item.kind === 'game' && item.icon"
         data-rrm-game-icon
-        :src="icons[game.key]"
-        :alt="game.displayName"
+        :src="item.icon"
+        :alt="item.title"
         class="size-8 rounded-md object-contain"
       />
       <span
-        v-else
+        v-else-if="item.kind === 'game'"
         class="flex size-8 items-center justify-center rounded-md text-xs"
-        :style="{ backgroundColor: `oklch(0.55 0.12 ${hue(game.key)})` }"
-        :class="context === game.key ? 'text-white' : 'text-white/85'"
+        :style="{ backgroundColor: `oklch(0.55 0.12 ${hue(item.key)})` }"
+        :class="item.active ? 'text-white' : 'text-white/85'"
       >
-        {{ game.displayName.slice(0, 1).toUpperCase() }}
+        {{ item.initial }}
       </span>
       <span
-        v-if="context === game.key"
+        v-else
+        class="flex size-8 items-center justify-center rounded-md border border-dashed border-border text-xs text-foreground/70"
+        :style="{ backgroundColor: `oklch(0.45 0.07 ${hue(item.key)})` }"
+      >
+        {{ item.initial }}
+      </span>
+      <span
+        v-if="item.active"
         class="absolute -left-[13px] h-6 w-[3px] rounded-r bg-primary"
       />
-    </button>
-
-    <!-- 预置游戏：还没选目录，点了先让你选 -->
-    <button
-      v-for="preset in pinnedPresets"
-      :key="preset.id"
-      class="relative flex size-11 items-center justify-center rounded-lg text-sm font-semibold text-muted-foreground/70 transition-colors hover:bg-accent/40 hover:text-muted-foreground"
-      :title="`添加 ${preset.displayName}（点击选择游戏目录）`"
-      @click="emit('registerPreset', preset.id)"
-    >
       <span
-        class="flex size-8 items-center justify-center rounded-md border border-dashed border-border text-xs text-foreground/70"
-        :style="{ backgroundColor: `oklch(0.45 0.07 ${hue(preset.id)})` }"
+        v-if="item.kind === 'preset'"
+        class="absolute bottom-0.5 right-0.5 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground"
       >
-        {{ preset.displayName.slice(0, 1).toUpperCase() }}
-      </span>
-      <span class="absolute bottom-0.5 right-0.5 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground">
         <Plus class="size-2.5" />
       </span>
     </button>

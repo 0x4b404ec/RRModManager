@@ -97,6 +97,20 @@ export interface StatusReport {
   warnings?: string[]
 }
 
+export interface PrerequisiteStatus {
+  gameKey: string
+  supported: boolean
+  required: boolean
+  assetName?: string | null
+  installedVersion?: string | null
+  installed: boolean
+  latestVersion?: string | null
+  updateAvailable: boolean
+  firstNativesInstalled: boolean
+  firstNativesDownloadedAt?: string | null
+  error?: string | null
+}
+
 export interface AppInfo {
   version: string
   distribution: string

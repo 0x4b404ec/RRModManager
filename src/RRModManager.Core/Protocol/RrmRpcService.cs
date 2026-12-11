@@ -3,6 +3,7 @@ using RRModManager.Core.Application;
 using RRModManager.Core.Games;
 using RRModManager.Core.Library;
 using RRModManager.Core.Nexus;
+using RRModManager.Core.Prerequisites;
 using RRModManager.Core.Protocol;
 using RRModManager.Core.Updates;
 
@@ -20,11 +21,16 @@ public sealed class RrmRpcService
 
     private readonly RrmSession session;
     private readonly AppIdentity identity;
+    private readonly PrerequisiteService prerequisites;
 
     public RrmRpcService(RrmSession session, AppIdentity identity)
     {
         this.session = session;
         this.identity = identity;
+        prerequisites = new PrerequisiteService(
+            new HttpClient { Timeout = TimeSpan.FromSeconds(90) },
+            session.DataRoot,
+            identity.Version);
         Dispatcher = Build();
     }
 
@@ -75,6 +81,34 @@ public sealed class RrmRpcService
                                  !Io.Fs.FileExists(Path.Combine(game.GameDirectory, "dinput8.dll")) &&
                                  !Io.Fs.DirectoryExists(Path.Combine(game.GameDirectory, "reframework")),
         }));
+
+        dispatcher.On("prereq.status", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            return prerequisites.GetStatusAsync(game).GetAwaiter().GetResult();
+        });
+
+        dispatcher.On("prereq.list", _ =>
+            session.Games.List()
+                .Select(game => prerequisites.GetStatusAsync(game).GetAwaiter().GetResult())
+                .ToList());
+
+        dispatcher.On("prereq.check", _ =>
+            session.Games.List()
+                .Select(game => prerequisites.GetStatusAsync(game, checkLatest: true).GetAwaiter().GetResult())
+                .ToList());
+
+        dispatcher.On("prereq.installReframework", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            return prerequisites.InstallReframeworkAsync(game, Progress).GetAwaiter().GetResult();
+        });
+
+        dispatcher.On("prereq.installFirstNatives", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            return prerequisites.InstallFirstNativesAsync(game, Progress).GetAwaiter().GetResult();
+        });
 
         dispatcher.On("games.presets", _ =>
         {
@@ -543,6 +577,7 @@ public sealed class RrmRpcService
             {
                 closeToTray = settings.CloseToTray,
                 theme = NormalizeTheme(settings.Theme),
+                railOrder = settings.RailOrder,
             };
         });
 
@@ -559,8 +594,21 @@ public sealed class RrmRpcService
                 settings.Theme = NormalizeTheme(theme);
             }
 
+            if (RpcParams.GetStringArray(parameters, "railOrder") is { } railOrder)
+            {
+                settings.RailOrder = railOrder
+                    .Where(item => !string.IsNullOrWhiteSpace(item))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
+
             session.UiSettings.Save(settings);
-            return new { closeToTray = settings.CloseToTray, theme = settings.Theme };
+            return new
+            {
+                closeToTray = settings.CloseToTray,
+                theme = settings.Theme,
+                railOrder = settings.RailOrder,
+            };
         });
 
         dispatcher.On("nexus.status", _ =>

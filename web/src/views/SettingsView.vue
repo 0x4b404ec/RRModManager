@@ -19,7 +19,7 @@ import {
 } from '@lucide/vue'
 import { rpc, windowApi, openExternal } from '../rpc'
 import { runJob, type JobProgress } from '../jobs'
-import type { AppInfo, GameDefinition, PresetInfo, ThemeMode } from '../types'
+import type { AppInfo, GameDefinition, PresetInfo, PrerequisiteStatus, ThemeMode } from '../types'
 const props = defineProps<{
   info: AppInfo | null
   presets: PresetInfo[]
@@ -42,6 +42,10 @@ const pinnedCount = computed(() => props.presets.filter((preset) => preset.pinne
 const supportedExpanded = ref(false)
 
 const closeToTray = ref(false)
+const prerequisites = ref<PrerequisiteStatus[]>([])
+const prereqBusy = ref<string | null>(null)
+const prereqProgress = ref<string | null>(null)
+const prereqMessage = ref<string | null>(null)
 
 onMounted(async () => {
   try {
@@ -50,7 +54,53 @@ onMounted(async () => {
   } catch {
     closeToTray.value = false
   }
+
+  await loadPrerequisites()
 })
+
+async function loadPrerequisites() {
+  try {
+    prerequisites.value = await rpc.call<PrerequisiteStatus[]>('prereq.list')
+  } catch (caught) {
+    prereqMessage.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
+async function checkPrerequisites() {
+  prereqBusy.value = 'check'
+  prereqMessage.value = null
+  try {
+    prerequisites.value = await runJob<PrerequisiteStatus[]>('prereq.check', {}, (progress) => {
+      prereqProgress.value = progress.message ?? progress.stage
+    })
+  } catch (caught) {
+    prereqMessage.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    prereqBusy.value = null
+    prereqProgress.value = null
+  }
+}
+
+async function installPrerequisite(gameKey: string, component: 'reframework' | 'firstnatives') {
+  const method = component === 'reframework'
+    ? 'prereq.installReframework'
+    : 'prereq.installFirstNatives'
+  prereqBusy.value = `${gameKey}:${component}`
+  prereqProgress.value = null
+  prereqMessage.value = null
+  try {
+    await runJob<PrerequisiteStatus>(method, { gameKey }, (progress) => {
+      const counter = progress.total ? ` ${progress.current}/${progress.total}` : ''
+      prereqProgress.value = `${progress.stage}${counter}${progress.message ? ` · ${progress.message}` : ''}`
+    })
+    await loadPrerequisites()
+  } catch (caught) {
+    prereqMessage.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    prereqBusy.value = null
+    prereqProgress.value = null
+  }
+}
 
 async function setCloseBehavior(value: boolean) {
   closeToTray.value = value
@@ -261,6 +311,71 @@ async function togglePinned(preset: PresetInfo) {
             <component :is="option.icon" class="size-4" />
             {{ option.label }}
           </button>
+        </div>
+      </div>
+
+      <div class="rounded-xl border border-border/70 bg-card/50">
+        <div class="flex items-center gap-2 border-b border-border/60 px-5 py-3">
+          <Download class="size-4 text-muted-foreground" />
+          <span class="text-sm font-medium">前置组件</span>
+          <span class="text-xs text-muted-foreground">每个游戏独立下载与安装</span>
+          <button
+            class="ml-auto rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+            :disabled="prereqBusy !== null"
+            @click="checkPrerequisites"
+          >
+            {{ prereqBusy === 'check' ? '检查中…' : '检查更新' }}
+          </button>
+        </div>
+        <div v-if="prerequisites.length === 0" class="px-5 py-4 text-xs text-muted-foreground">
+          还没有注册游戏。
+        </div>
+        <div v-else class="divide-y divide-border/60">
+          <div v-for="item in prerequisites" :key="item.gameKey" class="px-5 py-3">
+            <div class="flex items-center gap-3">
+              <div class="min-w-0">
+                <div class="text-sm font-medium">
+                  {{ games.find((game) => game.key === item.gameKey)?.displayName ?? item.gameKey }}
+                </div>
+                <div class="mt-0.5 text-[11px] text-muted-foreground">
+                  <template v-if="!item.supported">没有可用的 stable REFramework 资产</template>
+                  <template v-else>
+                    REFramework
+                    {{ item.installed ? (item.installedVersion ?? '已安装') : '未安装' }}
+                    <template v-if="item.latestVersion">
+                      · 最新 {{ item.latestVersion }}
+                    </template>
+                    <template v-if="item.updateAvailable"> · 可更新</template>
+                  </template>
+                  <span class="mx-1">·</span>
+                  FirstNatives {{ item.firstNativesInstalled ? '已安装' : '未安装' }}
+                </div>
+              </div>
+              <div class="ml-auto flex shrink-0 items-center gap-1.5">
+                <button
+                  class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+                  :disabled="!item.supported || prereqBusy !== null"
+                  @click="installPrerequisite(item.gameKey, 'reframework')"
+                >
+                  {{ prereqBusy === `${item.gameKey}:reframework` ? '安装中…' : item.updateAvailable ? '更新' : '安装' }}
+                </button>
+                <button
+                  class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+                  :disabled="prereqBusy !== null"
+                  @click="installPrerequisite(item.gameKey, 'firstnatives')"
+                >
+                  {{ prereqBusy === `${item.gameKey}:firstnatives` ? '安装中…' : 'FirstNatives' }}
+                </button>
+              </div>
+            </div>
+            <div v-if="item.error" class="mt-1 text-[11px] text-destructive">{{ item.error }}</div>
+          </div>
+        </div>
+        <div v-if="prereqProgress" class="border-t border-border/60 px-5 py-2 text-[11px] text-muted-foreground">
+          {{ prereqProgress }}
+        </div>
+        <div v-if="prereqMessage" class="border-t border-border/60 px-5 py-2 text-[11px] text-destructive">
+          {{ prereqMessage }}
         </div>
       </div>
 

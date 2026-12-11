@@ -179,13 +179,13 @@ public class RrmRpcServiceTests
         using var env = new TestEnv();
         var dispatcher = Create(env);
 
-        Call(dispatcher, "ui.settings.set", """{"theme":"light"}""").Dispose();
+        Call(dispatcher, "ui.settings.set", """{"theme":"light","railOrder":["game:test","preset:sf6"]}""").Dispose();
         using var document = Call(dispatcher, "ui.settings.get");
 
-        Assert.Equal("light", document.RootElement
-            .GetProperty("result")
-            .GetProperty("theme")
-            .GetString());
+        var result = document.RootElement.GetProperty("result");
+        Assert.Equal("light", result.GetProperty("theme").GetString());
+        Assert.Equal(2, result.GetProperty("railOrder").GetArrayLength());
+        Assert.Equal("game:test", result.GetProperty("railOrder")[0].GetString());
     }
 
     [Fact]
