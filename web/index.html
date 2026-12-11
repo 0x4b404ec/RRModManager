@@ -4,6 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RRModManager</title>
+    <link rel="icon" type="image/png" href="/rrmark.png" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <script>
+      (function () {
+        var mode = window.__rrmInitialTheme || 'system'
+        var dark = mode === 'dark' ||
+          (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        document.documentElement.classList.toggle('dark', dark)
+      })()
+    </script>
   </head>
   <body class="bg-background text-foreground">
     <div id="app"></div>

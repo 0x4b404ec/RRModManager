@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { House, Plus, Loader2, Settings, RotateCcw } from '@lucide/vue'
-import type { GameDefinition, PresetInfo } from '../types'
+import { Plus, Loader2, Settings, RotateCcw, Sun, Moon } from '@lucide/vue'
+import type { GameDefinition, PresetInfo, ThemeMode } from '../types'
 
 const props = defineProps<{
   games: GameDefinition[]
@@ -12,6 +12,8 @@ const props = defineProps<{
   downloadPercent: number | null
   version: string | null
   context: string
+  themeMode: ThemeMode
+  dark: boolean
 }>()
 
 const emit = defineEmits<{
@@ -19,6 +21,8 @@ const emit = defineEmits<{
   (event: 'registerPreset', presetId: string): void
   (event: 'openDownloads'): void
   (event: 'openSettings'): void
+  (event: 'toggleTheme'): void
+  (event: 'resetTheme'): void
 }>()
 
 /** 预置但还没指定目录的游戏：出现在左栏，点了先选目录。 */
@@ -35,14 +39,14 @@ function hue(key: string) {
 </script>
 
 <template>
-  <nav class="flex w-[72px] shrink-0 flex-col items-center gap-1 border-r border-border/70 bg-card/30 py-3">
+  <nav class="flex w-[72px] shrink-0 flex-col items-center gap-1 border-r border-border/70 bg-sidebar py-3">
     <button
       class="flex size-11 items-center justify-center rounded-lg transition-colors"
       :class="context === 'home' ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/50'"
       title="Home"
       @click="emit('select', 'home')"
     >
-      <House class="size-5" />
+      <img src="/rrmark.png" alt="RRModManager" class="size-7 rounded-md" />
     </button>
 
     <div class="my-1 h-px w-8 bg-border" />
@@ -113,9 +117,19 @@ function hue(key: string) {
         </span>
       </button>
 
-      <div v-if="downloadActive && downloadPercent !== null" class="mb-1 text-center text-[10px] text-primary">
+      <div v-if="downloadActive && downloadPercent !== null" class="mb-1 text-center text-[11px] text-primary">
         {{ downloadPercent }}%
       </div>
+
+      <button
+        class="mb-1 flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        :title="`主题：${themeMode === 'system' ? '跟随系统' : themeMode === 'light' ? '浅色' : '深色'}；左键切换明暗，右键恢复跟随系统`"
+        @click="emit('toggleTheme')"
+        @contextmenu.prevent="emit('resetTheme')"
+      >
+        <Moon v-if="dark" class="size-5" />
+        <Sun v-else class="size-5" />
+      </button>
 
       <button
         class="mb-1 flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
@@ -125,7 +139,7 @@ function hue(key: string) {
         <Settings class="size-5" />
       </button>
 
-      <div data-rrm-rail-version class="text-center text-[10px] text-muted-foreground/70">{{ version ? `v${version}` : '' }}</div>
+      <div data-rrm-rail-version class="text-center text-[11px] text-muted-foreground/70">{{ version ? `v${version}` : '' }}</div>
     </div>
   </nav>
 </template>

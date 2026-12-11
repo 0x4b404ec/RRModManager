@@ -1,4 +1,5 @@
 export type DeploymentMode = 'loose' | 'pakMods' | 'basic'
+export type ThemeMode = 'system' | 'light' | 'dark'
 
 export interface GameDefinition {
   key: string

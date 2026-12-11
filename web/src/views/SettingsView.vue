@@ -13,15 +13,30 @@ import {
   KeyRound,
   ChevronDown,
   X,
+  Sun,
+  Moon,
+  Monitor,
 } from '@lucide/vue'
 import { rpc, windowApi, openExternal } from '../rpc'
 import { runJob, type JobProgress } from '../jobs'
-import type { AppInfo, GameDefinition, PresetInfo } from '../types'
-const props = defineProps<{ info: AppInfo | null; presets: PresetInfo[]; games: GameDefinition[] }>()
+import type { AppInfo, GameDefinition, PresetInfo, ThemeMode } from '../types'
+const props = defineProps<{
+  info: AppInfo | null
+  presets: PresetInfo[]
+  games: GameDefinition[]
+  themeMode: ThemeMode
+}>()
 const emit = defineEmits<{
   (event: 'changed'): void
   (event: 'registerPreset', presetId: string): void
+  (event: 'setTheme', theme: ThemeMode): void
 }>()
+
+const themeOptions: Array<{ mode: ThemeMode; label: string; icon: typeof Sun }> = [
+  { mode: 'system', label: '跟随系统', icon: Monitor },
+  { mode: 'light', label: '浅色', icon: Sun },
+  { mode: 'dark', label: '深色', icon: Moon },
+]
 
 const pinnedCount = computed(() => props.presets.filter((preset) => preset.pinned && !preset.registered).length)
 const supportedExpanded = ref(false)
@@ -227,6 +242,28 @@ async function togglePinned(preset: PresetInfo) {
     </header>
 
     <div class="flex-1 space-y-4 overflow-auto px-8 py-6">
+      <div class="rounded-xl border border-border/70 bg-card/50">
+        <div class="flex items-center gap-2 border-b border-border/60 px-5 py-3">
+          <Sun class="size-4 text-muted-foreground" />
+          <span class="text-sm font-medium">外观</span>
+          <span class="text-xs text-muted-foreground">跟随系统或手动选择明暗</span>
+        </div>
+        <div class="grid grid-cols-3 gap-2 p-4">
+          <button
+            v-for="option in themeOptions"
+            :key="option.mode"
+            class="flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs transition-colors"
+            :class="themeMode === option.mode
+              ? 'border-primary bg-primary/10 text-foreground'
+              : 'border-border text-muted-foreground hover:bg-accent'"
+            @click="emit('setTheme', option.mode)"
+          >
+            <component :is="option.icon" class="size-4" />
+            {{ option.label }}
+          </button>
+        </div>
+      </div>
+
       <!-- 支持的游戏：可展开收起，避免把下面的设置挤到屏幕外 -->
       <div class="rounded-xl border border-border/70 bg-card/50">
         <button
@@ -253,7 +290,7 @@ async function togglePinned(preset: PresetInfo) {
             <div class="min-w-0">
               <div class="flex items-center gap-2">
                 <span class="truncate text-sm font-medium">{{ preset.displayName }}</span>
-                <span class="rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                <span class="rounded-full border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground">
                   {{ modeLabel(preset.mode) }}
                 </span>
               </div>

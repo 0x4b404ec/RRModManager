@@ -6,6 +6,7 @@ import {
   FileArchive,
   FolderOpen,
   Minus,
+  MoreHorizontal,
   Pencil,
   Play,
   Plus,
@@ -13,6 +14,7 @@ import {
   RotateCcw,
   Trash2,
   X,
+  ChevronDown,
 } from '@lucide/vue'
 import { openExternal, rpc } from '../rpc'
 import { runJob, type JobProgress } from '../jobs'
@@ -27,6 +29,7 @@ const mods = ref<StagedMod[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
 const filter = ref('')
+const importMenuOpen = ref(false)
 const job = ref<(JobProgress & { label: string }) | null>(null)
 
 /** 双击标题进入重命名：只改显示名，不重新部署。 */
@@ -35,6 +38,18 @@ const editingName = ref('')
 
 /** mod 行右键菜单（宿主已关闭 WebView2 默认菜单）。 */
 const menu = ref<{ x: number; y: number; row: ModRow } | null>(null)
+
+/** 应用内确认框；替代 window.confirm，统一深色样式。 */
+const confirmDialog = ref<{
+  title: string
+  message: string
+  confirmLabel: string
+  danger: boolean
+  action: () => Promise<void>
+} | null>(null)
+
+/** 合集选项很多时按名称过滤；空字符串表示不过滤。 */
+const bundleFilter = ref('')
 
 /** Fluffy 合集：启用某个变体时弹窗选择选项；Dummymod 用于二级分组。 */
 const bundlePicker = ref<{
@@ -160,16 +175,25 @@ const bundleRows = computed<PickerRow[]>(() => {
     node.children.reduce((sum, child) => sum + countSelected(child), 0)
 
   const rows: PickerRow[] = []
+  const keyword = bundleFilter.value.trim().toLowerCase()
+  const matches = (node: PickerNode): boolean =>
+    variantLabel(node.mod).toLowerCase().includes(keyword) ||
+    node.children.some((child) => matches(child))
+
   const walk = (nodes: PickerNode[], depth: number) => {
     for (const node of nodes) {
       const hasChildren = node.children.length > 0
+      if (keyword && !matches(node)) {
+        continue
+      }
+
       rows.push({
         mod: node.mod,
         depth,
         hasChildren,
         selectedCount: hasChildren ? countSelected(node) : 0,
       })
-      if (hasChildren && bundlePicker.value?.expanded[node.mod.id]) {
+      if (hasChildren && (keyword || bundlePicker.value?.expanded[node.mod.id])) {
         walk(node.children, depth + 1)
       }
     }
@@ -240,9 +264,26 @@ const updateCount = computed(
 /** 宿主拦截 WebView2 的打开/下载，把真实路径转成这个事件；页面负责导入。 */
 function onFilesDropped(event: Event) {
   const paths = (event as CustomEvent<{ paths?: string[] }>).detail?.paths ?? []
-  for (const path of paths) {
-    void importSourcePath(path)
+  void (async () => {
+    for (const path of paths) {
+      await importDroppedPath(path)
+    }
+  })()
+}
+
+/** 目录先探测是不是 Fluffy 游戏目录；是就走目录导入，否则按原来的单来源导入。 */
+async function importDroppedPath(path: string) {
+  try {
+    const probe = await rpc.call<{ isLibrary: boolean }>('fluffy.scanLibrary', { path })
+    if (probe.isLibrary) {
+      await importFluffyLibrary(path)
+      return
+    }
+  } catch {
+    // 不是目录/不是 Fluffy 布局：走普通导入。
   }
+
+  await importSourcePath(path)
 }
 
 async function load() {
@@ -525,6 +566,7 @@ async function setManyEnabled(members: StagedMod[], selectedIds: string[], label
 
 function openBundlePicker(mod: StagedMod) {
   const members = bundleMembers(mod)
+  bundleFilter.value = ''
   bundlePicker.value = {
     bundleName: mod.bundleName ?? mod.name,
     members,
@@ -638,6 +680,40 @@ async function importFromFile() {
   }
 }
 
+async function importFromFolder() {
+  const path = await rpc.call<string | null>('file.pickFolder')
+  if (path) {
+    await importFluffyLibrary(path)
+  }
+}
+
+async function importFluffyLibrary(path: string) {
+  error.value = null
+  updateSummary.value = null
+  try {
+    const result = await runWithProgress<{
+      imported: number
+      skipped: string[]
+      failed: string[]
+      warnings: string[]
+    }>('导入 Fluffy 目录', 'fluffy.importLibrary', { gameKey: props.gameKey, path })
+
+    if (!result) return
+
+    const summary = [`已导入 ${result.imported} 个来源`]
+    if (result.skipped.length > 0) summary.push(`跳过 ${result.skipped.length}`)
+    if (result.failed.length > 0) summary.push(`失败 ${result.failed.length}`)
+    if (result.warnings.length > 0) summary.push(result.warnings[0])
+    updateSummary.value = summary.join(' · ')
+
+    if (result.failed.length > 0) {
+      error.value = `部分包导入失败：${result.failed.slice(0, 3).join('；')}`
+    }
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
 async function openGameFolder() {
   if (!props.gameKey) return
   await rpc.call('shell.openGameFolder', { gameKey: props.gameKey })
@@ -728,11 +804,31 @@ async function checkUpdates() {
 }
 
 async function purge() {
-  if (!window.confirm('确定卸载该游戏的全部受管文件？原始文件会从备份还原。')) {
-    return
-  }
+  askConfirm(
+    '卸载全部 mod',
+    '确定卸载该游戏的全部受管文件？被覆盖的原始文件会从备份还原。',
+    '卸载',
+    true,
+    () => runWithProgress('卸载', 'purge.run', { gameKey: props.gameKey }),
+  )
+}
 
-  await runWithProgress('卸载', 'purge.run', { gameKey: props.gameKey })
+function askConfirm(
+  title: string,
+  message: string,
+  confirmLabel: string,
+  danger: boolean,
+  action: () => Promise<void>,
+) {
+  confirmDialog.value = { title, message, confirmLabel, danger, action }
+}
+
+async function runConfirmed() {
+  const dialog = confirmDialog.value
+  confirmDialog.value = null
+  if (dialog) {
+    await dialog.action()
+  }
 }
 
 function openMenu(event: MouseEvent, row: ModRow) {
@@ -752,6 +848,7 @@ function openMenu(event: MouseEvent, row: ModRow) {
 
 function closeMenu() {
   menu.value = null
+  importMenuOpen.value = false
 }
 
 function menuNexusMod() {
@@ -804,27 +901,54 @@ async function menuDelete() {
 
   const isBundle = row.kind === 'bundle'
   const label = isBundle ? `合集「${row.name}」（${row.members.length} 个变体）` : `「${rowName(row)}」`
-  if (!window.confirm(`确定从 mod 库删除${label}？\n\n仍在游戏中启用时请先停用，否则会被拒绝。`)) {
-    return
-  }
-
-  try {
-    if (isBundle) {
-      await rpc.call('mods.deleteBundle', { gameKey: props.gameKey, bundleId: row.key })
-    } else {
-      await rpc.call('mods.delete', { gameKey: props.gameKey, modId: row.mod.id })
-    }
-    await load()
-    notifyChanged()
-  } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
-  }
+  askConfirm(
+    isBundle ? '删除合集' : '删除 mod',
+    `确定从 mod 库删除${label}？仍在游戏中启用时会被拒绝，请先停用。`,
+    isBundle ? '删除合集' : '删除 mod',
+    true,
+    async () => {
+      try {
+        if (isBundle) {
+          await rpc.call('mods.deleteBundle', { gameKey: props.gameKey, bundleId: row.key })
+        } else {
+          await rpc.call('mods.delete', { gameKey: props.gameKey, modId: row.mod.id })
+        }
+        await load()
+        notifyChanged()
+      } catch (caught) {
+        error.value = caught instanceof Error ? caught.message : String(caught)
+      }
+    },
+  )
 }
 
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
-    closeMenu()
+    if (confirmDialog.value) {
+      confirmDialog.value = null
+    } else if (bundlePicker.value) {
+      bundlePicker.value = null
+    } else {
+      closeMenu()
+    }
+    return
   }
+
+  if (event.key === 'Enter' && bundlePicker.value && !isTyping(event.target)) {
+    event.preventDefault()
+    void confirmBundleSelection()
+  }
+}
+
+function isTyping(target: EventTarget | null) {
+  const element = target as HTMLElement | null
+  return Boolean(
+    element &&
+      (element.tagName === 'INPUT' ||
+        element.tagName === 'TEXTAREA' ||
+        element.tagName === 'SELECT' ||
+        element.isContentEditable),
+  )
 }
 
 onMounted(() => {
@@ -872,9 +996,34 @@ const progressFraction = computed(() => {
       </div>
 
       <div class="ml-auto flex items-center gap-1.5">
-        <button class="toolbar-button" :disabled="!gameKey" @click="importFromFile">
-          <FileArchive class="size-3.5" /> 导入压缩包
-        </button>
+        <div class="relative">
+          <button
+            class="toolbar-button"
+            :disabled="!gameKey"
+            @click.stop="importMenuOpen = !importMenuOpen"
+          >
+            <FileArchive class="size-3.5" /> 导入压缩包
+            <ChevronDown class="size-3" />
+          </button>
+          <div
+            v-if="importMenuOpen"
+            class="absolute right-0 top-full z-30 mt-1 w-48 overflow-hidden rounded-md border border-border bg-card py-1 text-xs shadow-2xl"
+            @click.stop
+          >
+            <button
+              class="menu-item"
+              @click="importMenuOpen = false; importFromFile()"
+            >
+              <FileArchive class="size-3.5" /> 导入压缩包
+            </button>
+            <button
+              class="menu-item"
+              @click="importMenuOpen = false; importFromFolder()"
+            >
+              <FolderOpen class="size-3.5" /> 导入 Fluffy 目录
+            </button>
+          </div>
+        </div>
         <button class="toolbar-button" :disabled="!gameKey" @click="openGameFolder">
           <FolderOpen class="size-3.5" /> 游戏目录
         </button>
@@ -896,7 +1045,7 @@ const progressFraction = computed(() => {
 
     <div
       v-if="reframeworkMissing"
-      class="flex shrink-0 items-start gap-2 border-b border-destructive/40 bg-destructive/10 px-6 py-2 text-xs text-destructive"
+      class="flex shrink-0 items-start gap-2 border-b border-warning/40 bg-warning/10 px-6 py-2 text-xs text-warning"
     >
       <AlertTriangle class="mt-0.5 size-4 shrink-0" />
       <div class="min-w-0 flex-1">
@@ -941,7 +1090,16 @@ const progressFraction = computed(() => {
       </span>
     </div>
 
-    <div v-if="loading" class="px-6 py-10 text-sm text-muted-foreground">加载中…</div>
+    <div v-if="loading" class="flex-1 px-6 py-4">
+      <div v-for="index in 5" :key="index" class="flex animate-pulse items-center gap-4 border-b border-border/40 py-3">
+        <div class="h-5 w-9 rounded-full bg-muted" />
+        <div class="h-4 flex-1 rounded bg-muted" />
+        <div class="h-4 w-16 rounded bg-muted" />
+        <div class="h-4 w-10 rounded bg-muted" />
+        <div class="h-4 w-14 rounded bg-muted" />
+        <div class="size-6 rounded bg-muted" />
+      </div>
+    </div>
     <div v-else-if="visibleRows.length === 0" class="px-6 py-10 text-sm text-muted-foreground">
       还没有导入 mod。用「导入压缩包」，或把压缩包/目录拖进窗口。
     </div>
@@ -955,7 +1113,7 @@ const progressFraction = computed(() => {
             <th class="px-3 py-2 font-medium">版本</th>
             <th class="px-3 py-2 font-medium">文件</th>
             <th class="px-3 py-2 font-medium">大小</th>
-            <th class="w-16 px-3 py-2 font-medium">目录</th>
+            <th class="w-12 px-3 py-2 font-medium"></th>
           </tr>
         </thead>
         <tbody>
@@ -1005,7 +1163,7 @@ const progressFraction = computed(() => {
                 {{ rowName(row) }}
                 <span
                   v-if="row.kind === 'bundle'"
-                  class="ml-1 rounded bg-primary/15 px-1 py-0.5 text-[10px] font-normal text-primary"
+                  class="ml-1 rounded bg-primary/15 px-1 py-0.5 text-[11px] font-normal text-primary"
                 >
                   合集
                 </span>
@@ -1026,9 +1184,13 @@ const progressFraction = computed(() => {
             </td>
             <td class="px-3 py-2 text-muted-foreground">{{ rowFileCount(row) }}</td>
             <td class="px-3 py-2 text-muted-foreground">{{ formatSize(rowBytes(row)) }}</td>
-            <td class="px-3 py-2">
-              <button class="icon-button" title="打开 mod 文件所在文件夹" @click="openRowFolder(row)">
-                <FolderOpen class="size-3.5" />
+            <td class="px-3 py-2 text-right">
+              <button
+                class="icon-button"
+                title="更多操作"
+                @click.stop="openMenu($event, row)"
+              >
+                <MoreHorizontal class="size-4" />
               </button>
             </td>
           </tr>
@@ -1063,7 +1225,7 @@ const progressFraction = computed(() => {
       class="absolute inset-0 z-40 flex items-center justify-center bg-black/60 p-6"
       @click.self="bundlePicker = null"
     >
-      <div class="flex max-h-full w-[720px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
+      <div class="flex max-h-[80vh] w-full max-w-[760px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
         <div class="flex items-center gap-2 border-b border-border px-5 py-3">
           <h2 class="text-sm font-semibold">选择要启用的选项</h2>
           <span class="truncate text-xs text-muted-foreground">{{ bundleTree.title || bundlePicker.bundleName }}</span>
@@ -1071,7 +1233,7 @@ const progressFraction = computed(() => {
         </div>
 
         <div class="flex min-h-0 flex-1">
-          <div class="w-[420px] shrink-0 overflow-auto border-r border-border p-3">
+          <div class="w-[58%] shrink-0 overflow-auto border-r border-border p-3">
             <div class="mb-2 flex items-center justify-between px-1">
               <span class="text-[11px] text-muted-foreground">
                 树形选项；组内单选，组内有已选项时左侧显示 −，悬停看右侧预览与说明。
@@ -1081,14 +1243,22 @@ const progressFraction = computed(() => {
               </button>
             </div>
 
+            <input
+              v-model="bundleFilter"
+              placeholder="筛选选项…"
+              class="mb-2 w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs outline-none focus:ring-1 focus:ring-ring"
+            />
+
             <div
               v-for="row in bundleRows"
               :key="row.mod.id"
-              class="tree-row flex cursor-pointer items-center gap-2 rounded-md py-1.5 pr-2 transition-colors"
+              class="tree-row flex cursor-pointer items-center gap-2 rounded-md py-1.5 pr-2 transition-colors focus:bg-accent focus:outline-none"
               :class="bundlePicker.hovered?.id === row.mod.id ? 'bg-accent' : 'hover:bg-accent/50'"
               :style="{ paddingLeft: `${8 + row.depth * 20}px` }"
+              tabindex="0"
               @mouseenter="bundlePicker.hovered = row.mod"
               @click="clickRow(row)"
+              @keydown.space.prevent.stop="clickRow(row)"
             >
               <button
                 v-if="row.hasChildren"
@@ -1129,7 +1299,7 @@ const progressFraction = computed(() => {
               >
                 <span
                   v-if="row.hasChildren && groupPrefix(row.mod)"
-                  class="mr-1 rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground"
+                  class="mr-1 rounded bg-muted px-1 py-0.5 font-mono text-[11px] text-muted-foreground"
                 >
                   {{ groupPrefix(row.mod) }}
                 </span>
@@ -1140,12 +1310,12 @@ const progressFraction = computed(() => {
               </span>
             </div>
 
-            <div v-if="bundleTree.top.length === 0" class="px-2 py-6 text-xs text-muted-foreground">
-              这个合集没有可选择的选项。
+            <div v-if="bundleRows.length === 0" class="px-2 py-6 text-xs text-muted-foreground">
+              {{ bundleTree.top.length === 0 ? '这个合集没有可选择的选项。' : '没有匹配的选项。' }}
             </div>
           </div>
 
-          <div class="flex w-[300px] shrink-0 flex-col overflow-auto p-4">
+          <div class="flex min-w-0 flex-1 flex-col overflow-auto p-4">
             <template v-if="bundlePicker.hovered">
               <img
                 v-if="bundlePicker.previews[bundlePicker.hovered.id]"
@@ -1179,6 +1349,29 @@ const progressFraction = computed(() => {
             <button class="toolbar-button" @click="bundlePicker = null">取消</button>
             <button class="toolbar-button primary" @click="confirmBundleSelection">应用选择</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="confirmDialog"
+      class="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-6"
+      @click.self="confirmDialog = null"
+    >
+      <div class="w-full max-w-sm rounded-xl border border-border bg-card p-5 shadow-2xl">
+        <h2 class="text-sm font-semibold">{{ confirmDialog.title }}</h2>
+        <p class="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+          {{ confirmDialog.message }}
+        </p>
+        <div class="mt-5 flex justify-end gap-2">
+          <button class="toolbar-button" @click="confirmDialog = null">取消</button>
+          <button
+            class="toolbar-button"
+            :class="confirmDialog.danger ? 'danger' : 'primary'"
+            @click="runConfirmed"
+          >
+            {{ confirmDialog.confirmLabel }}
+          </button>
         </div>
       </div>
     </div>
@@ -1218,6 +1411,16 @@ const progressFraction = computed(() => {
 }
 
 .toolbar-button.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.toolbar-button.danger {
+  border-color: transparent;
+  background: var(--destructive);
+  color: white;
+}
+
+.toolbar-button.danger:hover:not(:disabled) {
   filter: brightness(1.08);
 }
 

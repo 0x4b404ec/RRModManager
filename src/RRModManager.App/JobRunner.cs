@@ -19,6 +19,7 @@ internal sealed class JobRunner
         "mods.import",
         "fluffy.scan",
         "fluffy.import",
+        "fluffy.importLibrary",
         "mods.checkUpdates",
         "deploy.run",
         "purge.run",

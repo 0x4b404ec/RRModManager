@@ -6,6 +6,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>RRModManager.App</RootNamespace>
     <AssemblyName>RRModManager</AssemblyName>
+    <ApplicationIcon>Assets\RRModManager.ico</ApplicationIcon>
     <!-- ui / ui-dev：写进程序集元数据，供"关于"页与将来的 GUI 自更新识别 -->
     <Distribution Condition="'$(Distribution)' == ''">ui-dev</Distribution>
     <WebDirectory>$(MSBuildProjectDirectory)\..\..\web</WebDirectory>
@@ -24,6 +25,8 @@
 
   <ItemGroup>
     <AssemblyMetadata Include="Distribution" Value="$(Distribution)" />
+    <EmbeddedResource Include="Assets\splash-wordmark.png" LogicalName="RRModManager.App.Assets.splash-wordmark.png" />
+    <EmbeddedResource Include="Assets\splash-wordmark-dark.png" LogicalName="RRModManager.App.Assets.splash-wordmark-dark.png" />
   </ItemGroup>
 
   <!--

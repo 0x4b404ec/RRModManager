@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import WindowControls from './components/WindowControls.vue'
 import Rail from './components/Rail.vue'
 import Sidebar from './components/Sidebar.vue'
@@ -10,7 +10,7 @@ import StatusView from './views/StatusView.vue'
 import SettingsView from './views/SettingsView.vue'
 import DownloadsView from './views/DownloadsView.vue'
 import { rpc, windowApi } from './rpc'
-import type { AppInfo, DownloadItem, GameDefinition, PresetInfo } from './types'
+import type { AppInfo, DownloadItem, GameDefinition, PresetInfo, ThemeMode } from './types'
 
 const context = ref('home')
 const page = ref('overview')
@@ -31,6 +31,42 @@ const downloadPercent = computed(() => {
 })
 const info = ref<AppInfo | null>(null)
 const error = ref<string | null>(null)
+const themeMode = ref<ThemeMode>('system')
+const dark = ref(true)
+const themeMedia = window.matchMedia('(prefers-color-scheme: dark)')
+
+function applyTheme(mode: ThemeMode, notifyHost = true) {
+  themeMode.value = mode
+  const effectiveDark = mode === 'dark' || (mode === 'system' && themeMedia.matches)
+  dark.value = effectiveDark
+  document.documentElement.classList.toggle('dark', effectiveDark)
+  if (notifyHost) {
+    void rpc.call('window.setTheme', { dark: effectiveDark }).catch(() => {})
+  }
+}
+
+async function setTheme(mode: ThemeMode) {
+  applyTheme(mode)
+  try {
+    await rpc.call('ui.settings.set', { theme: mode })
+  } catch {
+    // 设置保存失败不阻塞主题切换。
+  }
+}
+
+function toggleTheme() {
+  void setTheme(dark.value ? 'light' : 'dark')
+}
+
+function resetTheme() {
+  void setTheme('system')
+}
+
+function onSystemThemeChanged() {
+  if (themeMode.value === 'system') {
+    applyTheme('system')
+  }
+}
 
 onMounted(async () => {
   rpc.onNotification((notification) => {
@@ -43,6 +79,9 @@ onMounted(async () => {
     info.value = await rpc.call<AppInfo>('app.info')
     await reloadGames()
     await reloadDownloads()
+    const uiSettings = await rpc.call<{ theme?: ThemeMode }>('ui.settings.get')
+    applyTheme(uiSettings.theme ?? 'system')
+    themeMedia.addEventListener('change', onSystemThemeChanged)
     // 窗口控制是宿主能力：这里顺带验证宿主注册了 window.*，缺了就是装配错误。
     await windowApi.state()
     applyHash()
@@ -59,6 +98,10 @@ onMounted(async () => {
     void reloadGames()
     void reloadDownloads()
   })
+})
+
+onBeforeUnmount(() => {
+  themeMedia.removeEventListener('change', onSystemThemeChanged)
 })
 
 async function reloadDownloads() {
@@ -170,10 +213,14 @@ function onDragStrip(event: MouseEvent) {
         :download-percent="downloadPercent"
         :version="info?.version ?? null"
         :context="context"
+        :theme-mode="themeMode"
+        :dark="dark"
         @select="selectContext"
         @register-preset="registerPreset"
         @open-downloads="openDownloads"
         @open-settings="openSettings"
+        @toggle-theme="toggleTheme"
+        @reset-theme="resetTheme"
       />
       <Sidebar
         :games="games"
@@ -202,8 +249,10 @@ function onDragStrip(event: MouseEvent) {
                 :info="info"
                 :presets="presets"
                 :games="games"
+                :theme-mode="themeMode"
                 @changed="reloadGames"
                 @register-preset="registerPreset"
+                @set-theme="setTheme"
               />
             </template>
 

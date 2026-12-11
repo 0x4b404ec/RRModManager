@@ -44,6 +44,8 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 | `mods.import` `{gameKey, path}` | 导入（path 来自宿主的文件对话框） |
 | `fluffy.scan` `{path}` | 扫描 Fluffy 目录/压缩包里的 `modinfo.ini`，返回候选 mod |
 | `fluffy.import` `{gameKey, path, keys}` | 只导入选中的候选（keys 为相对路径） |
+| `fluffy.importLibrary` `{gameKey, path}` | 扫描并导入 Fluffy 游戏目录/Mods 下的每个压缩包与文件夹 |
+| `fluffy.scanLibrary` `{path}` | 只读探测是否为 Fluffy 游戏目录/Mods（拖拽前识别） |
 | `games.setDirectory` `{gameKey, directory}` | 目录被移动/换盘后更新游戏路径 |
 | `mods.enable` `{gameKey, modId, enabled}` | 开关启用/禁用（界面随后自动 `deploy.run`） |
 | `mods.rename` `{gameKey, modId, name}` | 改 mod 显示名（只改 meta） |
@@ -121,6 +123,9 @@ RRModManager.exe --self-test-update --root <目录>
 ## mod 库
 
 - 每个 mod 一个**启用开关**；打开/关闭立即应用（内部走 `deploy.run`），不需要再点"部署"。启用先后即写入顺序，不提供手动排序。
+- mod 表列为「启用 / 名称 / 版本 / 文件 / 大小 / …」；目录入口收进行尾「…」菜单，右键菜单仍保留。
+- 卸载、删除 mod/合集使用应用内确认弹窗；加载时显示骨架行，空列表保留导入说明。
+- 合集选择器自适应最大 760px、最高 80vh；左侧可筛选选项；`Esc` 关闭、`Enter` 应用、`Space` 切换当前项。
 - 白色标题是显示名，**双击可重命名**（写 `mods.rename`，只改 `mods.json`，不重新部署）；下面灰色一行显示资源名（Nexus 标题或导入的压缩包名）。
 - 版本列优先取来源包名（如 `... 1.1 ...`），合集行统一显示包版本；没有包名版本时才回退 modinfo.ini / Nexus 文件版本。点「检查更新」会按 Nexus 来源去重查询，有更新时显示 `1.2 → 1.3` 并在筛选栏上方汇总；手动导入的 Fluffy 包会从包名里的站点 id 自动补上 Nexus 来源，例如 `... 3093 1.1 ...`。
 - 多 mod 冲突**不再自动后者覆盖**：同一目标文件被两个启用的 mod 写入时整单阻塞，计划里标 `conflict`，要求先停用其中一个。
@@ -128,8 +133,11 @@ RRModManager.exe --self-test-update --root <目录>
 - **Fluffy 导入**：导入压缩包/目录时先扫描 `modinfo.ini`，所有候选都会入库；同一来源的多个变体共享 `bundleId`，**在 mod 库里只显示一行合集**。启用这个合集时弹出树形选择窗口：按 `AddonFor` / `Dummymod` 组织成二级列表，一级直接勾选，`2!`/`3!`/`4!` 这类条目用 `+` 展开、组内单选（例如 C3 测试包有两个 `4!` 组），悬停右侧显示预览图与说明；`Dummymod` 只作为分组节点，没有可部署文件。窗口支持「全部展开/收起」与「全部停用」。
 - **多文件夹包**：压缩包/目录没有 `modinfo.ini`，但有 ≥2 个非游戏根目录的顶层文件夹（如 `Red/`、`Blue/`），按文件夹名拆成变体合集；`natives/reframework/Polaris` 等游戏根目录不参与分组。
 - 如果 `modinfo.ini` 在压缩包根、实际文件都在单个子目录（如 `1) xxx files/`），会剥掉该子目录并从根读取 modinfo；`sb/1.jpg` 之类预览图不会进入部署计划。
-- 扫描与导入都是后台任务（`fluffy.scan`/`fluffy.import`/`mods.import`），大包只影响进度，不卡住界面。
-- **拖拽导入**：把压缩包/目录拖进窗口，宿主拦截 WebView2 的 file:// 打开/下载拿到真实路径，再按当前游戏的 mod 库导入。
+- 扫描与导入都是后台任务（`fluffy.scan`/`fluffy.import`/`fluffy.importLibrary`/`mods.import`），大包只影响进度，不卡住界面。
+- **导入 Fluffy 目录**：「导入压缩包」下拉里的第二项；选择 `Games/<游戏>` 或 `Mods` 目录后，逐个扫描直接子项。每个压缩包/文件夹独立成来源，有 `modinfo.ini` 的走合集，没有的按普通包/目录导入；坏包、空目录、非压缩文件跳过并汇总，不中止整次导入。
+- **拖拽导入**：把压缩包/目录拖进窗口，宿主拦截 WebView2 的 file:// 打开/下载拿到真实路径；目录会先探测是否为 Fluffy 游戏目录，是则逐项导入，否则按普通目录导入。
+- **启动页**：深色光晕 + 小怪兽（弹跳、眨眼、眼睛跟随鼠标）+ `RR MOD MANAGER` 矢量字标 + 圆角滑片进度；显示“准备运行环境 / 整理 mod 库 / 加载界面 / 读取游戏库 / 完成”，等前端 `__rrmReady` 后淡出。启动失败时在页内显示错误与「重试 / 退出」。
+- **主题**：设置页顶部「外观」支持跟随系统 / 浅色 / 深色；浅色为 zinc 白内容 + 灰侧栏。主题存 `data/config/ui.json`，启动首帧前注入避免闪烁；左栏太阳/月亮按钮左键切换明暗、右键恢复跟随系统；启动页同步明暗。
 - **启动游戏**：mod 库右上角「启动游戏」用 `steam://rungameid/<AppID>` 交给 Steam 启动，保留覆盖层、云存档和 DRM；未识别 AppID 时提示先到游戏页「识别 Steam」。
 - **压缩包懒加载**：`import-fluffy` 遇到压缩包只读取 entry 名/modinfo/预览图并记录文件清单与哈希，不把包解压/复制到 staging；启用部署时才直接从压缩包把选中的 entry 写到游戏目标。目录来源仍按原方式复制导入。来源压缩包需保留；计划时会检查，丢失会报 `missing-source` 并提示重新导入。
 - **缺少 REFramework**：游戏需要且目录里没有 `dinput8.dll` / `reframework/` 时，mod 库顶部显示红色提示条，说明它是许多 mod 的必要前置，并提供官方 Releases 下载地址。

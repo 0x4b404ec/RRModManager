@@ -95,7 +95,7 @@ function stateClass(state: string) {
 
       <div
         v-if="status.warnings?.length"
-        class="mt-4 rounded-md border border-primary/30 bg-primary/10 px-4 py-3 text-xs text-primary"
+        class="mt-4 rounded-md border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning"
       >
         <div v-for="warning in status.warnings" :key="warning" class="mb-1 last:mb-0">
           {{ warning }}

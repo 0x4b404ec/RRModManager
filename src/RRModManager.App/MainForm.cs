@@ -13,6 +13,7 @@ using RRModManager.Core.Library;
 using RRModManager.Core.Nexus;
 using RRModManager.Core.Protocol;
 using RRModManager.Core.Serialization;
+using RRModManager.Core.State;
 using RRModManager.Core.Steam;
 
 namespace RRModManager.App;
@@ -66,18 +67,21 @@ internal sealed class MainForm : Form
         selfTestGame = ParseGameKey(route);
         selfTestLogPath = selfTest || selfTestJob || selfTestUpdate ? Path.Combine(dataRoot, "ui-self-test.log") : null;
 
+        var initialTheme = new UiSettingsStore(dataRoot).Get().Theme;
+        var initialDark = ResolveDarkTheme(initialTheme);
+
         Text = "RRModManager";
         FormBorderStyle = FormBorderStyle.None;
         Width = 1200;
         Height = 800;
-        MinimumSize = new Size(900, 600);
+        MinimumSize = new Size(1100, 700);
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(17, 17, 19);
-        Icon = null;
+        BackColor = initialDark ? Color.FromArgb(17, 17, 19) : Color.FromArgb(246, 243, 241);
+        Icon = LoadAppIcon();
         DoubleBuffered = true;
 
         webView = new WebView2 { Dock = DockStyle.Fill };
-        splash = BuildSplash();
+        splash = new SplashScreen(ReadVersion(), initialDark);
         Controls.Add(webView);
         Controls.Add(splash);
         splash.BringToFront();
@@ -89,59 +93,7 @@ internal sealed class MainForm : Form
         HandleCreated += (_, _) => WindowChrome.Apply(this);
     }
 
-    private readonly Panel splash;
-
-    /// <summary>启动时 WebView2 要几百毫秒到几秒才出画，先盖一层带进度条的启动页，避免白屏。</summary>
-    private static Panel BuildSplash()
-    {
-        var panel = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(17, 17, 19) };
-
-        var layout = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 5,
-        };
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
-
-        var title = new Label
-        {
-            Text = "RRModManager",
-            ForeColor = Color.FromArgb(235, 235, 240),
-            Font = new Font("Segoe UI", 18f, FontStyle.Bold),
-            Anchor = AnchorStyles.None,
-            AutoSize = true,
-        };
-
-        var tip = new Label
-        {
-            Text = "正在启动…",
-            ForeColor = Color.FromArgb(150, 150, 160),
-            Font = new Font("Segoe UI", 9f),
-            Anchor = AnchorStyles.None,
-            AutoSize = true,
-            Margin = new Padding(3, 6, 3, 10),
-        };
-
-        var bar = new ProgressBar
-        {
-            Style = ProgressBarStyle.Marquee,
-            MarqueeAnimationSpeed = 25,
-            Width = 220,
-            Height = 6,
-            Anchor = AnchorStyles.None,
-        };
-
-        layout.Controls.Add(title, 0, 1);
-        layout.Controls.Add(tip, 0, 2);
-        layout.Controls.Add(bar, 0, 3);
-        panel.Controls.Add(layout);
-        return panel;
-    }
+    private readonly SplashScreen splash;
 
     public int ExitCode { get; private set; }
 
@@ -1340,6 +1292,14 @@ internal sealed class MainForm : Form
 
                 Process.Start(new ProcessStartInfo(uri.ToString()) { UseShellExecute = true });
                 return null;
+            })
+            .On("window.setTheme", parameters =>
+            {
+                var dark = RpcParams.GetBool(parameters, "dark") ?? true;
+                BackColor = dark
+                    ? Color.FromArgb(17, 17, 19)
+                    : Color.FromArgb(246, 243, 241);
+                return null;
             });
     }
 
@@ -1347,6 +1307,7 @@ internal sealed class MainForm : Form
     {
         try
         {
+            splash.SetStep("准备运行环境");
             var webRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
             if (!Directory.Exists(webRoot))
             {
@@ -1368,6 +1329,8 @@ internal sealed class MainForm : Form
                     session.PruneEmptyGameDirectories(game.Key);
                 }
             }
+
+            splash.SetStep("整理 mod 库");
             var service = new RrmRpcService(session, new AppIdentity(
                 ReadVersion(),
                 ReadMetadata("Distribution") ?? "ui-dev",
@@ -1387,6 +1350,7 @@ internal sealed class MainForm : Form
             RegisterShellHandlers(session, dispatcher);
 
             // WebView2 的用户数据（缓存/Cookie）也放在数据目录里，保持便携、不写用户目录。
+            splash.SetStep("加载界面");
             var environment = await CoreWebView2Environment.CreateAsync(
                 browserExecutableFolder: null,
                 userDataFolder: Path.Combine(dataRoot, "webview2"));
@@ -1433,7 +1397,7 @@ internal sealed class MainForm : Form
 
             core.NavigationCompleted += async (_, _) =>
             {
-                splash.Visible = false;
+                _ = HideSplashWhenReadyAsync();
                 await CompleteSelfTestAsync();
                 HandlePendingLink();
             };
@@ -1444,8 +1408,13 @@ internal sealed class MainForm : Form
                 core.ProcessFailed += (_, args) => Log($"process-failed: {args.ProcessFailedKind}");
             }
 
+            // 页面首帧前注入主题，避免浅色模式先闪一下深色。
+            var initialTheme = session.UiSettings.Get().Theme;
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                $"window.__rrmInitialTheme={JsonSerializer.Serialize(initialTheme)};");
+
             core.Navigate($"http://{VirtualHost}/index.html{RouteHash()}");
-            Log("navigating");
+            splash.SetStep("读取游戏库");            Log("navigating");
 
             // 已注册但还没有 Steam 信息的游戏：后台自动识别一次，图标会自己升级。
             _ = Task.Run(AutoDetectSteamAsync);
@@ -1456,6 +1425,37 @@ internal sealed class MainForm : Form
             ShowFatal("启动 WebView2 失败：" + ex.Message +
                       "\n\n如果系统缺少 WebView2 运行时，请安装 Microsoft Edge WebView2 Runtime 后重试。");
         }
+    }
+
+    private async Task HideSplashWhenReadyAsync()
+    {
+        var started = Stopwatch.StartNew();
+        try
+        {
+            while (started.Elapsed < TimeSpan.FromSeconds(3))
+            {
+                var ready = await webView.ExecuteScriptAsync("window.__rrmReady === true");
+                if (ready == "true")
+                {
+                    break;
+                }
+
+                await Task.Delay(50);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+        {
+            // 页面/宿主正在关闭：直接走淡出，不再查询。
+        }
+
+        splash.SetStep("完成");
+        var remaining = 250 - (int)started.ElapsedMilliseconds;
+        if (remaining > 0)
+        {
+            await Task.Delay(remaining);
+        }
+
+        await splash.FadeOutAsync();
     }
 
     /// <summary>
@@ -1648,6 +1648,19 @@ internal sealed class MainForm : Form
             return;
         }
 
+        if (!splash.IsDisposed)
+        {
+            splash.ShowError(
+                message,
+                retry: () => Application.Restart(),
+                exit: () =>
+                {
+                    ExitCode = 2;
+                    Close();
+                });
+            return;
+        }
+
         MessageBox.Show(this, message, "RRModManager", MessageBoxButtons.OK, MessageBoxIcon.Error);
         ExitCode = 2;
         Close();
@@ -1680,6 +1693,45 @@ internal sealed class MainForm : Form
 
         var trimmed = route.Trim();
         return trimmed.StartsWith('#') ? trimmed : "#" + (trimmed.StartsWith('/') ? trimmed : "/" + trimmed);
+    }
+
+    private static bool ResolveDarkTheme(string? theme)
+    {
+        if (theme?.Equals("dark", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return true;
+        }
+
+        if (theme?.Equals("light", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is not int light || light == 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    private static Icon? LoadAppIcon()
+    {
+        try
+        {
+            var executable = Environment.ProcessPath;
+            return string.IsNullOrWhiteSpace(executable)
+                ? null
+                : Icon.ExtractAssociatedIcon(executable);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException)
+        {
+            return null;
+        }
     }
 
     private static string ReadVersion() =>

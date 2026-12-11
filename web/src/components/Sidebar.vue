@@ -22,7 +22,7 @@ const items = computed(() => (props.context === 'home' ? homeItems : gameItems))
 </script>
 
 <template>
-  <aside class="flex w-56 shrink-0 flex-col border-r border-border/70 bg-card/20">
+  <aside class="flex w-48 shrink-0 flex-col border-r border-border/70 bg-sidebar">
     <div class="px-4 pb-2 pt-4">
       <div class="truncate text-sm font-semibold">{{ context === 'home' ? 'Home' : game?.displayName ?? '游戏' }}</div>
       <div class="mt-0.5 truncate text-[11px] text-muted-foreground">
@@ -42,7 +42,7 @@ const items = computed(() => (props.context === 'home' ? homeItems : gameItems))
         {{ item.label }}
         <span
           v-if="item.id === 'downloads' && downloadCount > 0"
-          class="ml-auto rounded-full bg-primary px-1.5 py-0.5 text-[10px] text-primary-foreground"
+          class="ml-auto rounded-full bg-primary px-1.5 py-0.5 text-[11px] text-primary-foreground"
         >
           {{ downloadCount }}
         </span>
