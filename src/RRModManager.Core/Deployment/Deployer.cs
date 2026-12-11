@@ -165,8 +165,12 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
 
             progress?.Report(new OperationProgress(operation, "commit", 1, 1, "写入 manifest"));
 
-            // 卸载/停用后把因此变空的目录删掉，避免游戏目录残留 natives/xxx 空壳。
-            PruneEmptyDirectories(game.GameDirectory, plan.Removes.Select(remove => remove.Path));
+            // 卸载/停用后把因此变空的目录删掉；如果 manifest 已经空了，顺便清理受管路径下的旧空壳。
+            EmptyDirectoryCleaner.PruneParents(game.GameDirectory, plan.Removes.Select(remove => remove.Path));
+            if (plan.NextEntries.Count == 0 && plan.NextOverwritten.Count == 0)
+            {
+                EmptyDirectoryCleaner.PruneManagedRoots(game);
+            }
 
             CommitManifest(game, tx, plan);
 
@@ -251,60 +255,10 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
         }
 
         journals.Clear(gameKey);
-        PruneEmptyDirectories(
+        EmptyDirectoryCleaner.PruneParents(
             game.GameDirectory,
             records.Where(record => record.Path is not null).Select(record => record.Path!));
         return new RecoverResult(tx, reverted, details);
-    }
-
-    /// <summary>
-    /// 从被删除文件的父目录开始向上清理空目录，停在游戏根目录；非空目录不动。
-    /// 只处理本次事务涉及的路径，避免误删游戏原有的空目录。
-    /// </summary>
-    private static void PruneEmptyDirectories(string gameDirectory, IEnumerable<string> relativePaths)
-    {
-        var root = Path.GetFullPath(gameDirectory).TrimEnd(Path.DirectorySeparatorChar);
-        var rootPrefix = root + Path.DirectorySeparatorChar;
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var relative in relativePaths)
-        {
-            var target = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
-            var directory = Path.GetDirectoryName(target);
-
-            while (!string.IsNullOrEmpty(directory) &&
-                   directory.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) &&
-                   visited.Add(directory))
-            {
-                if (!Fs.DirectoryExists(directory))
-                {
-                    directory = Path.GetDirectoryName(directory);
-                    continue;
-                }
-
-                if (Directory.EnumerateFileSystemEntries(Fs.Long(directory)).Any())
-                {
-                    break;
-                }
-
-                // 不碰 junction/symlink 目录，避免删掉指向别处的链接。
-                if (new DirectoryInfo(Fs.Long(directory)).Attributes.HasFlag(FileAttributes.ReparsePoint))
-                {
-                    break;
-                }
-
-                try
-                {
-                    Directory.Delete(Fs.Long(directory), recursive: false);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    break;
-                }
-
-                directory = Path.GetDirectoryName(directory);
-            }
-        }
     }
 
     private bool RevertWrite(GameDefinition game, JournalRecord record, string tx, List<string> details)

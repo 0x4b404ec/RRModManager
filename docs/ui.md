@@ -126,7 +126,7 @@ RRModManager.exe --self-test-update --root <目录>
 - 版本列优先显示 modinfo.ini 的版本，没有则显示 Nexus 文件版本；点「检查更新」会逐个查 Nexus 文件版本（不是 mod 详情里的 version 字段），有更新时显示 `1.2 → 1.3` 并在筛选栏上方汇总。
 - 多 mod 冲突**不再自动后者覆盖**：同一目标文件被两个启用的 mod 写入时整单阻塞，计划里标 `conflict`，要求先停用其中一个。
 - 大小用服务端 `totalBytes` 汇总，避免前端累加旧数据时显示错。
-- **Fluffy 导入**：导入压缩包/目录时先扫描 `modinfo.ini`，所有候选都会入库；同一来源的多个变体共享 `bundleId`，**在 mod 库里只显示一行合集**。启用这个合集时弹出选择窗口，可勾选多个变体，悬停右侧显示预览图与 `modinfo.ini` 说明；停用合集会一次停用全部变体。
+- **Fluffy 导入**：导入压缩包/目录时先扫描 `modinfo.ini`，所有候选都会入库；同一来源的多个变体共享 `bundleId`，**在 mod 库里只显示一行合集**。启用这个合集时弹出选择窗口：按 `AddonFor` / `Dummymod` 组织成二级列表，一级直接勾选，带「组」的条目展开为组内单选（如 `2!` 下 10 个 `2)` 选项），悬停右侧显示预览图与说明；`Dummymod` 只作为分组节点，没有可部署文件。窗口支持「全部停用」。
 - **多文件夹包**：压缩包/目录没有 `modinfo.ini`，但有 ≥2 个非游戏根目录的顶层文件夹（如 `Red/`、`Blue/`），按文件夹名拆成变体合集；`natives/reframework/Polaris` 等游戏根目录不参与分组。
 - 如果 `modinfo.ini` 在压缩包根、实际文件都在单个子目录（如 `1) xxx files/`），会剥掉该子目录并从根读取 modinfo；`sb/1.jpg` 之类预览图不会进入部署计划。
 - 扫描与导入都是后台任务（`fluffy.scan`/`fluffy.import`/`mods.import`），大包只影响进度，不卡住界面。
@@ -136,7 +136,7 @@ RRModManager.exe --self-test-update --root <目录>
 - 计划前会自动清掉 selection 里 staging 已不存在的 mod id（`missing-mod`），避免删过 mod 后永远卡住部署。
 - 非 `basic` 模式下，图片文件（`1.jpg`/预览图）不参与部署，旧 staging 里的图片也不会再触发 `out-of-scope`。
 - 「计划」仍可预览写入/删除/冲突；「卸载」按 manifest 还原并清空该游戏的部署。
-- 卸载或停用最后一个 mod 后，会从被删文件所在目录向上清理空目录（停在游戏根目录），不会留下 `natives/STM/...` 空壳。
+- 卸载或停用最后一个 mod 后，会从被删文件所在目录向上清理空目录（停在游戏根目录）；manifest 清空时还会清理受管路径下遗留的空目录，启动时也会做一次。
 - 右键 mod 行可删除 staging 里的 mod；仍被任何游戏启用时会拒绝，先停用再删。合集行右键始终有「打开资源网页」：有 Nexus 来源开原页，没有则按合集名在 Nexus 搜索。
 
 ## 下载中心

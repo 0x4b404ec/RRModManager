@@ -14,6 +14,8 @@ public sealed record FluffyCandidate(
     string? Author,
     string? Description,
     string? PreviewPath,
+    string? AddonFor,
+    bool IsDummy,
     string Directory,
     int FileCount,
     long TotalBytes);
@@ -107,6 +109,8 @@ public sealed class FluffyScanner(string dataRoot)
                 Author: info.Author,
                 Description: info.Description,
                 PreviewPath: FindPreview(directory, info),
+                AddonFor: info.AddonFor,
+                IsDummy: info.IsDummy,
                 Directory: directory,
                 FileCount: fileCount,
                 TotalBytes: totalBytes));
@@ -145,6 +149,8 @@ public sealed class FluffyScanner(string dataRoot)
                 Author: null,
                 Description: null,
                 PreviewPath: FindPreview(directory, ModInfo.Empty),
+                AddonFor: null,
+                IsDummy: false,
                 Directory: directory,
                 FileCount: fileCount,
                 TotalBytes: totalBytes));

@@ -130,6 +130,29 @@ public class ImportTests
     }
 
     [Fact]
+    public void PurgeRemovesEmptyDirectoriesWithSiblingFolders()
+    {
+        using var env = new TestEnv();
+        Directory.CreateDirectory(env.GamePath("natives/old"));
+        var mod = env.ImportMod(
+            "Siblings",
+            ("natives/a/one.txt", "1"),
+            ("natives/b/two.txt", "2"));
+
+        env.Session.Selections.Enable("test", mod.Id);
+        env.Session.Deploy("test");
+        Assert.True(Directory.Exists(env.GamePath("natives/a")));
+        Assert.True(Directory.Exists(env.GamePath("natives/b")));
+
+        env.Session.Purge("test");
+        Assert.False(Directory.Exists(env.GamePath("natives/a")));
+        Assert.False(Directory.Exists(env.GamePath("natives/b")));
+        Assert.False(Directory.Exists(env.GamePath("natives/old")));
+        Assert.False(Directory.Exists(env.GamePath("natives")));
+        Assert.True(Directory.Exists(env.GameDirectory));
+    }
+
+    [Fact]
     public void RenameUpdatesMetaWithoutTouchingFiles()
     {
         using var env = new TestEnv();

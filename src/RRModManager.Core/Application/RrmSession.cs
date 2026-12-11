@@ -1,4 +1,5 @@
 using RRModManager.Core.Activities;
+using RRModManager.Core.Archives;
 using RRModManager.Core.Deployment;
 using RRModManager.Core.Games;
 using RRModManager.Core.Io;
@@ -334,6 +335,52 @@ public sealed class RrmSession
                 progress?.Report(new OperationProgress(
                     "import", "fluffy", results.Count, candidates.Count, candidate.Name));
 
+                if (candidate.IsDummy)
+                {
+                    // Dummymod 没有可部署文件，只作为二级列表的分组节点存在。
+                    var dummyId = ModIdFactory.CreateFromText(
+                        candidate.Name,
+                        Path.GetFullPath(sourcePath) + "|" + candidate.Key);
+                    var existing = Library.Get(dummyId);
+                    var dummy = existing ?? new StagedMod
+                    {
+                        Id = dummyId,
+                        SourcePath = candidate.Directory,
+                        RootKind = RootKind.ModInfoDirectory,
+                        RootPath = ".",
+                        InstalledAt = DateTimeOffset.Now,
+                        Files = [],
+                        Warnings = [],
+                    };
+
+                    dummy.Name = candidate.Name;
+                    dummy.Version = candidate.Version;
+                    dummy.Author = candidate.Author;
+                    dummy.IsDummy = true;
+                    dummy.AddonFor = candidate.AddonFor;
+
+                    if (isBundle)
+                    {
+                        dummy.BundleId = bundleId;
+                        dummy.BundleName = bundleName;
+                        dummy.VariantName = candidate.Name;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(candidate.Description))
+                    {
+                        dummy.Description = candidate.Description;
+                    }
+
+                    if (candidate.PreviewPath is { Length: > 0 } dummyPreview)
+                    {
+                        dummy.PreviewFile = Library.SavePreview(dummy.Id, dummyPreview) ?? dummy.PreviewFile;
+                    }
+
+                    Library.Save(dummy);
+                    results.Add(new ImportResult(dummy, existing is not null));
+                    continue;
+                }
+
                 // 候选目录根上就是 modinfo.ini，RootDetector 会返回 "."，名称/版本由 modinfo 提供。
                 var result = Importer.Import(
                     new ImportRequest(candidate.Directory),
@@ -343,6 +390,9 @@ public sealed class RrmSession
 
                 var mod = result.Mod;
                 var changed = false;
+
+                mod.AddonFor = candidate.AddonFor;
+                mod.IsDummy = false;
 
                 if (isBundle)
                 {
@@ -368,7 +418,7 @@ public sealed class RrmSession
                     }
                 }
 
-                if (changed)
+                if (changed || mod.AddonFor is not null)
                 {
                     Library.Save(mod);
                 }
@@ -528,6 +578,10 @@ public sealed class RrmSession
             .Where(mod => mod.Files.Count > 0 && mod.Files.All(file => game.IsManagedPath(file.Path)))
             .ToList();
     }
+
+    /// <summary>启动时清理受管路径下的旧版残留空目录（只删空目录）。</summary>
+    public void PruneEmptyGameDirectories(string gameKey) =>
+        EmptyDirectoryCleaner.PruneManagedRoots(Games.GetRequired(gameKey));
 
     /// <summary>允许用 modId 前缀（唯一匹配）代替完整 id，CLI 里少打一半字。</summary>
     public string ResolveModId(string token)

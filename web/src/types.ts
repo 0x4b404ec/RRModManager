@@ -42,6 +42,8 @@ export interface StagedMod {
   variantName?: string | null
   description?: string | null
   previewFile?: string | null
+  addonFor?: string | null
+  isDummy?: boolean
   enabled?: boolean
   order?: number
 }
@@ -128,6 +130,8 @@ export interface FluffyCandidate {
   author?: string | null
   description?: string | null
   hasPreview?: boolean
+  addonFor?: string | null
+  isDummy?: boolean
   fileCount: number
   totalBytes: number
 }

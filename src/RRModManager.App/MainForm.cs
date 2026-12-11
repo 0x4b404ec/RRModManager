@@ -1305,6 +1305,15 @@ internal sealed class MainForm : Form
             SetupTray();
             FluffyScanner.CleanTemp(session.DataRoot);
             PromptMissingGameDirectories(session);
+
+            // 旧版本卸载后可能留下空目录；启动时按受管路径清理一次（只删空目录）。
+            foreach (var game in session.Games.List())
+            {
+                if (Directory.Exists(game.GameDirectory))
+                {
+                    session.PruneEmptyGameDirectories(game.Key);
+                }
+            }
             var service = new RrmRpcService(session, new AppIdentity(
                 ReadVersion(),
                 ReadMetadata("Distribution") ?? "ui-dev",

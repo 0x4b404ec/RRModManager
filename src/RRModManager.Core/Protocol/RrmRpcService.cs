@@ -112,6 +112,8 @@ public sealed class RrmRpcService
                     candidate.Author,
                     candidate.Description,
                     HasPreview = !string.IsNullOrWhiteSpace(candidate.PreviewPath),
+                    candidate.AddonFor,
+                    candidate.IsDummy,
                     candidate.FileCount,
                     candidate.TotalBytes,
                 }),
@@ -186,6 +188,8 @@ public sealed class RrmRpcService
                 VariantName = mod.VariantName,
                 Description = mod.Description,
                 PreviewFile = mod.PreviewFile,
+                AddonFor = mod.AddonFor,
+                IsDummy = mod.IsDummy,
                 Enabled = enabled.ContainsKey(mod.Id),
                 Order = enabled.TryGetValue(mod.Id, out var order) ? order : -1,
             });

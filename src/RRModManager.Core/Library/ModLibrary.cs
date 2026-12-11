@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using RRModManager.Core.Archives;
@@ -70,6 +71,12 @@ public sealed class StagedMod
     /// <summary>预览图文件名（存在 &lt;library&gt;/&lt;modId&gt;/ 下），没有则为 null。</summary>
     public string? PreviewFile { get; set; }
 
+    /// <summary>Fluffy AddonFor：挂在哪一个父条目的 name 下；用于启用时的二级列表。</summary>
+    public string? AddonFor { get; set; }
+
+    /// <summary>Dummymod：只用于组织菜单的节点，没有可部署文件。</summary>
+    public bool IsDummy { get; set; }
+
     public long TotalBytes => Files.Sum(f => f.Size);
 }
 
@@ -97,6 +104,13 @@ public static partial class ModIdFactory
 
         var hash = sourceHash.Length >= 8 ? sourceHash[..8] : sourceHash;
         return $"{slug}-{hash}";
+    }
+
+    /// <summary>用一段文本生成稳定 id（Dummymod 没有文件哈希，用来源路径 + 候选 key）。</summary>
+    public static string CreateFromText(string? name, string text)
+    {
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+        return Create(name, hash);
     }
 }
 

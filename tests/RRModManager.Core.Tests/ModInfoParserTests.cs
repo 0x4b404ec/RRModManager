@@ -29,6 +29,20 @@ public class ModInfoParserTests
     }
 
     [Fact]
+    public void ParsesFluffyAddonForAndDummyMod()
+    {
+        var info = ModInfoParser.Parse(
+        [
+            "name=2) Lace lingerie Mai skin options c2",
+            "AddonFor=(Lace lingerie Mai C2 Swap)",
+            "Dummymod=True",
+        ]);
+
+        Assert.Equal("(Lace lingerie Mai C2 Swap)", info.AddonFor);
+        Assert.True(info.IsDummy);
+    }
+
+    [Fact]
     public void IsCaseInsensitiveAndStripsQuotes()
     {
         var info = ModInfoParser.Parse(["NAME = \"Quoted Name\"", "Author='single'"]);

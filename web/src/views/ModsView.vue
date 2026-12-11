@@ -34,7 +34,7 @@ const editingName = ref('')
 /** mod 行右键菜单（宿主已关闭 WebView2 默认菜单）。 */
 const menu = ref<{ x: number; y: number; row: ModRow } | null>(null)
 
-/** Fluffy 合集：启用某个变体时弹窗勾选要启用的变体（不再在导入时选）。 */
+/** Fluffy 合集：启用某个变体时弹窗选择选项；Dummymod 用于二级分组。 */
 const bundlePicker = ref<{
   bundleName: string
   members: StagedMod[]
@@ -42,6 +42,86 @@ const bundlePicker = ref<{
   previews: Record<string, string>
   hovered: StagedMod | null
 } | null>(null)
+
+interface PickerNode {
+  mod: StagedMod
+  children: PickerNode[]
+}
+
+/** 按 AddonFor 把合集成员组织成二级列表；Dummymod 作为分组标题，不参与勾选。 */
+const bundleTree = computed(() => {
+  const picker = bundlePicker.value
+  if (!picker) {
+    return { title: '', top: [] as PickerNode[] }
+  }
+
+  const byName = new Map<string, StagedMod>()
+  for (const member of picker.members) {
+    const name = (member.variantName ?? '').trim().toLowerCase()
+    if (name) {
+      byName.set(name, member)
+    }
+  }
+
+  const children = new Map<string, StagedMod[]>()
+  const roots: StagedMod[] = []
+  for (const member of picker.members) {
+    const parentName = (member.addonFor ?? '').trim().toLowerCase()
+    const parent = parentName ? byName.get(parentName) : undefined
+    if (parent && parent.id !== member.id) {
+      const list = children.get(parentName) ?? []
+      list.push(member)
+      children.set(parentName, list)
+    } else {
+      roots.push(member)
+    }
+  }
+
+  const sortMembers = (list: StagedMod[]) =>
+    [...list].sort(
+      (a, b) => variantOrder(a) - variantOrder(b) || variantLabel(a).localeCompare(variantLabel(b)),
+    )
+
+  const build = (mod: StagedMod): PickerNode => {
+    const key = (mod.variantName ?? '').trim().toLowerCase()
+    return {
+      mod,
+      children: sortMembers(children.get(key) ?? []).map(build),
+    }
+  }
+
+  // 最上层通常是 Dummymod 基座：把它当标题，列表从它的子项开始（1)、2!、3!、4!、可选 addon）。
+  const base = roots.find(
+    (mod) => mod.isDummy && (children.get((mod.variantName ?? '').trim().toLowerCase())?.length ?? 0) > 0,
+  ) ?? roots.find((mod) => mod.isDummy)
+
+  const top = base
+    ? sortMembers(children.get((base.variantName ?? '').trim().toLowerCase()) ?? [])
+    : sortMembers(roots)
+
+  return {
+    title: base?.variantName ?? picker.bundleName,
+    top: top.map(build),
+  }
+})
+
+function variantLabel(mod: StagedMod) {
+  return (mod.variantName ?? mod.name).trim()
+}
+
+function variantOrder(mod: StagedMod) {
+  const folder = (mod.sourcePath ?? '').split(/[\\/]/).filter(Boolean).pop() ?? ''
+  const text = folder || variantLabel(mod)
+  const match = text.match(/^(\d+)/)
+  return match ? Number(match[1]) * 1000 + text.length / 1000 : 100000
+}
+
+/** 分组文件夹的 2! / 3! 前缀；用于在二级菜单标题上标出来。 */
+function groupPrefix(mod: StagedMod) {
+  const folder = (mod.sourcePath ?? '').split(/[\\/]/).filter(Boolean).pop() ?? ''
+  const match = folder.match(/^(\d+!)/)
+  return match ? match[1] : ''
+}
 
 /** Nexus 更新检查结果（只在用户点「检查更新」后填充）。 */
 const updates = ref<Record<string, ModUpdateInfo>>({})
@@ -141,7 +221,7 @@ function rowFileCount(row: ModRow) {
 function rowVersion(row: ModRow) {
   const enabled = rowEnabledMembers(row)
   if (enabled.length === 1) return displayVersion(enabled[0])
-  if (enabled.length > 1) return `${enabled.length} 个变体`
+  if (enabled.length > 1) return `${enabled.length} 个选项`
   return row.kind === 'mod' ? displayVersion(row.mod) : null
 }
 
@@ -164,10 +244,11 @@ function rowSubtitle(row: ModRow) {
   }
 
   const enabled = rowEnabledMembers(row)
+  const optionCount = row.members.filter((mod) => !mod.isDummy).length
   const picked = enabled.length > 0
     ? `已启用 ${enabled.map((mod) => mod.variantName ?? mod.name).join('、')}`
-    : '未选择变体'
-  return `${row.members.length} 个变体 · ${picked}`
+    : '未选择选项'
+  return `${optionCount} 个选项 · ${picked}`
 }
 
 function rowMatches(row: ModRow, keyword: string) {
@@ -266,11 +347,7 @@ async function toggleRow(row: ModRow) {
     return
   }
 
-  if (rowEnabled(row)) {
-    await setManyEnabled(row.members, [], `停用 ${row.name}`)
-    return
-  }
-
+  // 合集开关始终打开选项窗口：已启用时也用它调整/全部停用。
   openBundlePicker(row.members[0])
 }
 
@@ -337,9 +414,11 @@ function openBundlePicker(mod: StagedMod) {
   bundlePicker.value = {
     bundleName: mod.bundleName ?? mod.name,
     members,
-    selected: members.filter((member) => member.enabled).map((member) => member.id),
+    selected: members
+      .filter((member) => member.enabled && !member.isDummy)
+      .map((member) => member.id),
     previews: {},
-    hovered: members[0] ?? null,
+    hovered: members.find((member) => !member.isDummy) ?? members[0] ?? null,
   }
 
   for (const member of members) {
@@ -369,6 +448,23 @@ function toggleBundleMember(modId: string) {
     : [...selected, modId]
 }
 
+/** 二级分组里的选项是单选：选中一个，清掉同组其它选项。 */
+function selectBundleChild(mod: StagedMod) {
+  if (!bundlePicker.value) {
+    return
+  }
+
+  const group = (mod.addonFor ?? '').trim().toLowerCase()
+  const siblings = bundlePicker.value.members
+    .filter((member) => !member.isDummy && (member.addonFor ?? '').trim().toLowerCase() === group)
+    .map((member) => member.id)
+
+  bundlePicker.value.selected = [
+    ...bundlePicker.value.selected.filter((id) => !siblings.includes(id)),
+    mod.id,
+  ]
+}
+
 async function confirmBundleSelection() {
   if (!bundlePicker.value) {
     return
@@ -376,7 +472,18 @@ async function confirmBundleSelection() {
 
   const picker = bundlePicker.value
   bundlePicker.value = null
-  await setManyEnabled(picker.members, picker.selected, `应用 ${picker.bundleName} 的变体`)
+  await setManyEnabled(picker.members, picker.selected, `应用 ${picker.bundleName} 的选项`)
+}
+
+/** 合集里全部停用（包括已启用的选项）。 */
+async function disableBundle() {
+  if (!bundlePicker.value) {
+    return
+  }
+
+  const picker = bundlePicker.value
+  bundlePicker.value = null
+  await setManyEnabled(picker.members, [], `停用 ${picker.bundleName}`)
 }
 
 async function move(mod: StagedMod, direction: 'up' | 'down') {
@@ -860,43 +967,101 @@ const progressFraction = computed(() => {
     >
       <div class="flex max-h-full w-[720px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
         <div class="flex items-center gap-2 border-b border-border px-5 py-3">
-          <h2 class="text-sm font-semibold">选择要启用的变体</h2>
-          <span class="truncate text-xs text-muted-foreground">{{ bundlePicker.bundleName }}</span>
+          <h2 class="text-sm font-semibold">选择要启用的选项</h2>
+          <span class="truncate text-xs text-muted-foreground">{{ bundleTree.title || bundlePicker.bundleName }}</span>
           <button class="icon-button ml-auto" @click="bundlePicker = null"><X class="size-4" /></button>
         </div>
 
         <div class="flex min-h-0 flex-1">
-          <div class="w-[380px] shrink-0 overflow-auto border-r border-border p-3">
-            <p class="mb-2 px-1 text-[11px] text-muted-foreground">勾选要启用的变体；悬停查看右侧预览与说明</p>
-            <label
-              v-for="member in bundlePicker.members"
-              :key="member.id"
-              class="mb-1 flex cursor-pointer items-center gap-3 rounded-md px-2 py-2 transition-colors"
-              :class="bundlePicker.hovered?.id === member.id ? 'bg-accent' : 'hover:bg-accent/50'"
-              @mouseenter="bundlePicker.hovered = member"
-            >
-              <input
-                type="checkbox"
-                class="size-4 accent-[var(--primary)]"
-                :checked="bundlePicker.selected.includes(member.id)"
-                @change="toggleBundleMember(member.id)"
-              />
-              <img
-                v-if="bundlePicker.previews[member.id]"
-                :src="bundlePicker.previews[member.id]"
-                alt=""
-                class="h-8 w-12 shrink-0 rounded object-cover"
-              />
-              <div class="min-w-0 flex-1">
-                <div class="truncate text-sm">
-                  {{ member.variantName ?? member.name }}
-                  <span v-if="displayVersion(member)" class="text-xs text-muted-foreground">v{{ displayVersion(member) }}</span>
+          <div class="w-[420px] shrink-0 overflow-auto border-r border-border p-3">
+            <p class="mb-2 px-1 text-[11px] text-muted-foreground">
+              一级选项直接勾选；带「组」的条目是二级菜单，组内单选。悬停看右侧预览与说明。
+            </p>
+
+            <div v-for="node in bundleTree.top" :key="node.mod.id" class="mb-1">
+              <template v-if="node.mod.isDummy">
+                <div
+                  class="rounded-md px-2 py-1.5"
+                  :class="bundlePicker.hovered?.id === node.mod.id ? 'bg-accent' : ''"
+                  @mouseenter="bundlePicker.hovered = node.mod"
+                >
+                  <div class="flex items-center gap-2">
+                    <span class="rounded bg-primary/15 px-1 py-0.5 text-[10px] text-primary">组</span>
+                    <span v-if="groupPrefix(node.mod)" class="rounded bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
+                      {{ groupPrefix(node.mod) }}
+                    </span>
+                    <span class="truncate text-sm font-medium">{{ variantLabel(node.mod) }}</span>
+                  </div>
+                  <div class="mt-0.5 truncate pl-7 text-[11px] text-muted-foreground">
+                    {{ node.mod.description || `${node.children.length} 个选项` }}
+                  </div>
                 </div>
-                <div class="truncate text-[11px] text-muted-foreground">
-                  {{ member.files.length }} 文件 · {{ formatSize(modBytes(member)) }}
+
+                <label
+                  v-for="child in node.children"
+                  :key="child.mod.id"
+                  class="ml-4 mt-0.5 flex cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 transition-colors"
+                  :class="bundlePicker.hovered?.id === child.mod.id ? 'bg-accent' : 'hover:bg-accent/50'"
+                  @mouseenter="bundlePicker.hovered = child.mod"
+                >
+                  <input
+                    type="radio"
+                    class="size-4 accent-[var(--primary)]"
+                    :name="`bundle-group-${node.mod.id}`"
+                    :checked="bundlePicker.selected.includes(child.mod.id)"
+                    @change="selectBundleChild(child.mod)"
+                  />
+                  <img
+                    v-if="bundlePicker.previews[child.mod.id]"
+                    :src="bundlePicker.previews[child.mod.id]"
+                    alt=""
+                    class="h-8 w-12 shrink-0 rounded object-cover"
+                  />
+                  <div class="min-w-0 flex-1">
+                    <div class="truncate text-sm">
+                      {{ variantLabel(child.mod) }}
+                      <span v-if="displayVersion(child.mod)" class="text-xs text-muted-foreground">v{{ displayVersion(child.mod) }}</span>
+                    </div>
+                    <div class="truncate text-[11px] text-muted-foreground">
+                      {{ child.mod.files.length }} 文件 · {{ formatSize(modBytes(child.mod)) }}
+                    </div>
+                  </div>
+                </label>
+              </template>
+
+              <label
+                v-else
+                class="flex cursor-pointer items-center gap-3 rounded-md px-2 py-2 transition-colors"
+                :class="bundlePicker.hovered?.id === node.mod.id ? 'bg-accent' : 'hover:bg-accent/50'"
+                @mouseenter="bundlePicker.hovered = node.mod"
+              >
+                <input
+                  type="checkbox"
+                  class="size-4 accent-[var(--primary)]"
+                  :checked="bundlePicker.selected.includes(node.mod.id)"
+                  @change="toggleBundleMember(node.mod.id)"
+                />
+                <img
+                  v-if="bundlePicker.previews[node.mod.id]"
+                  :src="bundlePicker.previews[node.mod.id]"
+                  alt=""
+                  class="h-8 w-12 shrink-0 rounded object-cover"
+                />
+                <div class="min-w-0 flex-1">
+                  <div class="truncate text-sm">
+                    {{ variantLabel(node.mod) }}
+                    <span v-if="displayVersion(node.mod)" class="text-xs text-muted-foreground">v{{ displayVersion(node.mod) }}</span>
+                  </div>
+                  <div class="truncate text-[11px] text-muted-foreground">
+                    {{ node.mod.files.length }} 文件 · {{ formatSize(modBytes(node.mod)) }}
+                  </div>
                 </div>
-              </div>
-            </label>
+              </label>
+            </div>
+
+            <div v-if="bundleTree.top.length === 0" class="px-2 py-6 text-xs text-muted-foreground">
+              这个合集没有可选择的选项。
+            </div>
           </div>
 
           <div class="flex w-[300px] shrink-0 flex-col overflow-auto p-4">
@@ -929,6 +1094,7 @@ const progressFraction = computed(() => {
         <div class="flex items-center justify-between border-t border-border px-5 py-3">
           <span class="text-[11px] text-muted-foreground">已选 {{ bundlePicker.selected.length }} 个</span>
           <div class="flex items-center gap-2">
+            <button class="toolbar-button" @click="disableBundle">全部停用</button>
             <button class="toolbar-button" @click="bundlePicker = null">取消</button>
             <button class="toolbar-button primary" @click="confirmBundleSelection">应用选择</button>
           </div>

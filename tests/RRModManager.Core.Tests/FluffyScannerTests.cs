@@ -166,6 +166,37 @@ public class FluffyScannerTests
     }
 
     [Fact]
+    public void AddonForBuildsHierarchyAndDummyModsAreStagedWithoutFiles()
+    {
+        using var env = new TestEnv();
+        var zip = TestEnv.CreateZip(Path.Combine(env.SourcesDirectory, "hierarchy.zip"),
+        [
+            ("Pack/Base/modinfo.ini", "name=(Base)\nDummymod=True"),
+            ("Pack/1) Main/modinfo.ini", "name=1) Main\nAddonFor=(Base)"),
+            ("Pack/1) Main/natives/a.txt", "a"),
+            ("Pack/2! Skin/modinfo.ini", "name=2) Skin options\nAddonFor=(Base)\nDummymod=True"),
+            ("Pack/2) A/modinfo.ini", "name=A addon\nAddonFor=2) Skin options"),
+            ("Pack/2) A/natives/a.txt", "a"),
+            ("Pack/2) B/modinfo.ini", "name=B addon\nAddonFor=2) Skin options"),
+            ("Pack/2) B/natives/b.txt", "b"),
+        ]);
+
+        var candidates = env.Session.ScanFluffy(zip);
+        Assert.Equal(5, candidates.Count);
+        Assert.True(candidates.Single(candidate => candidate.Name == "(Base)").IsDummy);
+        Assert.True(candidates.Single(candidate => candidate.Name == "2) Skin options").IsDummy);
+        Assert.Equal("2) Skin options", candidates.Single(candidate => candidate.Name == "A addon").AddonFor);
+
+        var results = env.Session.ImportFluffy("test", zip, null);
+        Assert.Equal(5, results.Count);
+        var mods = results.Select(result => env.Session.Library.Get(result.Mod.Id)!).ToList();
+        Assert.All(mods, mod => Assert.False(string.IsNullOrWhiteSpace(mod.BundleId)));
+        Assert.Single(mods.Select(mod => mod.BundleId).Distinct());
+        Assert.All(mods.Where(mod => mod.IsDummy), mod => Assert.Empty(mod.Files));
+        Assert.Equal(3, mods.Count(mod => !mod.IsDummy && mod.Files.Count > 0));
+    }
+
+    [Fact]
     public void RemoveModRejectsEnabledModAndDeletesDisabledOne()
     {
         using var env = new TestEnv();

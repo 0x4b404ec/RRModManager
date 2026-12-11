@@ -15,6 +15,18 @@ public sealed record ModInfo(
     public static readonly ModInfo Empty = new();
 
     public bool IsEmpty => Name is null && Version is null && Author is null && Description is null;
+
+    /// <summary>Fluffy 的 AddonFor：这个条目挂在哪个父条目下（父条目的 name）。</summary>
+    public string? AddonFor => ReadExtra("AddonFor");
+
+    /// <summary>Dummymod=True 的条目只用于组织菜单，本身没有可部署文件。</summary>
+    public bool IsDummy =>
+        bool.TryParse(ReadExtra("Dummymod"), out var value) && value;
+
+    private string? ReadExtra(string key) =>
+        Extra is not null && Extra.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
+            ? value.Trim()
+            : null;
 }
 
 /// <summary>
