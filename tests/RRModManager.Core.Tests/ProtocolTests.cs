@@ -152,23 +152,7 @@ public class RrmRpcServiceTests
     }
 
     [Fact]
-    public void ModsListCarriesSelectionOrder()
-    {
-        using var env = new TestEnv();
-        var first = env.ImportMod("First", ("natives/a.txt", "a"));
-        var second = env.ImportMod("Second", ("natives/b.txt", "b"));
-        env.Session.Selections.Enable("test", second.Id);
-        env.Session.Selections.Enable("test", first.Id);
-
-        using var document = Call(Create(env), "mods.list", """{"gameKey":"test"}""");
-        var mods = document.RootElement.GetProperty("result").EnumerateArray().ToList();
-
-        Assert.Equal(1, mods.Single(m => m.GetProperty("id").GetString() == first.Id).GetProperty("order").GetInt32());
-        Assert.Equal(0, mods.Single(m => m.GetProperty("id").GetString() == second.Id).GetProperty("order").GetInt32());
-    }
-
-    [Fact]
-    public void EnableAndMoveUpdateSelection()
+    public void EnableUpdatesSelection()
     {
         using var env = new TestEnv();
         var first = env.ImportMod("First", ("natives/a.txt", "a"));
@@ -184,9 +168,6 @@ public class RrmRpcServiceTests
         }
 
         Assert.Equal([first.Id, second.Id], env.Session.Selections.Get("test").ModIds);
-
-        Call(dispatcher, "mods.move", $$"""{"gameKey":"test","modId":"{{second.Id}}","direction":"up"}""").Dispose();
-        Assert.Equal([second.Id, first.Id], env.Session.Selections.Get("test").ModIds);
 
         Call(dispatcher, "mods.enable", $$"""{"gameKey":"test","modId":"{{first.Id}}","enabled":false}""").Dispose();
         Assert.Equal([second.Id], env.Session.Selections.Get("test").ModIds);

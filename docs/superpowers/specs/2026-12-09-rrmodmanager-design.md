@@ -54,8 +54,8 @@ CLI 与未来 GUI 共用同一个门面（`RrmSession`），GUI 通过 WebView2 
 ```
 <root>/
   config/games/<gameKey>.json          游戏定义（用户可手改）
-  library/<modId>/meta.json            mod 元数据 + 文件清单（含每个文件的 sha256）
-  library/<modId>/files/               实际部署内容（已剥顶层目录）
+  Games/<gameKey>/Mods/                压缩包直接放这里；目录来源为 <modId>/files/
+  Games/<gameKey>/mods.json            该游戏的共享元数据索引（含文件清单与 sha256）
   state/<gameKey>/selection.json       启用集合（有序，靠后优先）
   state/<gameKey>/manifest.json        已部署记录 + 被覆盖原文件记录
   state/<gameKey>/journal.jsonl        进行中的事务（存在即代表上次异常中断）

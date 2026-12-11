@@ -33,7 +33,7 @@ rrm nexus install re4 <modId> [--file <id>] [--no-enable]
 | `re8` | `residentevilvillage` |
 | `re9` | `residentevilrequiem` |
 
-`install` 会下载到 `<数据根>/tmp/nexus/`，导入 staging 库，写回 Nexus 来源（mod id / 文件 id / 版本 id / 版本号），**加入启用集合但不部署**；之后按提示 `plan` 确认再 `deploy`。加 `--no-enable` 则只入库。
+`install` 会下载到 `<数据根>/tmp/nexus/`，导入当前游戏的 mod 库，写回 Nexus 来源（mod id / 文件 id / 版本 id / 版本号），**加入启用集合但不部署**；之后按提示 `plan` 确认再 `deploy`。加 `--no-enable` 则只入库。
 
 ## 免费账号与 Premium
 

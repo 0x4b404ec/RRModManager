@@ -31,7 +31,8 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
         string Sha256,
         long Size,
         string? PackagePath,
-        string? PackageEntry);
+        string? PackageEntry,
+        string? BundleId);
 
     public DeployPlan Build(IReadOnlyList<string> enabledModIds, Manifest? manifest, bool allowOverwrite)
     {
@@ -49,6 +50,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
 
         var desired = new Dictionary<string, DesiredFile>(StringComparer.OrdinalIgnoreCase);
         var superseded = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var bundleOverridesNoted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // SF6 这类"根目录 *.pak"的游戏只认 patch 序号命名；直接放原名游戏不会加载。
         // 复用 manifest 里记录的源路径 → patch 名，保证重复部署不换编号。
@@ -81,7 +83,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
             if (mod is null)
             {
                 problems.Add(new PlanProblem(
-                    PlanProblemKind.MissingMod, string.Empty, modId, $"staging 库里没有 mod '{modId}'"));
+                    PlanProblemKind.MissingMod, string.Empty, modId, $"mod 库里没有 mod '{modId}'"));
                 continue;
             }
 
@@ -149,7 +151,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                 else if (!Fs.FileExists(source))
                 {
                     problems.Add(new PlanProblem(
-                        PlanProblemKind.MissingSource, file.Path, mod.Id, "staging 库里的文件丢失，请重新导入该 mod"));
+                        PlanProblemKind.MissingSource, file.Path, mod.Id, "mod 库里的文件丢失，请重新导入该 mod"));
                     continue;
                 }
 
@@ -158,8 +160,34 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                     : null;
 
                 var key = PathNormalizer.ToKey(targetRelative);
+                var current = new DesiredFile(
+                    targetRelative,
+                    file.Path,
+                    mod.Id,
+                    source,
+                    target,
+                    file.Sha256,
+                    file.Size,
+                    mod.PackagePath,
+                    packageEntry,
+                    mod.BundleId);
+
                 if (desired.TryGetValue(key, out var previous))
                 {
+                    // Fluffy 合集内部：基础文件和选项经常写同一路径，选项按启用顺序覆盖基础，
+                    // 不应该当成两个独立 mod 的冲突。跨合集的同路径写入仍然阻塞。
+                    if (mod.BundleId is { Length: > 0 } bundleId &&
+                        string.Equals(previous.BundleId, bundleId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (bundleOverridesNoted.Add(bundleId))
+                        {
+                            notes.Add($"合集内选项按选择顺序覆盖基础文件（{mod.BundleName ?? bundleId}）");
+                        }
+
+                        desired[key] = current;
+                        continue;
+                    }
+
                     // 冲突不再自动"后者胜出"：同一目标文件被两个 mod 写入时整单阻塞，
                     // 让用户先停用其中一个，避免部署结果取决于启用顺序。
                     if (!superseded.TryGetValue(key, out var losers))
@@ -181,16 +209,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                     continue;
                 }
 
-                desired[key] = new DesiredFile(
-                    targetRelative,
-                    file.Path,
-                    mod.Id,
-                    source,
-                    target,
-                    file.Sha256,
-                    file.Size,
-                    mod.PackagePath,
-                    packageEntry);
+                desired[key] = current;
             }
         }
 

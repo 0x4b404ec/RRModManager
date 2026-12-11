@@ -7,7 +7,7 @@ RE Engine 系游戏 mod 管理器。Core 只做"文件从哪来、放到哪、�
 - .NET 8（`net8.0`），`Nullable enable`，xunit 2.9.2；SDK 10 可编译。
 - 唯一三方依赖：**SharpCompress 1.0.0**（MIT，纯托管解压 zip/7z/rar）。不引入 7z.exe/WinRAR 外部进程。
 - 不读写游戏 `.pak`。松散文件加载由 REFramework 提供，本工具只负责投放与记账。
-- 命令 `rrm`；**数据默认放程序目录下的 `data/`**（便携，不写用户目录）。程序目录不可写时直接报错，提示用 `--root`；不要偷偷回落到 `%LOCALAPPDATA%`。
+- 命令 `rrm`；**内部数据默认放程序目录下的 `data/`**（便携，不写用户目录），玩家可见的 `Games/` 默认与 exe 同级。程序目录不可写时直接报错，提示用 `--root`；不要偷偷回落到 `%LOCALAPPDATA%`。
 
 ## 分层
 
@@ -40,7 +40,7 @@ web/           Vue 3 + Tailwind 4 + shadcn-vue 约定
 3. **不删来源不明的文件**：卸载时哈希不符就保留并报告；`recover` 时无法判定的文件移入 `trash/`，不直接删。
 4. **路径三重校验**：解包 entry、导入落库、部署目标各校验一次；越界一律拒绝并计入问题。
 5. **默认拒绝覆盖**：目标已有非本工具文件 → 阻塞；只有 `--allow-overwrite` 才备份后覆盖。
-6. **staging 不可变**：`library/<modId>/files/` 只读语义，重新导入生成新 id。
+6. **staging 不可变**：`Games/<game>/Mods/<modId>/files/` 只读语义，重新导入生成新 id。
 7. **受管路径两种形态**：目录前缀（`natives`）与单层通配（`*.pak`，不跨 `/`）。新增受管路径必须能被 `PathNormalizer.TryNormalizeManagedPattern` 通过，否则注册时就报错。
 8. **凭据不进日志**：Nexus API key 只经 `NexusCredentialStore`（DPAPI）读写，任何命令都不得打印 key、写到异常消息或落进 manifest。
 9. **写命令持锁**：任何会改 `manifest/journal/selection/library` 的命令必须先 `DataRootLock.Acquire`；只读命令不加锁。长操作通过 `IProgress<OperationProgress>` 上报，CLI 写 stderr、GUI 走 JSON-RPC，不另造一套进度类型。
@@ -50,7 +50,7 @@ web/           Vue 3 + Tailwind 4 + shadcn-vue 约定
 
 ```powershell
 dotnet build
-dotnet test          # 全部 191 个用例必须通过
+dotnet test          # 全部 209 个用例必须通过
 dotnet build src/RRModManager.App   # GUI 也要能编译（需要先 npm install）
 dotnet run --project src/RRModManager.Cli -- --root .\local-data --help
 ```

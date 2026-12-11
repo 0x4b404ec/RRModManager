@@ -26,7 +26,8 @@ public sealed record StatusReport(
     int Modified,
     IReadOnlyList<TrackedFile> Files,
     bool PendingTransaction,
-    DateTimeOffset? DeployedAt);
+    DateTimeOffset? DeployedAt,
+    IReadOnlyList<string> Warnings);
 
 public sealed record GameRegistration(
     string Key,
@@ -42,16 +43,21 @@ public sealed record GameRegistration(
 /// </summary>
 public sealed class RrmSession
 {
-    public RrmSession(string? dataRoot = null)
+    private readonly Dictionary<string, ModLibrary> libraries = new(StringComparer.OrdinalIgnoreCase);
+
+    public RrmSession(string? dataRoot = null, string? gamesRoot = null)
     {
+        var explicitRoot = !string.IsNullOrWhiteSpace(dataRoot);
         DataRoot = Path.GetFullPath(dataRoot ?? DefaultDataRoot());
+
+        // GUI 默认把玩家可见的 Games 放在 exe 同级；内部状态仍在 data。显式 --root 时保持单一根目录。
+        GamesDirectory = Path.GetFullPath(
+            gamesRoot ?? (explicitRoot ? Path.Combine(DataRoot, "Games") : DefaultGamesDirectory()));
 
         // 便携优先：数据默认放程序目录下。程序目录不可写时明确报错，而不是偷偷落到用户目录。
         EnsureDataRootWritable(DataRoot);
 
-        Library = new ModLibrary(DataRoot);
         Games = new GameRegistry(DataRoot);
-        Importer = new ModImporter(DataRoot, Library);
         Fluffy = new FluffyScanner();
         Manifests = new ManifestStore(DataRoot);
         Backups = new BackupStore(DataRoot);
@@ -59,12 +65,17 @@ public sealed class RrmSession
         Selections = new SelectionStore(DataRoot);
         UiSettings = new UiSettingsStore(DataRoot);
         Deployer = new Deployer(Backups, Manifests, Journals);
+
+        MigrateGamesDirectory();
+        MigrateLegacyLayout();
     }
 
     public string DataRoot { get; }
-    public ModLibrary Library { get; }
+
+    /// <summary>所有游戏的根目录：默认与 exe 同级；显式 --root 时为 &lt;root&gt;/Games。</summary>
+    public string GamesDirectory { get; }
+
     public GameRegistry Games { get; }
-    public ModImporter Importer { get; }
     public FluffyScanner Fluffy { get; }
     public ManifestStore Manifests { get; }
     public BackupStore Backups { get; }
@@ -73,10 +84,39 @@ public sealed class RrmSession
     public Deployer Deployer { get; }
     public UiSettingsStore UiSettings { get; }
 
+    /// <summary>取某个游戏的 mod 仓库（Games/&lt;game&gt;/Mods）。</summary>
+    public ModLibrary LibraryFor(string gameKey)
+    {
+        if (string.IsNullOrWhiteSpace(gameKey))
+        {
+            throw new UsageException("缺少游戏 key");
+        }
+
+        lock (libraries)
+        {
+            if (libraries.TryGetValue(gameKey, out var library))
+            {
+                return library;
+            }
+
+            var root = Path.Combine(GamesDirectory, gameKey);
+            var previews = Path.Combine(DataRoot, "cache", "previews", gameKey);
+            var domain = Games.List()
+                .FirstOrDefault(game => game.Key.Equals(gameKey, StringComparison.OrdinalIgnoreCase))
+                ?.NexusDomain;
+            library = new ModLibrary(root, previews, gameKey, domain);
+            libraries[gameKey] = library;
+            return library;
+        }
+    }
+
     /// <summary>
     /// 便携式数据根：程序所在目录下的 data/。不写 %LOCALAPPDATA%，避免用户数据散落在系统目录。
     /// </summary>
     public static string DefaultDataRoot() => Path.Combine(AppContext.BaseDirectory, "data");
+
+    /// <summary>玩家可见的 Games 根：默认与 exe 同级，方便直接看到 mod 与下载包。</summary>
+    public static string DefaultGamesDirectory() => Path.Combine(AppContext.BaseDirectory, "Games");
 
     private static void EnsureDataRootWritable(string dataRoot)
     {
@@ -169,7 +209,7 @@ public sealed class RrmSession
             preset.SteamAppId);
     }
 
-    /// <summary>游戏的目录可能被移动/换盘：更新路径只改配置，不动 manifest 与 staging。</summary>
+    /// <summary>游戏的目录可能被移动/换盘：更新路径只改配置，不动 manifest 与 mod 目录。</summary>
     public GameDefinition SetGameDirectory(string gameKey, string gameDirectory)
     {
         var full = Path.GetFullPath(gameDirectory);
@@ -196,16 +236,40 @@ public sealed class RrmSession
         IProgress<OperationProgress>? progress = null)
     {
         var game = Games.GetRequired(gameKey);
+        var library = LibraryFor(gameKey);
         var protectedRoots = game.ManagedPaths
             .Concat(["natives", "nativePC", "reframework", "pak_mods", "dinput8.dll"])
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        return Importer.Import(new ImportRequest(sourcePath, displayName), protectedRoots, game.ManagedPaths, progress);
+        var result = new ModImporter(DataRoot, library)
+            .Import(new ImportRequest(sourcePath, displayName), protectedRoots, game.ManagedPaths, progress);
+
+        var nexusModId = string.IsNullOrWhiteSpace(game.NexusDomain)
+            ? null
+            : FluffyScanner.NexusModIdFromFileName(sourcePath);
+        if (nexusModId is not null && result.Mod.Nexus is null)
+        {
+            result.Mod.Nexus = new NexusSource
+            {
+                GameDomain = game.NexusDomain!,
+                ModId = nexusModId,
+                GameScopedId = nexusModId,
+                Version = result.Mod.Version ?? string.Empty,
+            };
+        }
+
+        if (!result.AlreadyStaged || result.Mod.GameKey.Length == 0 || nexusModId is not null)
+        {
+            result.Mod.GameKey = gameKey;
+            library.Save(result.Mod);
+        }
+
+        return result;
     }
 
     /// <summary>重命名 Fluffy 合集：更新该 bundle 下所有变体的显示名。</summary>
-    public IReadOnlyList<StagedMod> RenameBundle(string bundleId, string name)
+    public IReadOnlyList<StagedMod> RenameBundle(string gameKey, string bundleId, string name)
     {
         var trimmed = name.Trim();
         if (trimmed.Length == 0)
@@ -218,85 +282,78 @@ public sealed class RrmSession
             trimmed = trimmed[..120];
         }
 
-        var members = Library.List()
+        var library = LibraryFor(gameKey);
+        var members = library.List()
             .Where(mod => mod.BundleId is { Length: > 0 } id && id.Equals(bundleId, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
         if (members.Count == 0)
         {
-            throw new UsageException($"staging 库里没有合集 '{bundleId}'");
+            throw new UsageException($"游戏 '{gameKey}' 的库里没有合集 '{bundleId}'");
         }
 
         foreach (var member in members)
         {
             member.BundleName = trimmed;
-            Library.Save(member);
+            library.Save(member);
         }
 
         return members;
     }
 
     /// <summary>删除整个 Fluffy 合集；任一变体仍被游戏启用时拒绝。</summary>
-    public void RemoveBundle(string bundleId)
+    public void RemoveBundle(string gameKey, string bundleId)
     {
-        var members = Library.List()
+        var library = LibraryFor(gameKey);
+        var members = library.List()
             .Where(mod => mod.BundleId is { Length: > 0 } id && id.Equals(bundleId, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
         if (members.Count == 0)
         {
-            throw new UsageException($"staging 库里没有合集 '{bundleId}'");
+            throw new UsageException($"游戏 '{gameKey}' 的库里没有合集 '{bundleId}'");
         }
 
         var ids = members.Select(member => member.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var enabledIn = Games.List()
-            .Where(game => Selections.Get(game.Key).ModIds.Any(id => ids.Contains(id)))
-            .Select(game => game.DisplayName)
-            .ToList();
-
-        if (enabledIn.Count > 0)
+        if (Selections.Get(gameKey).ModIds.Any(id => ids.Contains(id)))
         {
-            throw new NeedsAttentionException(
-                $"合集里的变体仍在以下游戏中启用，请先停用：{string.Join("、", enabledIn)}");
+            var game = Games.GetRequired(gameKey);
+            throw new NeedsAttentionException($"合集里的变体仍在「{game.DisplayName}」中启用，请先停用");
         }
 
         foreach (var member in members)
         {
-            Library.Delete(member.Id);
+            library.Delete(member.Id);
         }
     }
 
     /// <summary>
-    /// 从 staging 删除 mod。仍被任何游戏启用时拒绝——直接删会让已部署文件失去记账，
+    /// 从游戏的 mod 目录删除 mod。仍被启用时拒绝——直接删会让已部署文件失去记账，
     /// 卸载时无法还原；先停用（会走部署移除文件）再删。
     /// </summary>
-    public void RemoveMod(string modId)
+    public void RemoveMod(string gameKey, string modId)
     {
-        var id = ResolveModId(modId);
-        if (Library.Get(id) is null)
+        var library = LibraryFor(gameKey);
+        var id = ResolveModId(gameKey, modId);
+        if (library.Get(id) is null)
         {
-            throw new UsageException($"staging 库里没有 mod '{modId}'");
+            throw new UsageException($"游戏 '{gameKey}' 的库里没有 mod '{modId}'");
         }
 
-        var enabledIn = Games.List()
-            .Where(game => Selections.Get(game.Key).ModIds.Contains(id, StringComparer.OrdinalIgnoreCase))
-            .Select(game => game.DisplayName)
-            .ToList();
-
-        if (enabledIn.Count > 0)
+        if (Selections.Get(gameKey).ModIds.Contains(id, StringComparer.OrdinalIgnoreCase))
         {
-            throw new NeedsAttentionException(
-                $"mod 仍在以下游戏中启用，请先停用：{string.Join("、", enabledIn)}");
+            var game = Games.GetRequired(gameKey);
+            throw new NeedsAttentionException($"mod 仍在「{game.DisplayName}」中启用，请先停用");
         }
 
-        Library.Delete(id);
+        library.Delete(id);
     }
 
     /// <summary>扫描 Fluffy 来源（目录/压缩包）里的所有 mod；没有 modinfo.ini 时返回空集合。</summary>
     public IReadOnlyList<FluffyCandidate> ScanFluffy(string sourcePath) => Fluffy.Scan(sourcePath);
 
     /// <summary>
-    /// 把 Fluffy 来源里的候选 mod 逐个导入 staging。selectedKeys 为空时导入全部；
+    /// 把 Fluffy 来源里的候选 mod 逐个导入当前游戏的 mod 库。selectedKeys 为空时导入全部；
     /// key 是候选目录相对来源根目录的路径（单个 mod 为 "."）。
     /// </summary>
     public IReadOnlyList<ImportResult> ImportFluffy(
@@ -306,8 +363,7 @@ public sealed class RrmSession
         IProgress<OperationProgress>? progress = null)
     {
         var game = Games.GetRequired(gameKey);
-        var candidates = Fluffy.Scan(sourcePath);
-        if (selectedKeys is { Count: > 0 })
+        var candidates = Fluffy.Scan(sourcePath);        if (selectedKeys is { Count: > 0 })
         {
             var selected = new HashSet<string>(selectedKeys, StringComparer.OrdinalIgnoreCase);
             candidates = candidates.Where(candidate => selected.Contains(candidate.Key)).ToList();
@@ -322,11 +378,17 @@ public sealed class RrmSession
             .Concat(["natives", "nativePC", "reframework", "pak_mods", "dinput8.dll"])
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        var library = LibraryFor(gameKey);
+        var importer = new ModImporter(DataRoot, library);
 
         var results = new List<ImportResult>();
         var isBundle = candidates.Count > 1;
         var bundleId = isBundle ? FluffyScanner.BundleKey(sourcePath) : null;
         var bundleName = isBundle ? FluffyScanner.BundleName(sourcePath) : null;
+        var bundleVersion = FluffyScanner.VersionFromFileName(sourcePath);
+        var nexusModId = string.IsNullOrWhiteSpace(game.NexusDomain)
+            ? null
+            : FluffyScanner.NexusModIdFromFileName(sourcePath);
         var packages = new Dictionary<string, PackageSource>(StringComparer.OrdinalIgnoreCase);
 
         PackageSource GetPackage(string path)
@@ -340,6 +402,9 @@ public sealed class RrmSession
             return source;
         }
 
+        // 包文件直接收进 Mods，导入与部署都从这里读。
+        string EnsurePackage(string source) => library.AdoptPackage(source);
+
         try
         {
             foreach (var candidate in candidates)
@@ -347,7 +412,9 @@ public sealed class RrmSession
                 progress?.Report(new OperationProgress(
                     "import", "fluffy", results.Count, candidates.Count, candidate.Name));
 
-                var packagePath = candidate.PackagePath;
+                var packagePath = candidate.PackagePath is { Length: > 0 } sourcePackage
+                    ? EnsurePackage(sourcePackage)
+                    : null;
                 var packageRoot = candidate.PackageRoot ?? string.Empty;
 
                 if (candidate.IsDummy)
@@ -356,7 +423,7 @@ public sealed class RrmSession
                     var dummyId = ModIdFactory.CreateFromText(
                         candidate.Name,
                         (packagePath ?? Path.GetFullPath(sourcePath)) + "|" + candidate.Key);
-                    var existing = Library.Get(dummyId);
+                    var existing = library.Get(dummyId);
                     var dummy = existing ?? new StagedMod
                     {
                         Id = dummyId,
@@ -369,7 +436,8 @@ public sealed class RrmSession
                     };
 
                     dummy.Name = candidate.Name;
-                    dummy.Version = candidate.Version;
+                    dummy.GameKey = gameKey;
+                    dummy.Version = bundleVersion ?? candidate.Version;
                     dummy.Author = candidate.Author;
                     dummy.IsDummy = true;
                     dummy.AddonFor = candidate.AddonFor;
@@ -380,6 +448,7 @@ public sealed class RrmSession
                     {
                         dummy.BundleId = bundleId;
                         dummy.BundleName = bundleName;
+                        dummy.BundleVersion = bundleVersion;
                         dummy.VariantName = candidate.Name;
                     }
 
@@ -390,31 +459,33 @@ public sealed class RrmSession
 
                     if (candidate.PreviewPath is { Length: > 0 } dummyPreview)
                     {
-                        dummy.PreviewFile = Library.SavePreview(dummy.Id, dummyPreview) ?? dummy.PreviewFile;
+                        dummy.PreviewFile = library.SavePreview(dummy.Id, dummyPreview) ?? dummy.PreviewFile;
                     }
 
                     if (packagePath is not null && candidate.PreviewEntry is { Length: > 0 } previewEntry)
                     {
-                        dummy.PreviewFile = Library.SavePreviewBytes(
+                        dummy.PreviewFile = library.SavePreviewBytes(
                             dummy.Id,
                             previewEntry,
                             GetPackage(packagePath).ReadBytes(previewEntry)) ?? dummy.PreviewFile;
                     }
 
-                    Library.Save(dummy);
+                    library.Save(dummy);
                     results.Add(new ImportResult(dummy, existing is not null));
                     continue;
                 }
 
                 if (packagePath is not null)
                 {
+                    var package = packagePath;
+
                     // 压缩包懒加载：只记文件清单与哈希，部署时再从包里直接写到游戏目录。
-                    var id = ModIdFactory.CreateFromText(candidate.Name, packagePath + "|" + packageRoot);
-                    var existing = Library.Get(id);
+                    var id = ModIdFactory.CreateFromText(candidate.Name, package + "|" + packageRoot);
+                    var existing = library.Get(id);
                     var mod = existing ?? new StagedMod
                     {
                         Id = id,
-                        SourcePath = packagePath,
+                        SourcePath = package,
                         SourceHash = string.Empty,
                         RootKind = RootKind.ModInfoDirectory,
                         RootPath = ".",
@@ -424,16 +495,17 @@ public sealed class RrmSession
                     };
 
                     mod.Name = candidate.Name;
-                    mod.Version = candidate.Version;
+                    mod.GameKey = gameKey;
+                    mod.Version = bundleVersion ?? candidate.Version;
                     mod.Author = candidate.Author;
-                    mod.SourcePath = packagePath;
-                    mod.PackagePath = packagePath;
+                    mod.SourcePath = package;
+                    mod.PackagePath = package;
                     mod.PackageRoot = packageRoot;
                     mod.IsDummy = false;
                     mod.AddonFor = candidate.AddonFor;
                     mod.Files = [];
 
-                    var source = GetPackage(packagePath);
+                    var source = GetPackage(package);
                     foreach (var file in candidate.PackageFiles ?? [])
                     {
                         mod.Files.Add(new StagedFile
@@ -448,7 +520,20 @@ public sealed class RrmSession
                     {
                         mod.BundleId = bundleId;
                         mod.BundleName = bundleName;
+                        mod.BundleVersion = bundleVersion;
                         mod.VariantName = candidate.Name;
+                    }
+
+                    // Fluffy/Nexus 下载包名带站点 mod id：补上来源，检查更新和"打开资源页"就能用。
+                    if (nexusModId is not null)
+                    {
+                        mod.Nexus ??= new NexusSource
+                        {
+                            GameDomain = game.NexusDomain!,
+                            ModId = nexusModId,
+                            GameScopedId = nexusModId,
+                            Version = bundleVersion ?? candidate.Version ?? string.Empty,
+                        };
                     }
 
                     if (!string.IsNullOrWhiteSpace(candidate.Description))
@@ -458,25 +543,26 @@ public sealed class RrmSession
 
                     if (candidate.PreviewEntry is { Length: > 0 } previewEntry)
                     {
-                        mod.PreviewFile = Library.SavePreviewBytes(
+                        mod.PreviewFile = library.SavePreviewBytes(
                             mod.Id,
                             previewEntry,
                             source.ReadBytes(previewEntry)) ?? mod.PreviewFile;
                     }
 
-                    Library.Save(mod);
+                    library.Save(mod);
                     results.Add(new ImportResult(mod, existing is not null));
                     continue;
                 }
 
                 // 目录来源仍走原来的解包/复制导入。
-                var result = Importer.Import(
+                var result = importer.Import(
                     new ImportRequest(candidate.Directory),
                     protectedRoots,
                     game.ManagedPaths,
                     progress);
 
                 var imported = result.Mod;
+                imported.GameKey = gameKey;
                 var changed = false;
 
                 imported.AddonFor = candidate.AddonFor;
@@ -486,7 +572,20 @@ public sealed class RrmSession
                 {
                     imported.BundleId = bundleId;
                     imported.BundleName = bundleName;
+                    imported.BundleVersion = bundleVersion;
                     imported.VariantName = candidate.Name;
+                    changed = true;
+                }
+
+                if (nexusModId is not null && imported.Nexus is null)
+                {
+                    imported.Nexus = new NexusSource
+                    {
+                        GameDomain = game.NexusDomain!,
+                        ModId = nexusModId,
+                        GameScopedId = nexusModId,
+                        Version = bundleVersion ?? imported.Version ?? string.Empty,
+                    };
                     changed = true;
                 }
 
@@ -498,7 +597,7 @@ public sealed class RrmSession
 
                 if (candidate.PreviewPath is { Length: > 0 } preview)
                 {
-                    var previewFile = Library.SavePreview(imported.Id, preview);
+                    var previewFile = library.SavePreview(imported.Id, preview);
                     if (previewFile is not null)
                     {
                         imported.PreviewFile = previewFile;
@@ -508,7 +607,7 @@ public sealed class RrmSession
 
                 if (changed || imported.AddonFor is not null)
                 {
-                    Library.Save(imported);
+                    library.Save(imported);
                 }
 
                 results.Add(result);
@@ -529,19 +628,20 @@ public sealed class RrmSession
     public State.DataRootLock AcquireWriteLock(TimeSpan? timeout = null) => State.DataRootLock.Acquire(DataRoot, timeout);
 
     /// <summary>把 Nexus 来源信息补到已导入的 mod 元数据上（导入本身不关心来源）。</summary>
-    public StagedMod AnnotateNexusSource(string modId, NexusSource source)
+    public StagedMod AnnotateNexusSource(string gameKey, string modId, NexusSource source)
     {
-        var mod = Library.Get(modId) ?? throw new RrmException($"staging 库里没有 mod '{modId}'");
+        var library = LibraryFor(gameKey);
+        var mod = library.Get(modId) ?? throw new RrmException($"游戏 '{gameKey}' 的库里没有 mod '{modId}'");
         mod.Nexus = source;
-        Library.Save(mod);
+        library.Save(mod);
         return mod;
     }
 
     /// <summary>
-    /// 改显示名只动 staging 的 meta.json，不动已部署文件——名字不参与部署计划，
+    /// 改显示名只动 mod 目录里的 meta.json，不动已部署文件——名字不参与部署计划，
     /// 因此不需要重新部署；id 与来源信息保持不变，便于以后检查更新。
     /// </summary>
-    public StagedMod RenameMod(string modId, string name)
+    public StagedMod RenameMod(string gameKey, string modId, string name)
     {
         var trimmed = name.Trim();
         if (trimmed.Length == 0)
@@ -554,25 +654,28 @@ public sealed class RrmSession
             trimmed = trimmed[..120];
         }
 
-        var mod = Library.Get(ResolveModId(modId)) ?? throw new UsageException($"staging 库里没有 mod '{modId}'");
+        var library = LibraryFor(gameKey);
+        var mod = library.Get(ResolveModId(gameKey, modId))
+                  ?? throw new UsageException($"游戏 '{gameKey}' 的库里没有 mod '{modId}'");
         if (mod.Name.Equals(trimmed, StringComparison.Ordinal))
         {
             return mod;
         }
 
         mod.Name = trimmed;
-        Library.Save(mod);
+        library.Save(mod);
         return mod;
     }
 
     public DeployPlan Plan(string gameKey, bool allowOverwrite = false)
     {
         var game = Games.GetRequired(gameKey);
+        var library = LibraryFor(gameKey);
 
-        // 删掉 staging 里已经不存在的选择项，避免 missing-mod 永远卡住部署。
-        Selections.PruneMissing(gameKey, Library.Exists);
+        // 删掉 mod 目录里已经不存在的选择项，避免 missing-mod 永远卡住部署。
+        Selections.PruneMissing(gameKey, library.Exists);
 
-        var planner = new DeployPlanner(Library, game);
+        var planner = new DeployPlanner(library, game);
         return planner.Build(Selections.Get(gameKey).ModIds, Manifests.Read(gameKey), allowOverwrite);
     }
 
@@ -604,7 +707,7 @@ public sealed class RrmSession
         var manifest = Manifests.Read(gameKey)
             ?? throw new NeedsAttentionException($"游戏 '{gameKey}' 没有部署记录，无需卸载");
 
-        var planner = new DeployPlanner(Library, game);
+        var planner = new DeployPlanner(LibraryFor(gameKey), game);
         var plan = planner.BuildPurge(manifest);
         return Deployer.Execute(game, plan, progress, ActivityNames.Purge);
     }
@@ -618,9 +721,33 @@ public sealed class RrmSession
     public StatusReport Status(string gameKey)
     {
         var game = Games.GetRequired(gameKey);
-        Selections.PruneMissing(gameKey, Library.Exists);
+        var library = LibraryFor(gameKey);
+        Selections.PruneMissing(gameKey, library.Exists);
         var manifest = Manifests.Read(gameKey);
         var selection = Selections.Get(gameKey);
+        var libraryMods = library.List().ToDictionary(mod => mod.Id, StringComparer.OrdinalIgnoreCase);
+        var warnings = new List<string>();
+        if (library.LoadWarning is { Length: > 0 } loadWarning)
+        {
+            warnings.Add(loadWarning);
+        }
+
+        var orphans = library.FindOrphans();
+        if (orphans.Count > 0)
+        {
+            var sample = string.Join("、", orphans.Take(5).Select(Path.GetFileName));
+            warnings.Add($"发现 {orphans.Count} 个未被引用的压缩包/预览图：{sample}" +
+                         (orphans.Count > 5 ? " 等" : string.Empty));
+        }
+
+        // 计数与 mod 库列表一致：同一 bundleId 的多个变体只算一个条目。
+        var enabledMods = selection.ModIds
+            .Select(id => libraryMods.GetValueOrDefault(id))
+            .Where(mod => mod is not null)
+            .Select(mod => mod!.BundleId ?? mod.Id)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Count();
+
         var files = new List<TrackedFile>();
         var missing = 0;
         var modified = 0;
@@ -652,20 +779,21 @@ public sealed class RrmSession
 
         return new StatusReport(
             game,
-            selection.ModIds.Count,
+            enabledMods,
             files.Count,
             missing,
             modified,
             files,
             Journals.Exists(gameKey),
-            manifest?.DeployedAt);
+            manifest?.DeployedAt,
+            warnings);
     }
 
     /// <summary>库里哪些 mod 的每个文件都落在该游戏的受管路径内（用于 <c>enable --all</c>）。</summary>
     public IReadOnlyList<StagedMod> DeployableMods(string gameKey)
     {
         var game = Games.GetRequired(gameKey);
-        return Library.List()
+        return LibraryFor(gameKey).List()
             .Where(mod => mod.Files.Count > 0 && mod.Files.All(file => game.IsManagedPath(file.Path)))
             .ToList();
     }
@@ -675,22 +803,268 @@ public sealed class RrmSession
         EmptyDirectoryCleaner.PruneManagedRoots(Games.GetRequired(gameKey));
 
     /// <summary>允许用 modId 前缀（唯一匹配）代替完整 id，CLI 里少打一半字。</summary>
-    public string ResolveModId(string token)
+    public string ResolveModId(string gameKey, string token)
     {
-        if (Library.Exists(token))
+        var library = LibraryFor(gameKey);
+        if (library.Exists(token))
         {
             return token;
         }
 
-        var matches = Library.List()
+        var matches = library.List()
             .Where(m => m.Id.StartsWith(token, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
         return matches.Count switch
         {
             1 => matches[0].Id,
-            0 => throw new RrmException($"未找到 mod '{token}'"),
+            0 => throw new RrmException($"游戏 '{gameKey}' 里未找到 mod '{token}'"),
             _ => throw new UsageException($"'{token}' 匹配到多个 mod，请写全: {string.Join(", ", matches.Select(m => m.Id))}"),
         };
+    }
+
+    /// <summary>
+    /// 默认布局把 Games 从 &lt;data&gt;/Games 挪到 exe 同级。只搬目标不存在的内容，
+    /// 两边都有同名游戏时保留新位置，避免覆盖用户已经导入的新数据。
+    /// </summary>
+    private void MigrateGamesDirectory()
+    {
+        var legacy = Path.Combine(DataRoot, "Games");
+        if (legacy.Equals(GamesDirectory, StringComparison.OrdinalIgnoreCase) ||
+            !Fs.DirectoryExists(legacy))
+        {
+            return;
+        }
+
+        Fs.EnsureDirectory(GamesDirectory);
+
+        foreach (var gameDirectory in Directory.EnumerateDirectories(Fs.Long(legacy)))
+        {
+            var gameKey = Path.GetFileName(gameDirectory);
+            var targetGame = Path.Combine(GamesDirectory, gameKey);
+
+            if (!Fs.DirectoryExists(targetGame))
+            {
+                try
+                {
+                    Directory.Move(Fs.Long(gameDirectory), Fs.Long(targetGame));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // 跨盘等无法直接移动时，退回按条目搬。
+                }
+            }
+
+            Fs.EnsureDirectory(targetGame);
+            var targetMods = Path.Combine(targetGame, "Mods");
+            foreach (var area in new[] { "Mods", "Downloads" })
+            {
+                var sourceArea = Path.Combine(gameDirectory, area);
+                if (!Fs.DirectoryExists(sourceArea))
+                {
+                    continue;
+                }
+
+                // Downloads 不再保留，里面的包直接并入 Mods。
+                Fs.EnsureDirectory(targetMods);
+                foreach (var entry in Directory.EnumerateFileSystemEntries(Fs.Long(sourceArea)))
+                {
+                    var destination = Path.Combine(targetMods, Path.GetFileName(entry));
+                    try
+                    {
+                        if (Fs.DirectoryExists(entry))
+                        {
+                            if (!Fs.DirectoryExists(destination))
+                            {
+                                Directory.Move(Fs.Long(entry), Fs.Long(destination));
+                            }
+                        }
+                        else if (!Fs.FileExists(destination))
+                        {
+                            Fs.Move(entry, destination, overwrite: false);
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // 单个条目失败就保留旧文件，下次启动再试。
+                    }
+                }
+            }
+
+            MergeLegacyIndex(gameDirectory, targetGame);
+        }
+
+        try
+        {
+            foreach (var directory in Directory.EnumerateDirectories(Fs.Long(legacy)))
+            {
+                if (!Directory.EnumerateFileSystemEntries(Fs.Long(directory)).Any())
+                {
+                    Fs.DeleteDirectory(directory);
+                }
+            }
+
+            if (!Directory.EnumerateFileSystemEntries(Fs.Long(legacy)).Any())
+            {
+                Fs.DeleteDirectory(legacy);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    /// <summary>两边都已有 Games/&lt;game&gt; 时，把旧位置的 mods.json 合并进新位置，避免丢元数据。</summary>
+    private static void MergeLegacyIndex(string sourceGame, string targetGame)
+    {
+        var sourceIndex = Path.Combine(sourceGame, "mods.json");
+        if (!Fs.FileExists(sourceIndex))
+        {
+            return;
+        }
+
+        var targetIndex = Path.Combine(targetGame, "mods.json");
+        if (!Fs.FileExists(targetIndex))
+        {
+            Fs.Move(sourceIndex, targetIndex, overwrite: false);
+            return;
+        }
+
+        var source = Serialization.JsonIo.ReadFile<ModIndex>(sourceIndex);
+        var target = Serialization.JsonIo.ReadFile<ModIndex>(targetIndex);
+        if (source?.Mods is not { Count: > 0 } || target is null)
+        {
+            Fs.DeleteFile(sourceIndex);
+            return;
+        }
+
+        foreach (var mod in source.Mods)
+        {
+            if (target.Mods.All(item => !item.Id.Equals(mod.Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                target.Mods.Add(mod);
+            }
+        }
+
+        Serialization.JsonIo.WriteFile(targetIndex, target);
+        Fs.DeleteFile(sourceIndex);
+    }
+
+    /// <summary>
+    /// 老版本把 mod 放在全局 &lt;data&gt;/library；现在迁到 Games/&lt;game&gt;/Mods。
+    /// 游戏归属优先看 selection，其次看 Nexus 域名；实在无法判断的放到 Games/_unassigned。
+    /// 旧 library 清空后删除。
+    /// </summary>
+    private void MigrateLegacyLayout()
+    {
+        var legacy = Path.Combine(DataRoot, "library");
+        if (!Fs.DirectoryExists(legacy))
+        {
+            return;
+        }
+
+        var games = Games.List();
+        var assignments = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var game in games)
+        {
+            foreach (var modId in Selections.Get(game.Key).ModIds)
+            {
+                assignments.TryAdd(modId, game.Key);
+            }
+        }
+
+        foreach (var directory in Directory.EnumerateDirectories(Fs.Long(legacy)))
+        {
+            var modId = Path.GetFileName(directory);
+            var meta = Serialization.JsonIo.ReadFile<StagedMod>(Path.Combine(directory, "meta.json"));
+            var gameKey = assignments.GetValueOrDefault(modId)
+                          ?? games.FirstOrDefault(game =>
+                              !string.IsNullOrWhiteSpace(meta?.Nexus?.GameDomain) &&
+                              string.Equals(game.NexusDomain, meta.Nexus.GameDomain, StringComparison.OrdinalIgnoreCase))?.Key
+                          ?? "_unassigned";
+
+            var targetRoot = Path.Combine(GamesDirectory, gameKey, "Mods");
+            Fs.EnsureDirectory(targetRoot);
+            var target = Path.Combine(targetRoot, modId);
+
+            try
+            {
+                if (Fs.DirectoryExists(target))
+                {
+                    Fs.DeleteDirectory(target);
+                }
+
+                Directory.Move(Fs.Long(directory), Fs.Long(target));
+                if (meta is not null)
+                {
+                    meta.GameKey = gameKey;
+                    Serialization.JsonIo.WriteFile(Path.Combine(target, "meta.json"), meta);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 迁移失败就保留旧目录，避免丢数据。
+            }
+        }
+
+        // 旧下载包直接并入 Games/<game>/Mods。
+        var legacyDownloads = Path.Combine(DataRoot, "downloads");
+        if (Fs.DirectoryExists(legacyDownloads))
+        {
+            foreach (var directory in Directory.EnumerateDirectories(Fs.Long(legacyDownloads), "*", SearchOption.TopDirectoryOnly))
+            {
+                var gameKey = Path.GetFileName(directory);
+                var target = Path.Combine(GamesDirectory, gameKey, "Mods");
+                Fs.EnsureDirectory(target);
+                foreach (var file in Directory.EnumerateFiles(Fs.Long(directory)))
+                {
+                    var destination = Path.Combine(target, Path.GetFileName(file));
+                    try
+                    {
+                        if (!Fs.FileExists(destination))
+                        {
+                            Fs.Move(file, destination, overwrite: false);
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                    }
+                }
+
+                try
+                {
+                    if (!Directory.EnumerateFileSystemEntries(Fs.Long(directory)).Any())
+                    {
+                        Fs.DeleteDirectory(directory);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+
+            try
+            {
+                if (!Directory.EnumerateFileSystemEntries(Fs.Long(legacyDownloads)).Any())
+                {
+                    Fs.DeleteDirectory(legacyDownloads);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        try
+        {
+            if (Fs.DirectoryExists(legacy) &&
+                !Directory.EnumerateFileSystemEntries(Fs.Long(legacy)).Any())
+            {
+                Fs.DeleteDirectory(legacy);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 }

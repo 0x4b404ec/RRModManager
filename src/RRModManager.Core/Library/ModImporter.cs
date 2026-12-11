@@ -38,13 +38,12 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
             {
                 throw new RrmException($"不支持的压缩格式: {Path.GetExtension(sourcePath)}（支持 zip/7z/rar/tar 等）");
             }
+
+            return ImportArchive(sourcePath, request, protectedRootNames, allowedPaths, progress);
         }
 
-        var sourceName = isDirectory
-            ? new DirectoryInfo(sourcePath).Name
-            : Path.GetFileNameWithoutExtension(sourcePath);
-
-        var sourceHash = isDirectory ? HashDirectory(sourcePath) : Hashing.Sha256File(sourcePath);
+        var sourceName = new DirectoryInfo(sourcePath).Name;
+        var sourceHash = HashDirectory(sourcePath);
 
         var workspace = Path.Combine(TempDirectory, "import-" + Guid.NewGuid().ToString("N"));
         var contentDirectory = Path.Combine(workspace, "content");
@@ -117,6 +116,149 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
         {
             Fs.DeleteDirectory(workspace);
         }
+    }
+
+    /// <summary>
+    /// 压缩包不落 staging：把包收进 Mods，按 entry 名判定根目录并记录文件清单，
+    /// 部署时由 Deployer 直接从包读取。
+    /// </summary>
+    private ImportResult ImportArchive(
+        string sourcePath,
+        ImportRequest request,
+        IReadOnlyCollection<string> protectedRootNames,
+        IReadOnlyCollection<string>? allowedPaths,
+        IProgress<OperationProgress>? progress)
+    {
+        var sourceName = Path.GetFileNameWithoutExtension(sourcePath);
+        var sourceHash = Hashing.Sha256File(sourcePath);
+        var warnings = new List<string>();
+
+        string id;
+        using (var probe = new PackageSource(sourcePath))
+        {
+            var names = probe.Entries.Select(entry => entry.Key).ToList();
+            if (names.Count == 0)
+            {
+                throw new RrmException("压缩包里没有可部署的文件");
+            }
+
+            progress?.Report(new OperationProgress(
+                ActivityNames.Import, "analyze", names.Count, names.Count, "判定根目录"));
+
+            var detection = RootDetector.Detect(names, sourceName, protectedRootNames, allowedPaths);
+            warnings.AddRange(detection.Warnings);
+
+            var modInfo = ReadModInfo(probe, detection.Root);
+            var name = FirstNonEmpty(request.DisplayName, modInfo.Name, sourceName) ?? "mod";
+            id = ModIdFactory.Create(name, sourceHash);
+
+            if (library.Exists(id))
+            {
+                return new ImportResult(library.Get(id)!, AlreadyStaged: true);
+            }
+
+            var files = CollectPackageFiles(probe, detection.Root, warnings);
+            KeepOnlyManagedFiles(files, allowedPaths, warnings);
+            if (files.Count == 0)
+            {
+                throw new RrmException($"判定根目录 '{detection.Root}' 后没有可部署文件；请检查包结构或受管路径");
+            }
+
+            var packagePath = library.AdoptPackage(sourcePath);
+            var mod = new StagedMod
+            {
+                Id = id,
+                GameKey = library.GameKey,
+                Name = name,
+                Version = FluffyScanner.VersionFromFileName(sourcePath) ?? modInfo.Version,
+                Author = modInfo.Author,
+                SourcePath = sourcePath,
+                SourceHash = sourceHash,
+                RootKind = detection.Kind,
+                RootPath = detection.Root,
+                InstalledAt = DateTimeOffset.Now,
+                Files = files,
+                Warnings = warnings,
+                PackagePath = packagePath,
+                PackageRoot = detection.Root,
+            };
+
+            var preview = FluffyScanner.FindPackagePreview(probe, detection.Root, modInfo);
+            if (preview is not null)
+            {
+                mod.PreviewFile = library.SavePreviewBytes(id, preview, probe.ReadBytes(preview));
+            }
+
+            progress?.Report(new OperationProgress(ActivityNames.Import, "commit", files.Count, files.Count, name));
+            library.Save(mod);
+            return new ImportResult(mod, AlreadyStaged: false);
+        }
+    }
+
+    private static ModInfo ReadModInfo(PackageSource source, string root)
+    {
+        foreach (var key in new[]
+                 {
+                     PackageSource.CombineEntry(root, ModInfoParser.ModInfoFileName),
+                     ModInfoParser.ModInfoFileName,
+                 })
+        {
+            var text = source.ReadText(key);
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                return ModInfoParser.Parse(text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'));
+            }
+        }
+
+        return ModInfo.Empty;
+    }
+
+    private static List<StagedFile> CollectPackageFiles(
+        PackageSource source,
+        string root,
+        List<string> warnings)
+    {
+        var prefix = root == "." ? string.Empty : root.TrimEnd('/') + "/";
+        var result = new List<StagedFile>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var entry in source.Entries)
+        {
+            if (prefix.Length > 0 &&
+                !entry.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var deployable = prefix.Length == 0 ? entry.Key : entry.Key[prefix.Length..];
+            if (deployable.Length == 0 ||
+                RootDetector.IsJunk(deployable) ||
+                RootDetector.IsLooseMetadata(deployable))
+            {
+                continue;
+            }
+
+            if (!PathNormalizer.TryNormalize(deployable, out var normalized, out var error))
+            {
+                warnings.Add($"跳过非法路径 '{deployable}'：{error}");
+                continue;
+            }
+
+            if (!seen.Add(normalized))
+            {
+                warnings.Add($"大小写冲突：'{normalized}' 重复出现，只保留第一个");
+                continue;
+            }
+
+            result.Add(new StagedFile
+            {
+                Path = normalized,
+                Sha256 = source.Sha256(entry.Key),
+                Size = entry.Size,
+            });
+        }
+
+        return result;
     }
 
     private void Commit(string workspace, string contentDirectory, string root, StagedMod mod)

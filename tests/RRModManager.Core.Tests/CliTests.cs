@@ -52,7 +52,7 @@ public class CliTests
         var list = Run("--root", dataRoot, "list", "--game", "demo");
         Assert.Equal(0, list.Code);
 
-        var modId = Directory.EnumerateDirectories(Path.Combine(dataRoot, "library"))
+        var modId = Directory.EnumerateDirectories(Path.Combine(dataRoot, "Games", "demo", "Mods"))
             .Select(Path.GetFileName)
             .Single()!;
 
@@ -91,7 +91,7 @@ public class CliTests
 
         Run("--root", dataRoot, "game", "add", "demo", "--dir", gameDirectory);
         Run("--root", dataRoot, "import", source, "--game", "demo");
-        var modId = Directory.EnumerateDirectories(Path.Combine(dataRoot, "library")).Select(Path.GetFileName).Single()!;
+        var modId = Directory.EnumerateDirectories(Path.Combine(dataRoot, "Games", "demo", "Mods")).Select(Path.GetFileName).Single()!;
         Run("--root", dataRoot, "enable", modId!, "--game", "demo");
 
         var plan = Run("--root", dataRoot, "plan", "--game", "demo");
@@ -183,11 +183,11 @@ public class CliTests
         Run("--root", dataRoot, "game", "add", "sf6", "--dir", sf6Directory, "--preset", "sf6");
         Run("--root", dataRoot, "game", "add", "tk8", "--dir", tk8Directory, "--preset", "tk8");
 
-        // 同一个库里既有 SF6 的根目录 pak，也有 TK8 的 Polaris 布局。
+        // 同一个游戏库里有两种布局：根目录 pak 不适合 TK8，Polaris 布局适合。
         var sf6Source = env.CreateModSource("ChunLi", ("ChunLi.pak", "pak"));
         var tk8Source = env.CreateModSource("Reina", ("Polaris/Content/Paks/Mods/Reina.pak", "pak"));
 
-        Assert.Equal(0, Run("--root", dataRoot, "import", sf6Source, "--game", "sf6").Code);
+        Assert.Equal(0, Run("--root", dataRoot, "import", sf6Source, "--game", "tk8").Code);
         Assert.Equal(0, Run("--root", dataRoot, "import", tk8Source, "--game", "tk8").Code);
 
         var result = Run("--root", dataRoot, "enable", "--all", "--game", "tk8");
@@ -198,7 +198,7 @@ public class CliTests
 
         var session = new Core.Application.RrmSession(dataRoot);
         var enabled = Assert.Single(session.Selections.Get("tk8").ModIds);
-        Assert.Equal("Reina", session.Library.Get(enabled)!.Name);
+        Assert.Equal("Reina", session.LibraryFor("tk8").Get(enabled)!.Name);
     }
 
     [Fact]
@@ -256,7 +256,7 @@ public class CliTests
 
         Run("--root", dataRoot, "game", "add", "demo", "--dir", gameDirectory);
         Run("--root", dataRoot, "import", source, "--game", "demo");
-        var modId = Directory.EnumerateDirectories(Path.Combine(dataRoot, "library")).Select(Path.GetFileName).Single()!;
+        var modId = Directory.EnumerateDirectories(Path.Combine(dataRoot, "Games", "demo", "Mods")).Select(Path.GetFileName).Single()!;
         Run("--root", dataRoot, "enable", modId!, "--game", "demo");
 
         var dryRun = Run("--root", dataRoot, "deploy", "--game", "demo", "--dry-run");

@@ -31,6 +31,32 @@ public class PlannerTests
     }
 
     [Fact]
+    public void SameBundleOptionsOverrideBaseInsteadOfBlocking()
+    {
+        using var env = new TestEnv();
+        var baseMod = env.ImportMod("Base", ("natives/shared.txt", "base"));
+        var option = env.ImportMod("Option", ("natives/shared.txt", "option"));
+
+        baseMod.BundleId = "fluffy-test";
+        option.BundleId = "fluffy-test";
+        env.Library.Save(baseMod);
+        env.Library.Save(option);
+
+        env.Session.Selections.Enable("test", baseMod.Id);
+        env.Session.Selections.Enable("test", option.Id);
+
+        var plan = env.Session.Plan("test");
+
+        Assert.False(plan.HasBlockers);
+        Assert.Empty(plan.Conflicts);
+        Assert.Equal(option.Id, Assert.Single(plan.Writes, write => write.Path == "natives/shared.txt").ModId);
+        Assert.Contains(plan.Notes, note => note.Contains("合集内选项", StringComparison.Ordinal));
+
+        env.Session.Deploy("test");
+        Assert.Equal("option", env.ReadGameFile("natives/shared.txt"));
+    }
+
+    [Fact]
     public void ForeignFileIsBlockedUnlessOverwriteAllowed()
     {
         using var env = new TestEnv();

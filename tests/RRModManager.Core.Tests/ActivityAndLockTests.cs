@@ -93,7 +93,7 @@ public class ProgressReportingTests
         Run(dataRoot, "game", "add", "demo", "--dir", gameDirectory);
         Run(dataRoot, "import", source, "--game", "demo");
 
-        var modId = Directory.EnumerateDirectories(Path.Combine(dataRoot, "library")).Select(Path.GetFileName).Single()!;
+        var modId = Directory.EnumerateDirectories(Path.Combine(dataRoot, "Games", "demo", "Mods")).Select(Path.GetFileName).Single()!;
         Run(dataRoot, "enable", modId!, "--game", "demo");
 
         var (code, stdout, stderr) = Run(dataRoot, "deploy", "--game", "demo", "--json");

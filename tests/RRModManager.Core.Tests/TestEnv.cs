@@ -39,6 +39,8 @@ internal sealed class TestEnv : IDisposable
     public string SourcesDirectory { get; }
     public RrmSession Session { get; }
 
+    public ModLibrary Library => Session.LibraryFor("test");
+
     public string GamePath(string relativePath) =>
         Path.Combine(GameDirectory, relativePath.Replace('/', Path.DirectorySeparatorChar));
 

@@ -9,7 +9,7 @@
 | `game presets` | 列出内置预设（sf6 / tekken8 / re2 / re3 / re4 / re8 / re9） |
 | `game add <key> --dir <目录> [--preset <id>] [--name <显示名>] [--mode ...] [--managed a,b]` | 注册游戏；`--preset` 自动带上模式与受管路径 |
 | `game list` | 列出已注册游戏 |
-| `import <压缩包\|目录> --game <key> [--name <名称>]` | 解包进 staging 库（zip/7z/rar/tar），自动剥顶层目录 |
+| `import <压缩包\|目录> --game <key> [--name <名称>]` | 解包进当前游戏的 mod 库（zip/7z/rar/tar），自动剥顶层目录 |
 | `list [--game <key>]` | 列出库里的 mod，`*` 表示已启用 |
 | `enable <modId> \| --all --game <key>` | 启用（追加到末尾）；`--all` 只启用适配该游戏的 mod |
 | `disable <modId> \| --all --game <key>` | 禁用 |
@@ -75,17 +75,20 @@ rrm game add sf6 --dir "D:\Steam\steamapps\common\Street Fighter 6" --preset sf6
 
 ## 数据目录
 
-**数据放在程序目录下的 `data/`**（便携，不写 `%LOCALAPPDATA%`）。程序目录不可写时直接报错，不会偷偷落到用户目录；需要时用 `--root <目录>` 指定。
+**内部数据放在程序目录下的 `data/`**（便携，不写 `%LOCALAPPDATA%`）。玩家可见的 `Games/` 默认与 `RRModManager.exe` 同级，方便直接查看 mod 与下载包；用 `--root <目录>` 时改为 `<目录>/Games`。程序目录不可写时直接报错，不会偷偷落到用户目录。
 
 ```
-<root>/config/games/<key>.json        游戏定义（可手改）
-<root>/library/<modId>/files/         解包后的 mod 内容
-<root>/state/<key>/manifest.json      已部署文件与被覆盖原文件
-<root>/state/<key>/selection.json     启用集合（有序）
-<root>/state/<key>/journal.jsonl      进行中的事务
-<root>/backup/<sha256>                内容寻址的原文件备份
-<root>/tmp/                           导入临时区
+<exe>/Games/<key>/Mods/                压缩包直接放这里；目录来源的 mod 用 <modId>/files/
+<exe>/Games/<key>/mods.json           该游戏的共享元数据索引（不再为每个 mod 建 meta.json）
+<data>/config/games/<key>.json          游戏定义（可手改）
+<data>/state/<key>/manifest.json        已部署文件与被覆盖原文件
+<data>/state/<key>/selection.json       启用集合（有序）
+<data>/state/<key>/journal.jsonl        进行中的事务
+<data>/backup/<sha256>                  内容寻址的原文件备份
+<data>/tmp/                             导入临时区
 ```
+
+每个游戏的 mod 与压缩包相互独立；切换游戏只读写对应的 `Games/<key>/`。旧版全局 `library/`、`<data>/Games/`、旧 `Downloads/` 与每个 mod 的 `meta.json` 会在启动时迁移，迁空后删除。
 
 ## 中文输出
 

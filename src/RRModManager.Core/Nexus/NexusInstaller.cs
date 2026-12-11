@@ -84,7 +84,7 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
             archivePath = FinalizeArchiveName(download, modId, version.Version);
 
             var imported = session.Import(archivePath, gameKey, progress: progress);
-            var annotated = session.AnnotateNexusSource(imported.Mod.Id, new NexusSource
+            var annotated = session.AnnotateNexusSource(gameKey, imported.Mod.Id, new NexusSource
             {
                 GameDomain = domain,
                 ModId = globalModId,
@@ -100,8 +100,8 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
                 session.Selections.Enable(gameKey, annotated.Id);
             }
 
-            // 下载包按游戏归档，方便在界面里"打开文件夹"；失败路径仍由 finally 清掉。
-            var savedArchive = SaveArchive(archivePath, gameKey);
+            // 压缩包导入时已经收进 Games/<game>/Mods；临时下载文件在 finally 清理。
+            var savedArchive = imported.Mod.PackagePath ?? archivePath;
 
             return new NexusInstallResult(
                 annotated, imported.AlreadyStaged, enable, file, version, warning, savedArchive);
@@ -127,27 +127,6 @@ public sealed class NexusInstaller(NexusClient client, Application.RrmSession se
             (int)Math.Min(value.Received, int.MaxValue),
             value.Total is { } total ? (int)Math.Min(total, int.MaxValue) : null,
             fileName));
-    }
-
-    /// <summary>下载包按游戏归档到 &lt;数据根&gt;/downloads/&lt;gameKey&gt;/，重名自动加序号。</summary>
-    private string SaveArchive(string archivePath, string gameKey)
-    {
-        var directory = Path.Combine(session.DataRoot, "downloads", gameKey);
-        Fs.EnsureDirectory(directory);
-
-        var name = Path.GetFileName(archivePath);
-        var target = Path.Combine(directory, name);
-        var index = 1;
-
-        while (Fs.FileExists(target))
-        {
-            target = Path.Combine(
-                directory,
-                $"{Path.GetFileNameWithoutExtension(name)}-{index++}{Path.GetExtension(name)}");
-        }
-
-        Fs.Move(archivePath, target, overwrite: false);
-        return target;
     }
 
     /// <summary>

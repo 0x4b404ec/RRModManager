@@ -283,7 +283,7 @@ public class NexusInstallerTests
         Assert.Equal("42", result.Mod.Nexus!.ModId);
         Assert.Equal("5001", result.Mod.Nexus.VersionId);
 
-        var reloaded = env.Session.Library.Get(result.Mod.Id)!;
+        var reloaded = env.Session.LibraryFor("test").Get(result.Mod.Id)!;
         Assert.Equal("5001", reloaded.Nexus!.VersionId);
         Assert.Contains(result.Mod.Id, env.Session.Selections.Get("test").ModIds);
 

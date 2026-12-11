@@ -1,6 +1,7 @@
 using RRModManager.Core.Activities;
 using RRModManager.Core.Application;
 using RRModManager.Core.Games;
+using RRModManager.Core.Library;
 using RRModManager.Core.Nexus;
 using RRModManager.Core.Protocol;
 using RRModManager.Core.Updates;
@@ -70,6 +71,9 @@ public sealed class RrmRpcService
             game.NexusDomain,
             game.SteamAppId,
             DirectoryMissing = !Io.Fs.DirectoryExists(game.GameDirectory),
+            ReframeworkMissing = game.RequiresReframework &&
+                                 !Io.Fs.FileExists(Path.Combine(game.GameDirectory, "dinput8.dll")) &&
+                                 !Io.Fs.DirectoryExists(Path.Combine(game.GameDirectory, "reframework")),
         }));
 
         dispatcher.On("games.presets", _ =>
@@ -163,14 +167,16 @@ public sealed class RrmRpcService
         dispatcher.On("mods.list", parameters =>
         {
             var gameKey = RpcParams.GetString(parameters, "gameKey");
-            var selection = gameKey is null ? new List<string>() : session.Selections.Get(gameKey).ModIds;
-            var enabled = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            for (var index = 0; index < selection.Count; index++)
-            {
-                enabled[selection[index]] = index;
-            }
+            var enabled = string.IsNullOrWhiteSpace(gameKey)
+                ? []
+                : session.Selections.Get(gameKey).ModIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            return session.Library.List().Select(mod => new
+            // 概览页不带 gameKey 时汇总各游戏的库；mod 库页始终按当前游戏查。
+            var mods = string.IsNullOrWhiteSpace(gameKey)
+                ? session.Games.List().SelectMany(game => session.LibraryFor(game.Key).List()).ToList()
+                : session.LibraryFor(gameKey).List();
+
+            return mods.Select(mod => new
             {
                 mod.Id,
                 mod.Name,
@@ -181,17 +187,22 @@ public sealed class RrmRpcService
                 mod.InstalledAt,
                 Files = mod.Files,
                 TotalBytes = mod.TotalBytes,
+                PackagePath = mod.PackagePath,
+                PackageBytes = mod.PackagePath is { Length: > 0 } packagePath &&
+                               Io.Fs.FileExists(packagePath)
+                    ? (long?)Io.Fs.FileLength(packagePath)
+                    : null,
                 Warnings = mod.Warnings,
                 Nexus = mod.Nexus,
                 BundleId = mod.BundleId,
                 BundleName = mod.BundleName,
+                BundleVersion = mod.BundleVersion,
                 VariantName = mod.VariantName,
                 Description = mod.Description,
                 PreviewFile = mod.PreviewFile,
                 AddonFor = mod.AddonFor,
                 IsDummy = mod.IsDummy,
-                Enabled = enabled.ContainsKey(mod.Id),
-                Order = enabled.TryGetValue(mod.Id, out var order) ? order : -1,
+                Enabled = enabled.Contains(mod.Id),
             });
         });
 
@@ -244,7 +255,7 @@ public sealed class RrmRpcService
         dispatcher.On("mods.enable", parameters =>
         {
             var gameKey = RpcParams.RequireString(parameters, "gameKey");
-            var modId = session.ResolveModId(RpcParams.RequireString(parameters, "modId"));
+            var modId = session.ResolveModId(gameKey, RpcParams.RequireString(parameters, "modId"));
             var enabled = RpcParams.GetBool(parameters, "enabled") ?? true;
 
             if (enabled)
@@ -259,19 +270,10 @@ public sealed class RrmRpcService
             return new { modId, enabled };
         });
 
-        dispatcher.On("mods.move", parameters =>
-        {
-            var gameKey = RpcParams.RequireString(parameters, "gameKey");
-            var modId = session.ResolveModId(RpcParams.RequireString(parameters, "modId"));
-            var direction = RpcParams.GetString(parameters, "direction") ?? "up";
-            var offset = direction.Equals("down", StringComparison.OrdinalIgnoreCase) ? 1 : -1;
-
-            return new { moved = session.Selections.Move(gameKey, modId, offset) };
-        });
-
         dispatcher.On("mods.rename", parameters =>
         {
             var mod = session.RenameMod(
+                RpcParams.RequireString(parameters, "gameKey"),
                 RpcParams.RequireString(parameters, "modId"),
                 RpcParams.RequireString(parameters, "name"));
 
@@ -280,35 +282,40 @@ public sealed class RrmRpcService
 
         dispatcher.On("mods.delete", parameters =>
         {
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
             var modId = RpcParams.RequireString(parameters, "modId");
-            session.RemoveMod(modId);
+            session.RemoveMod(gameKey, modId);
             return new { modId };
         });
 
         dispatcher.On("mods.renameBundle", parameters =>
         {
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
             var bundleId = RpcParams.RequireString(parameters, "bundleId");
             var name = RpcParams.RequireString(parameters, "name");
-            var members = session.RenameBundle(bundleId, name);
+            var members = session.RenameBundle(gameKey, bundleId, name);
             return new { bundleId, name = members[0].BundleName, count = members.Count };
         });
 
         dispatcher.On("mods.deleteBundle", parameters =>
         {
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
             var bundleId = RpcParams.RequireString(parameters, "bundleId");
-            session.RemoveBundle(bundleId);
+            session.RemoveBundle(gameKey, bundleId);
             return new { bundleId };
         });
 
         dispatcher.On("mods.preview", parameters =>
         {
-            var mod = session.Library.Get(session.ResolveModId(RpcParams.RequireString(parameters, "modId")));
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
+            var library = session.LibraryFor(gameKey);
+            var mod = library.Get(session.ResolveModId(gameKey, RpcParams.RequireString(parameters, "modId")));
             if (mod?.PreviewFile is not { Length: > 0 } previewFile)
             {
                 return new { preview = (string?)null };
             }
 
-            var path = session.Library.PreviewPath(mod.Id, previewFile);
+            var path = library.PreviewPath(mod.Id, previewFile);
             if (!Io.Fs.FileExists(path))
             {
                 return new { preview = (string?)null };
@@ -329,9 +336,10 @@ public sealed class RrmRpcService
         });
 
         // 只查 Nexus 来源的 mod 最新版本；下载/替换仍走 nxm 流程，这里只负责提示。
-        dispatcher.On("mods.checkUpdates", _ =>
+        dispatcher.On("mods.checkUpdates", parameters =>
         {
-            var mods = session.Library.List().Where(mod => mod.Nexus is not null).ToList();
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
+            var mods = session.LibraryFor(gameKey).List().Where(mod => mod.Nexus is not null).ToList();
             var apiKey = new NexusCredentialStore(session.DataRoot).Load();
             if (string.IsNullOrWhiteSpace(apiKey))
             {
@@ -348,71 +356,111 @@ public sealed class RrmRpcService
             var client = new NexusClient(http, apiKey, identity.Version);
             var updates = new List<object>();
 
-            for (var index = 0; index < mods.Count; index++)
+            // Fluffy 合集里几十个变体可能指向同一个 Nexus 来源：每个来源只查一次，
+            // 否则 C3 这种 45 个条目的包会打出几十倍的 API 请求。
+            var groups = mods
+                .GroupBy(
+                    mod => $"{mod.Nexus!.GameDomain}|{mod.Nexus.GameScopedId ?? mod.Nexus.ModId}",
+                    StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            string? LatestVersion(NexusSource source)
             {
-                var mod = mods[index];
-                var source = mod.Nexus!;
-                Progress?.Report(new OperationProgress("mod-update", "check", index, mods.Count, mod.Name));
-
-                try
+                // 先看"当前安装的那个文件"的最新版本：这才是本地版本该对比的对象，
+                // 不拿 mod 详情里的 version 字段（可能落后），也不被其它可选文件干扰。
+                NexusFileVersion? latestVersion = null;
+                if (!string.IsNullOrWhiteSpace(source.FileId))
                 {
-                    // 先看"当前安装的那个文件"的最新版本：这才是本地版本该对比的对象，
-                    // 不拿 mod 详情里的 version 字段（可能落后），也不被其它可选文件干扰。
-                    NexusFileVersion? latestVersion = null;
-                    if (!string.IsNullOrWhiteSpace(source.FileId))
+                    try
                     {
-                        try
-                        {
-                            latestVersion = NexusClient.SelectLatestVersion(
-                                client.GetVersionsAsync(source.FileId).GetAwaiter().GetResult());
-                        }
-                        catch (RrmException)
-                        {
-                            // 文件被删除/编号失效：走下面的"全部文件"回退。
-                        }
+                        latestVersion = NexusClient.SelectLatestVersion(
+                            client.GetVersionsAsync(source.FileId).GetAwaiter().GetResult());
                     }
-
-                    if (latestVersion is null)
+                    catch (RrmException)
                     {
-                        var scopedId = string.IsNullOrWhiteSpace(source.GameScopedId)
-                            ? source.ModId
-                            : source.GameScopedId;
+                        // 文件被删除/编号失效：走下面的"全部文件"回退。
+                    }
+                }
 
-                        // 新版数据 ModId 是全局 id；旧数据可能是站点号，查不到再回退解析一次。
-                        IReadOnlyList<NexusModFile> files;
+                if (latestVersion is null)
+                {
+                    var scopedId = string.IsNullOrWhiteSpace(source.GameScopedId)
+                        ? source.ModId
+                        : source.GameScopedId;
+
+                    // 新版数据 ModId 是全局 id；旧数据/包名推断出来的可能是站点号。
+                    // 站点号直接走 TryGetMod 解析，避免拿全局 id 去查错到其它游戏。
+                    IReadOnlyList<NexusModFile> files;
+                    var siteId = string.IsNullOrWhiteSpace(source.ModId) ||
+                                 (!string.IsNullOrWhiteSpace(source.GameScopedId) &&
+                                  source.ModId.Equals(source.GameScopedId, StringComparison.OrdinalIgnoreCase));
+                    if (!siteId)
+                    {
                         try
                         {
                             files = client.GetFilesAsync(source.ModId).GetAwaiter().GetResult();
                         }
                         catch (RrmException)
                         {
-                            var summary = client.TryGetModAsync(source.GameDomain, scopedId).GetAwaiter().GetResult();
-                            if (summary is null)
-                            {
-                                throw;
-                            }
-
-                            files = client.GetFilesAsync(summary.Id).GetAwaiter().GetResult();
-                        }
-
-                        foreach (var file in files.Where(file => file.IsActive))
-                        {
-                            var candidate = NexusClient.SelectLatestVersion(
-                                client.GetVersionsAsync(file.Id).GetAwaiter().GetResult());
-                            if (candidate is not null &&
-                                (latestVersion is null ||
-                                 (candidate.UploadedAt ?? DateTimeOffset.MinValue) >
-                                 (latestVersion.UploadedAt ?? DateTimeOffset.MinValue)))
-                            {
-                                latestVersion = candidate;
-                            }
+                            siteId = true;
+                            files = [];
                         }
                     }
+                    else
+                    {
+                        files = [];
+                    }
 
-                    var latest = latestVersion?.Version;
+                    if (siteId)
+                    {
+                        var summary = client.TryGetModAsync(source.GameDomain, scopedId).GetAwaiter().GetResult()
+                                      ?? throw new RrmException($"Nexus 上找不到 mod {scopedId}");
+                        files = client.GetFilesAsync(summary.Id).GetAwaiter().GetResult();
+                    }
+
+                    foreach (var file in files.Where(file => file.IsActive))
+                    {
+                        var candidate = NexusClient.SelectLatestVersion(
+                            client.GetVersionsAsync(file.Id).GetAwaiter().GetResult());
+                        if (candidate is not null &&
+                            (latestVersion is null ||
+                             (candidate.UploadedAt ?? DateTimeOffset.MinValue) >
+                             (latestVersion.UploadedAt ?? DateTimeOffset.MinValue)))
+                        {
+                            latestVersion = candidate;
+                        }
+                    }
+                }
+
+                return latestVersion?.Version;
+            }
+
+            for (var index = 0; index < groups.Count; index++)
+            {
+                var group = groups[index];
+                var source = group.First().Nexus!;
+                Progress?.Report(new OperationProgress(
+                    "mod-update", "check", index, groups.Count, group.First().Name));
+
+                string? latest = null;
+                string? error = null;
+                try
+                {
+                    latest = LatestVersion(source);
+                    if (latest is null)
+                    {
+                        error = "Nexus 上没有可用版本";
+                    }
+                }
+                catch (Exception ex) when (ex is RrmException or HttpRequestException or TaskCanceledException)
+                {
+                    error = ex.Message;
+                }
+
+                foreach (var mod in group)
+                {
                     var local = string.IsNullOrWhiteSpace(mod.Version) ? source.Version : mod.Version;
-                    var hasUpdate = !string.IsNullOrWhiteSpace(latest) &&
-                                    !SameVersion(local, latest);
+                    var hasUpdate = !string.IsNullOrWhiteSpace(latest) && !SameVersion(local, latest);
 
                     updates.Add(new
                     {
@@ -421,19 +469,7 @@ public sealed class RrmRpcService
                         Local = local,
                         Latest = latest,
                         HasUpdate = hasUpdate,
-                        Error = latestVersion is null ? "Nexus 上没有可用版本" : (string?)null,
-                    });
-                }
-                catch (Exception ex) when (ex is RrmException or HttpRequestException or TaskCanceledException)
-                {
-                    updates.Add(new
-                    {
-                        modId = mod.Id,
-                        mod.Name,
-                        Local = string.IsNullOrWhiteSpace(mod.Version) ? source.Version : mod.Version,
-                        Latest = (string?)null,
-                        HasUpdate = false,
-                        Error = ex.Message,
+                        Error = error,
                     });
                 }
             }

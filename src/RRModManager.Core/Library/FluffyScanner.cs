@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using RRModManager.Core.Archives;
 using RRModManager.Core.Io;
 using RRModManager.Core.Metadata;
@@ -380,7 +381,7 @@ public sealed class FluffyScanner
         return result;
     }
 
-    private static string? FindPackagePreview(PackageSource source, string root, ModInfo info)
+    internal static string? FindPackagePreview(PackageSource source, string root, ModInfo info)
     {
         if (info.Extra is not null)
         {
@@ -507,6 +508,60 @@ public sealed class FluffyScanner
         Fs.DirectoryExists(sourcePath)
             ? new DirectoryInfo(sourcePath).Name
             : Path.GetFileNameWithoutExtension(sourcePath);
+
+    /// <summary>
+    /// 从来源名里取版本号，例如 <c>Mai Lace Lingerie C3 3093 1.1 2026-08-03T13-28Z</c> → <c>1.1</c>。
+    /// 只认带点的数字，避免把日期、mod id 当成版本。
+    /// </summary>
+    public static string? VersionFromFileName(string? sourcePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath))
+        {
+            return null;
+        }
+
+        var name = SourceStem(sourcePath);
+        var match = VersionTokenRegex.Match(name);
+        return match.Success ? match.Value : null;
+    }
+
+    public static string? NexusModIdFromFileName(string? sourcePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath))
+        {
+            return null;
+        }
+
+        var name = SourceStem(sourcePath);
+        var match = FluffyPackageNameRegex.Match(name);
+        return match.Success ? match.Groups["id"].Value : null;
+    }
+
+    /// <summary>
+    /// 取来源名并去掉真正的扩展名。已经是不带扩展名的合集名时不能盲剥最后一个点，
+    /// 否则 <c>... 3093 1.1 2026-08-03...</c> 会被截成 <c>... 3093 1</c>。
+    /// </summary>
+    private static string SourceStem(string sourcePath)
+    {
+        var name = Fs.DirectoryExists(sourcePath)
+            ? new DirectoryInfo(sourcePath).Name
+            : Path.GetFileName(sourcePath);
+        var extension = Path.GetExtension(name);
+        if (extension.Length is > 1 and <= 6 && !extension.Contains(' '))
+        {
+            name = name[..^extension.Length];
+        }
+
+        return name;
+    }
+
+    private static readonly Regex VersionTokenRegex = new(
+        @"(?<![\d.])\d+\.\d+(?:\.\d+)?(?![\d.])",
+        RegexOptions.Compiled);
+
+    private static readonly Regex FluffyPackageNameRegex = new(
+        @"^.+\s(?<id>\d+)\s(?<version>\d+\.\d+(?:\.\d+)?)\s(?<date>\d{4}-\d{2}-\d{2})",
+        RegexOptions.Compiled);
 
     private static readonly HashSet<string> GameRootNames = new(StringComparer.OrdinalIgnoreCase)
     {

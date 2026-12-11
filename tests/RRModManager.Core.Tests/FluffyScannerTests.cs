@@ -63,7 +63,7 @@ public class FluffyScannerTests
         var result = Assert.Single(results);
         Assert.Equal("Outfit B", result.Mod.Name);
         Assert.Equal("2.0", result.Mod.Version);
-        Assert.Single(env.Session.Library.List());
+        Assert.Single(env.Library.List());
     }
 
     [Fact]
@@ -85,7 +85,7 @@ public class FluffyScannerTests
         var imported = Assert.Single(env.Session.ImportFluffy("test", source, null));
         Assert.Equal("Nice outfit", imported.Mod.Description);
         Assert.NotNull(imported.Mod.PreviewFile);
-        Assert.True(File.Exists(env.Session.Library.PreviewPath(imported.Mod.Id, imported.Mod.PreviewFile!)));
+        Assert.True(File.Exists(env.Library.PreviewPath(imported.Mod.Id, imported.Mod.PreviewFile!)));
     }
 
     [Fact]
@@ -102,7 +102,7 @@ public class FluffyScannerTests
             ("natives/STM/b.pfb.16", "b"));
 
         var results = env.Session.ImportFluffy("test", env.SourcesDirectory, null);
-        var mods = results.Select(result => env.Session.Library.Get(result.Mod.Id)!).ToList();
+        var mods = results.Select(result => env.Library.Get(result.Mod.Id)!).ToList();
 
         Assert.Equal(2, mods.Count);
         Assert.All(mods, mod => Assert.False(string.IsNullOrWhiteSpace(mod.BundleId)));
@@ -128,7 +128,7 @@ public class FluffyScannerTests
         Assert.All(candidates, candidate => Assert.Null(candidate.Version));
 
         var results = env.Session.ImportFluffy("test", zip, null);
-        var mods = results.Select(result => env.Session.Library.Get(result.Mod.Id)!).ToList();
+        var mods = results.Select(result => env.Library.Get(result.Mod.Id)!).ToList();
         Assert.All(mods, mod => Assert.False(string.IsNullOrWhiteSpace(mod.BundleId)));
         Assert.Single(mods.Select(mod => mod.BundleId).Distinct());
     }
@@ -189,7 +189,7 @@ public class FluffyScannerTests
 
         var results = env.Session.ImportFluffy("test", zip, null);
         Assert.Equal(5, results.Count);
-        var mods = results.Select(result => env.Session.Library.Get(result.Mod.Id)!).ToList();
+        var mods = results.Select(result => env.Library.Get(result.Mod.Id)!).ToList();
         Assert.All(mods, mod => Assert.False(string.IsNullOrWhiteSpace(mod.BundleId)));
         Assert.Single(mods.Select(mod => mod.BundleId).Distinct());
         Assert.All(mods.Where(mod => mod.IsDummy), mod => Assert.Empty(mod.Files));
@@ -207,7 +207,7 @@ public class FluffyScannerTests
         ]);
 
         var result = Assert.Single(env.Session.ImportFluffy("test", zip, null));
-        var mod = env.Session.Library.Get(result.Mod.Id)!;
+        var mod = env.Library.Get(result.Mod.Id)!;
 
         Assert.Equal("Root Mod", mod.Name);
         Assert.Equal("1) Folder", mod.PackageRoot);
@@ -229,12 +229,17 @@ public class FluffyScannerTests
         ]);
 
         var result = Assert.Single(env.Session.ImportFluffy("test", zip, null));
-        var mod = env.Session.Library.Get(result.Mod.Id)!;
+        var mod = env.Library.Get(result.Mod.Id)!;
 
-        Assert.Equal(zip, mod.PackagePath);
+        // 来源包直接收进 Games/<game>/Mods，之后一律从这份副本读取。
+        Assert.StartsWith(env.Library.ModsDirectory, mod.PackagePath);
+        Assert.True(File.Exists(mod.PackagePath));
+        Assert.False(Directory.Exists(Path.Combine(env.Library.GameRoot, "Downloads")));
         Assert.Equal("Mod", mod.PackageRoot);
         Assert.Single(mod.Files);
-        Assert.False(File.Exists(Path.Combine(env.Session.Library.FilesDirectory(mod.Id), "natives", "packaged.txt")));
+        Assert.False(Directory.Exists(Path.Combine(env.Library.ModsDirectory, mod.Id)));
+        Assert.False(File.Exists(Path.Combine(env.Library.FilesDirectory(mod.Id), "natives", "packaged.txt")));
+        Assert.True(File.Exists(env.Library.IndexPath));
 
         env.Session.Selections.Enable("test", mod.Id);
         env.Session.Deploy("test");
@@ -242,6 +247,10 @@ public class FluffyScannerTests
 
         env.Session.Purge("test");
         Assert.Null(env.ReadGameFile("natives/packaged.txt"));
+
+        env.Session.Selections.Disable("test", mod.Id);
+        env.Session.RemoveMod("test", mod.Id);
+        Assert.False(File.Exists(mod.PackagePath));
     }
 
     [Fact]
@@ -251,12 +260,12 @@ public class FluffyScannerTests
         var mod = env.ImportMod("Trash", ("natives/a.txt", "a"));
         env.Session.Selections.Enable("test", mod.Id);
 
-        Assert.Throws<NeedsAttentionException>(() => env.Session.RemoveMod(mod.Id));
-        Assert.True(env.Session.Library.Exists(mod.Id));
+        Assert.Throws<NeedsAttentionException>(() => env.Session.RemoveMod("test", mod.Id));
+        Assert.True(env.Library.Exists(mod.Id));
 
         env.Session.Selections.Disable("test", mod.Id);
-        env.Session.RemoveMod(mod.Id);
-        Assert.False(env.Session.Library.Exists(mod.Id));
+        env.Session.RemoveMod("test", mod.Id);
+        Assert.False(env.Library.Exists(mod.Id));
     }
 
     [Fact]
@@ -267,18 +276,18 @@ public class FluffyScannerTests
         env.CreateModSource("B", ("modinfo.ini", "name=B"), ("natives/b.txt", "b"));
 
         var results = env.Session.ImportFluffy("test", env.SourcesDirectory, null);
-        var mods = results.Select(result => env.Session.Library.Get(result.Mod.Id)!).ToList();
+        var mods = results.Select(result => env.Library.Get(result.Mod.Id)!).ToList();
         var bundleId = mods[0].BundleId!;
 
-        var renamed = env.Session.RenameBundle(bundleId, "Shared Bundle");
+        var renamed = env.Session.RenameBundle("test", bundleId, "Shared Bundle");
         Assert.All(renamed, mod => Assert.Equal("Shared Bundle", mod.BundleName));
 
         env.Session.Selections.Enable("test", mods[0].Id);
-        Assert.Throws<NeedsAttentionException>(() => env.Session.RemoveBundle(bundleId));
+        Assert.Throws<NeedsAttentionException>(() => env.Session.RemoveBundle("test", bundleId));
 
         env.Session.Selections.Disable("test", mods[0].Id);
-        env.Session.RemoveBundle(bundleId);
-        Assert.All(mods, mod => Assert.False(env.Session.Library.Exists(mod.Id)));
+        env.Session.RemoveBundle("test", bundleId);
+        Assert.All(mods, mod => Assert.False(env.Library.Exists(mod.Id)));
     }
 
     [Fact]
