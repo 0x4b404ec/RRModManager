@@ -1416,7 +1416,15 @@ const progressFraction = computed(() => {
     </div>
 
     <div v-else class="flex-1 overflow-auto">
-      <table class="w-full border-collapse text-sm">
+      <table class="w-full table-fixed border-collapse text-sm">
+        <colgroup>
+          <col class="w-[88px]" />
+          <col />
+          <col class="w-[100px]" />
+          <col class="w-[64px]" />
+          <col class="w-[96px]" />
+          <col class="w-[56px]" />
+        </colgroup>
         <thead class="sticky top-0 bg-card text-left text-xs text-muted-foreground">
           <tr>
             <th class="whitespace-nowrap px-6 py-2 font-medium">启用</th>
@@ -1459,7 +1467,7 @@ const progressFraction = computed(() => {
                 v-if="editingId === rowEditKey(row)"
                 id="rrm-rename-input"
                 v-model="editingName"
-                class="w-56 rounded border border-ring bg-background px-2 py-0.5 text-sm font-medium outline-none"
+                class="w-full max-w-56 rounded border border-ring bg-background px-2 py-0.5 text-sm font-medium outline-none"
                 maxlength="120"
                 @keydown.enter.prevent="commitRenameRow(row)"
                 @keydown.esc.prevent="cancelRename"
@@ -1467,14 +1475,14 @@ const progressFraction = computed(() => {
               />
               <div
                 v-else
-                class="cursor-text font-medium"
-                title="双击重命名（只改显示名）"
+                class="flex min-w-0 cursor-text items-center gap-1 font-medium"
+                :title="rowName(row)"
                 @dblclick="startRenameRow(row)"
               >
-                {{ rowName(row) }}
+                <span class="min-w-0 truncate">{{ rowName(row) }}</span>
                 <span
                   v-if="row.kind === 'bundle'"
-                  class="ml-1 rounded bg-primary/15 px-1 py-0.5 text-[11px] font-normal text-primary"
+                  class="shrink-0 rounded bg-primary/15 px-1 py-0.5 text-[11px] font-normal text-primary"
                 >
                   合集
                 </span>
@@ -1483,7 +1491,7 @@ const progressFraction = computed(() => {
                 {{ rowSubtitle(row) }}
               </div>
             </td>
-            <td class="px-3 py-2 text-muted-foreground">
+            <td class="truncate px-3 py-2 text-muted-foreground">
               <span>{{ rowVersion(row) ?? '—' }}</span>
               <span
                 v-if="rowUpdate(row)"
