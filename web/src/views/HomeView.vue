@@ -1,14 +1,30 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ArrowRight, Layers, Gamepad2, AlertTriangle } from '@lucide/vue'
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Gamepad2,
+  HardDrive,
+  Layers,
+  Settings,
+} from '@lucide/vue'
 import { rpc } from '../rpc'
 import type { GameDefinition, StagedMod } from '../types'
+import { formatBytes } from '../format'
 
-const emit = defineEmits<{ (event: 'selectGame', key: string): void }>()
-const props = defineProps<{ games: GameDefinition[] }>()
+const emit = defineEmits<{
+  (event: 'selectGame', key: string): void
+  (event: 'openSettings'): void
+}>()
+const props = defineProps<{
+  games: GameDefinition[]
+  icons: Record<string, string>
+}>()
 
 const mods = ref<StagedMod[]>([])
 const error = ref<string | null>(null)
+const modsLoading = ref(true)
 
 /** 与 mod 库列表一致：同一 bundleId 的多个变体只算一个条目。 */
 const modCount = computed(() => {
@@ -24,78 +40,246 @@ const modCount = computed(() => {
   return count
 })
 
+const enabledCount = computed(
+  () => mods.value.filter((mod) => mod.enabled && !mod.isDummy).length,
+)
+
+/** 合集变体共享一个压缩包，体积只算一次。 */
+const libraryBytes = computed(() => {
+  const packages = new Set<string>()
+  let total = 0
+  for (const mod of mods.value) {
+    if (mod.packagePath) {
+      const key = mod.packagePath.toLowerCase()
+      if (packages.has(key)) continue
+      packages.add(key)
+      total += mod.packageBytes ?? 0
+    } else {
+      total += mod.totalBytes ?? mod.files.reduce((sum, file) => sum + file.size, 0)
+    }
+  }
+  return total
+})
+
+const problemGameCount = computed(
+  () => props.games.filter((game) => gameStatuses(game).length > 0).length,
+)
+
+const heroSummary = computed(() => {
+  if (props.games.length === 0) {
+    return '从添加第一款游戏开始，RRModManager 会帮你把 mod 放到正确的位置。'
+  }
+
+  if (modsLoading.value) {
+    return `已接入 ${props.games.length} 款游戏，正在读取 mod 库…`
+  }
+
+  return `已接入 ${props.games.length} 款游戏，管理 ${modCount.value} 个 mod；${enabledCount.value} 个正在启用。`
+})
+
+const stats = computed(() => [
+  {
+    label: '已注册游戏',
+    value: String(props.games.length),
+    hint: '受管路径按游戏独立配置',
+    icon: Gamepad2,
+  },
+  {
+    label: '库里的 mod',
+    value: modsLoading.value ? '—' : String(modCount.value),
+    hint: '合集按一个条目计算',
+    icon: Layers,
+  },
+  {
+    label: '已启用',
+    value: modsLoading.value ? '—' : String(enabledCount.value),
+    hint: '启用后即写入游戏目录',
+    icon: CheckCircle2,
+  },
+  {
+    label: '库体积',
+    value: modsLoading.value ? '—' : formatBytes(libraryBytes.value),
+    hint: '合集共享包只算一次',
+    icon: HardDrive,
+  },
+])
+
+interface GameStatus {
+  label: string
+  danger: boolean
+}
+
+function gameStatuses(game: GameDefinition): GameStatus[] {
+  const statuses: GameStatus[] = []
+  if (game.directoryMissing) statuses.push({ label: '目录缺失', danger: true })
+  if (game.reframeworkMissing) statuses.push({ label: 'REFramework 缺失', danger: false })
+  if (game.looseFileLoaderDisabled) statuses.push({ label: '松散加载未开启', danger: false })
+  if (game.reframeworkChannelStale) statuses.push({ label: 'REFramework 需更新', danger: false })
+  if (game.bepInExMissing) statuses.push({ label: 'BepInEx 缺失', danger: false })
+  return statuses
+}
+
+function modeLabel(mode: string) {
+  const labels: Record<string, string> = {
+    pakMods: 'PAK',
+    loose: '松散文件',
+    plugins: 'BepInEx',
+    basic: '基础',
+  }
+  return labels[mode] ?? mode
+}
+
 onMounted(async () => {
   try {
     mods.value = await rpc.call<StagedMod[]>('mods.list')
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    modsLoading.value = false
   }
 })
 </script>
 
 <template>
   <section class="flex h-full flex-col">
-    <header class="border-b border-border/70 px-8 py-6 pr-40">
-      <div class="flex items-center gap-3">
-        <div class="flex size-11 items-center justify-center rounded-xl bg-primary/15">
-          <Gamepad2 class="size-6 text-primary" />
+    <div class="flex-1 overflow-auto px-6 py-6 lg:px-8">
+      <div class="mx-auto max-w-6xl space-y-5">
+        <div class="relative overflow-hidden rounded-2xl border border-border/70 bg-card/60 p-6 sm:p-7">
+          <div class="pointer-events-none absolute -right-20 -top-24 size-64 rounded-full bg-primary/10 blur-3xl" />
+          <div class="pointer-events-none absolute -bottom-28 left-1/3 size-64 rounded-full bg-primary/5 blur-3xl" />
+
+          <div class="relative flex flex-wrap items-center gap-5">
+            <img
+              src="/rrmark.png"
+              alt=""
+              class="size-14 shrink-0 rounded-2xl shadow-lg ring-1 ring-border/60"
+            />
+            <div class="min-w-0 flex-1">
+              <p class="text-[11px] font-medium tracking-[0.24em] text-primary">RRMODMANAGER</p>
+              <h1 class="mt-1 text-2xl font-semibold tracking-tight">你的 mod 控制台</h1>
+              <p class="mt-1.5 max-w-xl text-sm leading-relaxed text-muted-foreground">
+                {{ heroSummary }}
+              </p>
+            </div>
+            <div class="hidden shrink-0 rounded-xl border border-border/60 bg-background/40 px-4 py-3 text-right sm:block">
+              <div class="text-[11px] text-muted-foreground">运行状态</div>
+              <div class="mt-1 text-sm font-semibold" :class="problemGameCount > 0 ? 'text-warning' : 'text-muted-foreground'">
+                {{ problemGameCount > 0 ? `${problemGameCount} 款待处理` : '全部就绪' }}
+              </div>
+            </div>
+          </div>
         </div>
+
+        <div v-if="error" class="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          <AlertTriangle class="mt-0.5 size-4 shrink-0" />
+          <span>{{ error }}</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div
+            v-for="stat in stats"
+            :key="stat.label"
+            class="rounded-xl border border-border/70 bg-card/60 p-4"
+          >
+            <div class="flex items-center gap-2 text-xs text-muted-foreground">
+              <component :is="stat.icon" class="size-4" />
+              {{ stat.label }}
+            </div>
+            <div class="mt-2 truncate text-2xl font-semibold">{{ stat.value }}</div>
+            <div class="mt-1 truncate text-[11px] text-muted-foreground">{{ stat.hint }}</div>
+          </div>
+        </div>
+
         <div>
-          <h1 class="text-xl font-semibold">概览</h1>
-          <p class="text-sm text-muted-foreground">选择左侧或下方的游戏，管理它的 mod 与部署状态。</p>
-        </div>
-      </div>
-    </header>
-
-    <div class="flex-1 overflow-auto px-8 py-6">
-      <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
-
-      <div class="grid grid-cols-2 gap-4">
-        <div class="rounded-xl border border-border/70 bg-card/60 p-5">
-          <div class="text-xs text-muted-foreground">已注册游戏</div>
-          <div class="mt-1 text-3xl font-semibold">{{ games.length }}</div>
-          <div class="mt-1 text-xs text-muted-foreground">受管路径白名单按游戏独立配置</div>
-        </div>
-        <div class="rounded-xl border border-border/70 bg-card/60 p-5">
-          <div class="text-xs text-muted-foreground">库里的 mod</div>
-          <div class="mt-1 text-3xl font-semibold">{{ modCount }}</div>
-          <div class="mt-1 text-xs text-muted-foreground">每个游戏有独立的 mod 与下载目录</div>
-        </div>
-      </div>
-
-      <div class="mt-6 rounded-xl border border-border/70 bg-card/40">
-        <div class="border-b border-border/70 px-5 py-3 text-sm font-medium">我的游戏</div>
-
-        <div v-if="games.length === 0" class="px-5 py-12 text-center">
-          <Layers class="mx-auto size-6 text-muted-foreground" />
-          <p class="mt-3 text-sm">还没有注册游戏</p>
-          <p class="mt-1 text-xs text-muted-foreground">
-            到「设置 → 支持的游戏」选择目录即可添加
-          </p>
-        </div>
-
-        <button
-          v-for="game in games"
-          :key="game.key"
-          class="flex w-full items-center gap-3 px-5 py-3 text-left transition-colors hover:bg-accent/40"
-          @click="emit('selectGame', game.key)"
-        >
-          <div class="flex size-9 items-center justify-center rounded-lg bg-muted text-sm font-semibold">
-            {{ game.displayName.slice(0, 1).toUpperCase() }}
+          <div class="mb-3 flex items-end justify-between gap-3">
+            <div>
+              <h2 class="text-base font-semibold">我的游戏</h2>
+              <p class="mt-0.5 text-xs text-muted-foreground">
+                点击卡片进入 mod 库
+                <span v-if="problemGameCount > 0"> · {{ problemGameCount }} 款需要处理</span>
+              </p>
+            </div>
+            <span class="shrink-0 rounded-full border border-border bg-card/40 px-2.5 py-1 text-[11px] text-muted-foreground">
+              {{ games.length }} 款
+            </span>
           </div>
-          <div class="min-w-0">
-            <div class="truncate text-sm font-medium">{{ game.displayName }}</div>
-            <div class="truncate font-mono text-[11px] text-muted-foreground">{{ game.gameDirectory }}</div>
+
+          <div v-if="games.length === 0" class="rounded-2xl border border-dashed border-border/80 bg-card/30 px-6 py-14 text-center">
+            <div class="mx-auto flex size-16 items-center justify-center rounded-2xl bg-primary/10 ring-1 ring-primary/20">
+              <Gamepad2 class="size-7 text-primary" />
+            </div>
+            <h3 class="mt-4 text-base font-semibold">还没有添加游戏</h3>
+            <p class="mt-1 text-sm text-muted-foreground">
+              从「设置 → 支持的游戏」选择游戏目录，首页就会出现入口。
+            </p>
+            <button
+              class="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
+              @click="emit('openSettings')"
+            >
+              <Settings class="size-3.5" />
+              去设置添加
+            </button>
           </div>
-          <span class="ml-auto rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
-            {{ game.mode }}
-          </span>
-          <span v-if="game.requiresReframework" class="flex items-center gap-1 text-[11px] text-primary">
-            <AlertTriangle class="size-3.5" />
-            REFramework
-          </span>
-          <ArrowRight class="size-4 text-muted-foreground" />
-        </button>
+
+          <div v-else class="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            <button
+              v-for="game in games"
+              :key="game.key"
+              class="group min-w-0 rounded-xl border border-border/70 bg-card/60 p-4 text-left transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:bg-card hover:shadow-lg hover:shadow-black/10"
+              @click="emit('selectGame', game.key)"
+            >
+              <div class="flex items-start gap-3">
+                <img
+                  v-if="icons[game.key]"
+                  :src="icons[game.key]"
+                  :alt="game.displayName"
+                  class="size-12 shrink-0 rounded-xl bg-muted object-contain p-1"
+                />
+                <div
+                  v-else
+                  class="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-base font-semibold text-primary ring-1 ring-primary/15"
+                >
+                  {{ game.displayName.slice(0, 1).toUpperCase() }}
+                </div>
+
+                <div class="min-w-0 flex-1">
+                  <div class="flex min-w-0 items-center gap-2">
+                    <span class="truncate text-sm font-semibold">{{ game.displayName }}</span>
+                    <span class="shrink-0 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {{ modeLabel(game.mode) }}
+                    </span>
+                  </div>
+                  <p class="mt-1 truncate font-mono text-[11px] text-muted-foreground" :title="game.gameDirectory">
+                    {{ game.gameDirectory }}
+                  </p>
+                </div>
+
+                <ArrowRight class="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+              </div>
+
+              <div class="mt-3 flex flex-wrap items-center gap-1.5">
+                <span
+                  v-for="status in gameStatuses(game)"
+                  :key="status.label"
+                  class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px]"
+                  :class="status.danger
+                    ? 'border-destructive/40 bg-destructive/10 text-destructive'
+                    : 'border-warning/40 bg-warning/10 text-warning'"
+                >
+                  <AlertTriangle class="size-3" />
+                  {{ status.label }}
+                </span>
+                <span
+                  v-if="gameStatuses(game).length === 0"
+                  class="inline-flex items-center gap-1 rounded-full border border-border/80 bg-muted/40 px-2 py-0.5 text-[10px] text-muted-foreground"
+                >
+                  <CheckCircle2 class="size-3" />
+                  就绪
+                </span>
+              </div>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </section>

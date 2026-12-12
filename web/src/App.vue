@@ -370,7 +370,13 @@ function onDragStrip(event: MouseEvent) {
             </div>
 
             <template v-if="context === 'home'">
-              <HomeView v-if="page === 'overview'" :games="games" @select-game="selectContext" />
+              <HomeView
+                v-if="page === 'overview'"
+                :games="games"
+                :icons="icons"
+                @select-game="selectContext"
+                @open-settings="openSettings"
+              />
               <GamesView v-else-if="page === 'games'" />
               <DownloadsView v-else-if="page === 'downloads'" :items="downloads" @changed="reloadDownloads" />
               <SettingsView
