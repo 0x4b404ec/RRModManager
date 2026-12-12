@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 269 个用例应通过，耗时约 3 秒。
+全部 275 个用例应通过，耗时约 3 秒。
 
 ## 覆盖范围
 
@@ -28,7 +28,7 @@ dotnet test
 | 进程保护 | `GameProcessGuardTests`：进程路径必须在游戏目录内、旧快照必须重新检查、游戏运行中拒绝 `mods.enable` 与 `deploy` |
 | Unity/BepInEx | `PluginModeTests` / `BepInExTests`：根 DLL、`plugins/`、`BepInEx/` 映射；Silksong 预设；BepInEx 安装/版本识别/清理保留 plugins；运行中拒绝安装 |
 | SF6 贴图扩展 | `Sf6TextureRewriteTests`：`.tex.143230113` 目标路径改写为 `.tex.241101895`、同 mod 新旧同路径时新扩展优先、部署/卸载 |
-| 标题/描述翻译 | `TranslationServiceTests`：中英判定、MyMemory 请求与错误、450 字符分块、磁盘缓存跨实例复用 |
+| 标题/描述翻译 | `TranslationServiceTests` / `ProtocolTests`：中英判定、MyMemory 请求与错误、450 字符分块、按 mod 字段缓存跨实例复用、源文变化失效、删除 mod/合集清理、旧扁平缓存丢弃 |
 
 ## 性能基线（本机测量）
 

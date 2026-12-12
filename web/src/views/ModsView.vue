@@ -85,6 +85,7 @@ const translation = ref<{
 const translating = ref(false)
 const translateError = ref('')
 const translateNoticeAccepted = ref(false)
+let translationLookupSeq = 0
 
 /** 与 Core 的 TranslationService.IsMostlyChinese 同一判定：主要是中文就不显示翻译按钮。 */
 function isMostlyChinese(text: string): boolean {
@@ -98,13 +99,16 @@ function isMostlyChinese(text: string): boolean {
   return letters > 0 && cjk * 2 >= letters
 }
 
-const hoveredSourceText = computed(() => {
-  const mod = bundlePicker.value?.hovered
-  if (!mod) return { title: '', description: '' }
+function sourceTextFor(mod: StagedMod) {
   return {
     title: (mod.variantName ?? mod.name ?? '').trim(),
     description: (mod.description ?? '').trim(),
   }
+}
+
+const hoveredSourceText = computed(() => {
+  const mod = bundlePicker.value?.hovered
+  return mod ? sourceTextFor(mod) : { title: '', description: '' }
 })
 
 const hoveredTranslationActive = computed(() => {
@@ -134,18 +138,62 @@ const hoveredTranslatable = computed(() => {
 })
 
 function hoverBundleRow(mod: StagedMod) {
+  const changed = bundlePicker.value?.hovered?.id !== mod.id
   if (bundlePicker.value) {
     bundlePicker.value.hovered = mod
   }
+
   translateError.value = ''
-  if (translation.value?.modId !== mod.id) {
+  if (changed) {
     translation.value = null
+    void loadCachedTranslation(mod)
+  }
+}
+
+/** 缓存命中时默认显示译文；只查本地缓存，不触发网络。 */
+async function loadCachedTranslation(mod: StagedMod) {
+  const gameKey = props.gameKey
+  if (!gameKey) return
+
+  const source = sourceTextFor(mod)
+  if (!source.title && !source.description) return
+
+  const seq = ++translationLookupSeq
+  try {
+    const cached = await rpc.call<{
+      title?: string | null
+      description?: string | null
+    }>('text.cachedTranslation', { gameKey, modId: mod.id })
+
+    if (seq !== translationLookupSeq ||
+        bundlePicker.value?.hovered?.id !== mod.id ||
+        translation.value !== null) {
+      return
+    }
+
+    // 缺任一非空字段就不算完整译文，保持原文并让用户点「翻译」补齐。
+    const titleReady = !source.title || !!cached.title
+    const descriptionReady = !source.description || !!cached.description
+    if (!titleReady || !descriptionReady || (!cached.title && !cached.description)) {
+      return
+    }
+
+    translation.value = {
+      modId: mod.id,
+      title: cached.title || source.title,
+      description: cached.description || source.description,
+      showOriginal: false,
+      awaitingConfirm: false,
+    }
+  } catch {
+    // 缓存查询失败按未翻译处理，不阻塞原文显示和手动翻译。
   }
 }
 
 function startTranslation() {
   const mod = bundlePicker.value?.hovered
   if (!mod || translating.value) return
+  translationLookupSeq++
   translateError.value = ''
   if (translateNoticeAccepted.value) {
     void runTranslation()
@@ -174,10 +222,20 @@ async function runTranslation() {
   try {
     const [title, description] = await Promise.all([
       source.title
-        ? rpc.call<{ text: string }>('text.translate', { text: source.title })
+        ? rpc.call<{ text: string }>('text.translate', {
+            gameKey: props.gameKey,
+            modId: mod.id,
+            field: 'title',
+            text: source.title,
+          })
         : Promise.resolve({ text: '' }),
       source.description
-        ? rpc.call<{ text: string }>('text.translate', { text: source.description })
+        ? rpc.call<{ text: string }>('text.translate', {
+            gameKey: props.gameKey,
+            modId: mod.id,
+            field: 'description',
+            text: source.description,
+          })
         : Promise.resolve({ text: '' }),
     ])
     // 请求期间可能已悬停到别的选项，结果只回填给发起时的 mod。
@@ -738,9 +796,11 @@ async function setManyEnabled(members: StagedMod[], selectedIds: string[], label
 
 function openBundlePicker(mod: StagedMod) {
   const members = bundleMembers(mod)
+  const hovered = members.find((member) => !member.isDummy) ?? members[0] ?? null
   bundleFilter.value = ''
   translation.value = null
   translateError.value = ''
+  translationLookupSeq++
   bundlePicker.value = {
     bundleName: mod.bundleName ?? mod.name,
     members,
@@ -748,8 +808,12 @@ function openBundlePicker(mod: StagedMod) {
       .filter((member) => member.enabled && !member.isDummy)
       .map((member) => member.id),
     previews: {},
-    hovered: members.find((member) => !member.isDummy) ?? members[0] ?? null,
+    hovered,
     expanded: {},
+  }
+
+  if (hovered) {
+    void loadCachedTranslation(hovered)
   }
 
   for (const member of members) {

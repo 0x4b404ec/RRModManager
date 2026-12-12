@@ -419,6 +419,53 @@ public class RrmRpcServiceTests
     }
 
     [Fact]
+    public void CachedTranslationLookupAndModDeleteCleanup()
+    {
+        using var env = new TestEnv();
+        var mod = env.ImportMod("Hello", ("natives/a.txt", "a"));
+        var dispatcher = Create(env);
+
+        var cacheDir = Path.Combine(env.DataRoot, "cache");
+        Directory.CreateDirectory(cacheDir);
+        var cachePath = Path.Combine(cacheDir, "translations.json");
+        var key = $"test/{mod.Id}";
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes("Hello"))).ToLowerInvariant();
+        File.WriteAllText(cachePath, JsonSerializer.Serialize(new
+        {
+            version = 2,
+            entries = new Dictionary<string, object>
+            {
+                [key] = new
+                {
+                    title = new { sourceHash = hash, text = "你好", target = "zh-CN" },
+                },
+            },
+        }));
+
+        using (var cached = Call(
+            dispatcher,
+            "text.cachedTranslation",
+            $$"""{"gameKey":"test","modId":"{{mod.Id}}"}"""))
+        {
+            var result = cached.RootElement.GetProperty("result");
+            Assert.Equal("你好", result.GetProperty("title").GetString());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("description").ValueKind);
+        }
+
+        using (var deleted = Call(
+            dispatcher,
+            "mods.delete",
+            $$"""{"gameKey":"test","modId":"{{mod.Id}}"}"""))
+        {
+            Assert.Equal(mod.Id, deleted.RootElement.GetProperty("result").GetProperty("modId").GetString());
+        }
+
+        using var after = JsonDocument.Parse(File.ReadAllText(cachePath));
+        Assert.False(after.RootElement.GetProperty("entries").TryGetProperty(key, out _));
+    }
+
+    [Fact]
     public void NexusKeyStatusAndClearWorkWithoutNetwork()
     {
         using var env = new TestEnv();

@@ -8,7 +8,7 @@ namespace RRModManager.Core.Translation;
 
 /// <summary>
 /// 免费的 MyMemory 翻译：无 API key，单次最多 500 字符，
-/// 长文本按段落/单词分块翻译；结果按“源文+目标语言”哈希缓存到 data/cache/translations.json。
+/// 长文本按段落/单词分块翻译；结果按游戏 + mod + 字段缓存到 data/cache/translations.json。
 /// </summary>
 public sealed class TranslationService(HttpClient http, string dataRoot)
 {
@@ -16,9 +16,10 @@ public sealed class TranslationService(HttpClient http, string dataRoot)
     private const string SourceLanguage = "en";
     private const int MaxChunkChars = 450;
     private const int MaxTextChars = 6000;
+    private const int CacheVersion = 2;
     private readonly string cachePath = Path.Combine(dataRoot, "cache", "translations.json");
     private readonly object gate = new();
-    private Dictionary<string, string>? cache;
+    private Dictionary<string, ModTranslationCache>? cache;
 
     public static bool IsMostlyChinese(string text)
     {
@@ -41,6 +42,7 @@ public sealed class TranslationService(HttpClient http, string dataRoot)
         return letters > 0 && cjk * 2 >= letters;
     }
 
+    /// <summary>纯翻译，不读写缓存；空文本、中文文本不请求网络。</summary>
     public async Task<string> TranslateAsync(
         string text,
         string target = "zh-CN",
@@ -52,7 +54,7 @@ public sealed class TranslationService(HttpClient http, string dataRoot)
             return string.Empty;
         }
 
-        target = string.IsNullOrWhiteSpace(target) ? "zh-CN" : target.Trim();
+        target = NormalizeTarget(target);
         if (IsMostlyChinese(text))
         {
             return text;
@@ -63,23 +65,149 @@ public sealed class TranslationService(HttpClient http, string dataRoot)
             throw new RrmException($"文本过长（{text.Length} 字符），最多翻译 {MaxTextChars} 字符");
         }
 
-        var key = CacheKey(text, target);
-        lock (gate)
+        return await TranslateBlocksAsync(text, target, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>返回同一游戏、mod、字段、源文和目标语言的缓存译文；不匹配视为未翻译。</summary>
+    public string? GetCached(
+        string gameKey,
+        string modId,
+        string field,
+        string source,
+        string target = "zh-CN")
+    {
+        source = source.Trim();
+        if (source.Length == 0)
         {
-            if (EnsureCacheLocked().TryGetValue(key, out var cached))
-            {
-                return cached;
-            }
+            return null;
         }
 
-        var translated = await TranslateBlocksAsync(text, target, cancellationToken).ConfigureAwait(false);
+        target = NormalizeTarget(target);
         lock (gate)
         {
-            EnsureCacheLocked()[key] = translated;
+            if (!EnsureCacheLocked().TryGetValue(CacheEntryKey(gameKey, modId), out var mod))
+            {
+                return null;
+            }
+
+            var entry = field switch
+            {
+                "title" => mod.Title,
+                "description" => mod.Description,
+                _ => null,
+            };
+            if (entry is null ||
+                !string.Equals(entry.Target, target, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(entry.SourceHash, HashSource(source), StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            return entry.Text.Length > 0 ? entry.Text : null;
+        }
+    }
+
+    /// <summary>
+    /// 翻译并写入 mod 字段缓存。缓存命中时不发请求；删除 mod 时用
+    /// <see cref="RemoveMod"/> 精确清理该 mod 的译文。
+    /// </summary>
+    public async Task<string> TranslateAndCacheAsync(
+        string gameKey,
+        string modId,
+        string field,
+        string text,
+        string target = "zh-CN",
+        CancellationToken cancellationToken = default)
+    {
+        if (field is not ("title" or "description"))
+        {
+            throw new RrmException($"未知翻译字段: {field}");
+        }
+
+        text = text.Trim();
+        if (text.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        target = NormalizeTarget(target);
+        if (IsMostlyChinese(text))
+        {
+            return text;
+        }
+
+        var cached = GetCached(gameKey, modId, field, text, target);
+        if (cached is not null)
+        {
+            return cached;
+        }
+
+        var translated = await TranslateAsync(text, target, cancellationToken).ConfigureAwait(false);
+        if (IsMostlyChinese(text) || translated.Length == 0)
+        {
+            return translated;
+        }
+
+        lock (gate)
+        {
+            var entries = EnsureCacheLocked();
+            var key = CacheEntryKey(gameKey, modId);
+            if (!entries.TryGetValue(key, out var mod))
+            {
+                mod = new ModTranslationCache();
+                entries[key] = mod;
+            }
+
+            var entry = new CachedTranslation
+            {
+                SourceHash = HashSource(text),
+                Text = translated,
+                Target = target,
+            };
+            if (field == "title")
+            {
+                mod.Title = entry;
+            }
+            else
+            {
+                mod.Description = entry;
+            }
+
             SaveCacheLocked();
         }
 
         return translated;
+    }
+
+    /// <summary>删除一个 mod 的译文；游戏和 mod 键不区分大小写。</summary>
+    public void RemoveMod(string gameKey, string modId)
+    {
+        lock (gate)
+        {
+            if (EnsureCacheLocked().Remove(CacheEntryKey(gameKey, modId)))
+            {
+                SaveCacheLocked();
+            }
+        }
+    }
+
+    /// <summary>批量删除（合集卸载）；只写一次缓存文件。</summary>
+    public void RemoveMods(string gameKey, IEnumerable<string> modIds)
+    {
+        lock (gate)
+        {
+            var entries = EnsureCacheLocked();
+            var removed = false;
+            foreach (var modId in modIds)
+            {
+                removed |= entries.Remove(CacheEntryKey(gameKey, modId));
+            }
+
+            if (removed)
+            {
+                SaveCacheLocked();
+            }
+        }
     }
 
     private async Task<string> TranslateBlocksAsync(
@@ -205,31 +333,56 @@ public sealed class TranslationService(HttpClient http, string dataRoot)
         return chunks;
     }
 
-    private static string CacheKey(string text, string target)
-    {
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{SourceLanguage}\n{target}\n{text}"));
-        return Convert.ToHexString(hash).ToLowerInvariant();
-    }
+    private static string NormalizeTarget(string target) =>
+        string.IsNullOrWhiteSpace(target) ? "zh-CN" : target.Trim();
 
-    private Dictionary<string, string> EnsureCacheLocked()
+    private static string CacheEntryKey(string gameKey, string modId) => $"{gameKey}/{modId}";
+
+    private static string HashSource(string text) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+
+    private Dictionary<string, ModTranslationCache> EnsureCacheLocked()
     {
         if (cache is not null)
         {
             return cache;
         }
 
+        cache = new Dictionary<string, ModTranslationCache>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            cache = JsonIo.ReadFile<Dictionary<string, string>>(cachePath)
-                    ?? new Dictionary<string, string>(StringComparer.Ordinal);
+            var file = JsonIo.ReadFile<TranslationCacheFile>(cachePath);
+            if (file is { Version: CacheVersion, Entries: not null })
+            {
+                cache = new Dictionary<string, ModTranslationCache>(
+                    file.Entries,
+                    StringComparer.OrdinalIgnoreCase);
+            }
+            else if (file is not null)
+            {
+                // 旧版扁平缓存无法按 mod 清理，直接删掉，下次翻译写新结构。
+                TryDeleteCacheFile();
+            }
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            // 缓存坏了不影响翻译，重新建一份即可。
-            cache = new Dictionary<string, string>(StringComparer.Ordinal);
+            // 损坏的缓存不影响翻译，删掉重建。
+            TryDeleteCacheFile();
         }
 
         return cache;
+    }
+
+    private void TryDeleteCacheFile()
+    {
+        try
+        {
+            Fs.DeleteFile(cachePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 删不掉也不影响本次读取；下次写入会覆盖成新格式。
+        }
     }
 
     private void SaveCacheLocked()
@@ -237,11 +390,38 @@ public sealed class TranslationService(HttpClient http, string dataRoot)
         try
         {
             Fs.EnsureDirectory(Path.GetDirectoryName(cachePath)!);
-            JsonIo.WriteFile(cachePath, cache);
+            JsonIo.WriteFile(cachePath, new TranslationCacheFile
+            {
+                Version = CacheVersion,
+                Entries = cache!,
+            });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // 缓存写失败只影响下次复用，不影响本次翻译结果。
         }
     }
+}
+
+internal sealed class TranslationCacheFile
+{
+    public int Version { get; set; }
+
+    public Dictionary<string, ModTranslationCache> Entries { get; set; } = [];
+}
+
+internal sealed class ModTranslationCache
+{
+    public CachedTranslation? Title { get; set; }
+
+    public CachedTranslation? Description { get; set; }
+}
+
+internal sealed class CachedTranslation
+{
+    public string SourceHash { get; set; } = string.Empty;
+
+    public string Text { get; set; } = string.Empty;
+
+    public string Target { get; set; } = "zh-CN";
 }

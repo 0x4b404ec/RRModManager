@@ -68,12 +68,50 @@ public sealed class RrmRpcService
             }),
         });
 
-        // 标题/描述翻译：只发文本，不带 mod 元数据；结果由 Core 按源文哈希缓存。
+        // 标题/描述翻译：带 gameKey/modId/field 时按 mod 字段缓存，删除 mod 时可精确清理。
         dispatcher.On("text.translate", parameters =>
         {
             var text = RpcParams.RequireString(parameters, "text");
             var target = RpcParams.GetString(parameters, "target") ?? "zh-CN";
-            return new { text = translation.TranslateAsync(text, target).GetAwaiter().GetResult() };
+            var gameKey = RpcParams.GetString(parameters, "gameKey");
+            var modId = RpcParams.GetString(parameters, "modId");
+            var field = RpcParams.GetString(parameters, "field");
+            if (field is not null && field is not ("title" or "description"))
+            {
+                throw new UsageException($"未知翻译字段: {field}");
+            }
+
+            if (string.IsNullOrWhiteSpace(gameKey) ||
+                string.IsNullOrWhiteSpace(modId) ||
+                field is null)
+            {
+                return new { text = translation.TranslateAsync(text, target).GetAwaiter().GetResult() };
+            }
+
+            var resolved = session.ResolveModId(gameKey, modId);
+            return new
+            {
+                text = translation.TranslateAndCacheAsync(gameKey, resolved, field, text, target)
+                    .GetAwaiter().GetResult(),
+            };
+        });
+
+        // 只读缓存，不触发网络；弹窗悬停时用它决定是否默认显示译文。
+        dispatcher.On("text.cachedTranslation", parameters =>
+        {
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
+            var modId = session.ResolveModId(gameKey, RpcParams.RequireString(parameters, "modId"));
+            var mod = session.LibraryFor(gameKey).Get(modId)
+                ?? throw new UsageException($"游戏 '{gameKey}' 的库里没有 mod '{modId}'");
+            var target = RpcParams.GetString(parameters, "target") ?? "zh-CN";
+            var title = (mod.VariantName ?? mod.Name).Trim();
+            var description = (mod.Description ?? string.Empty).Trim();
+
+            return new
+            {
+                title = translation.GetCached(gameKey, modId, "title", title, target),
+                description = translation.GetCached(gameKey, modId, "description", description, target),
+            };
         });
 
         dispatcher.On("games.list", _ =>
@@ -436,8 +474,9 @@ public sealed class RrmRpcService
         dispatcher.On("mods.delete", parameters =>
         {
             var gameKey = RpcParams.RequireString(parameters, "gameKey");
-            var modId = RpcParams.RequireString(parameters, "modId");
+            var modId = session.ResolveModId(gameKey, RpcParams.RequireString(parameters, "modId"));
             session.RemoveMod(gameKey, modId);
+            translation.RemoveMod(gameKey, modId);
             return new { modId };
         });
 
@@ -454,7 +493,14 @@ public sealed class RrmRpcService
         {
             var gameKey = RpcParams.RequireString(parameters, "gameKey");
             var bundleId = RpcParams.RequireString(parameters, "bundleId");
+            // 先记下成员 id，删除后库列表里就查不到了；译文按成员逐个清。
+            var memberIds = session.LibraryFor(gameKey).List()
+                .Where(mod => mod.BundleId is { Length: > 0 } id &&
+                              id.Equals(bundleId, StringComparison.OrdinalIgnoreCase))
+                .Select(mod => mod.Id)
+                .ToList();
             session.RemoveBundle(gameKey, bundleId);
+            translation.RemoveMods(gameKey, memberIds);
             return new { bundleId };
         });
 
