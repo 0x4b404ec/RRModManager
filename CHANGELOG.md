@@ -1,5 +1,16 @@
 # 更新记录
 
+## 0.5.6-test.1
+
+> 测试版（GitHub prerelease），用于验证 Silksong / BepInEx 适配与更新重启；不会成为 `/releases/latest`。
+
+- 新增 Hollow Knight: Silksong 适配：Steam AppID `1030300`、Nexus 域名 `hollowknightsilksong`，`plugins` 部署模式把根目录 DLL、`plugins/` 和已有 `BepInEx/` 路径统一映射到 `BepInEx/plugins`，跳过说明/截图。
+- 新增 BepInEx 5 运行环境：从 GitHub 最新 5.x 安装加载器到游戏根目录，识别手动安装版本，支持更新与清理；更新/清理保留 `BepInEx/plugins`、`config`、`patchers`。
+- 设置页新增独立「BepInEx 运行环境」区块；mod 库缺少 BepInEx 时显示安装提示；README/About 定位改为 RE Engine + Unity/BepInEx。
+- 「打开资源网页」在没有 Nexus 来源时按来源压缩包/目录的原始名搜索，不再使用用户重命名后的备注名。
+- 自更新点「重启生效」现在会自动完成重启：旧实例先退出，新进程清理 `*.old` 后继续启动新版本；保留 `--root` / `--games-root`，关闭到托盘开启时也能真正退出。
+- 合集选择弹窗改为固定高度，预览图区域固定为 256px 高并使用 `object-contain` 适配；切换不同尺寸的图片不再改变窗口大小。
+
 ## 0.5.5
 
 - 设置页「前置组件」新增「清理」：删除 `dinput8.dll`、`re2_fw_config.txt`、`reframework/`、REF 日志、`reframework_revision.txt`、`openvr_api.dll` / `openxr_loader.dll`，以及 `data/prerequisites/<game>/` 下载包、state、备份和锁；mod、存档和游戏本体不动。
