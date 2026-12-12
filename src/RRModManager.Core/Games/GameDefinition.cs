@@ -169,5 +169,22 @@ public sealed class GameRegistry(string dataRoot)
     public void Save(GameDefinition definition) =>
         Serialization.JsonIo.WriteFile(DefinitionPath(definition.Key), definition);
 
+    public bool Remove(string key)
+    {
+        if (!GameDefaults.IsValidKey(key))
+        {
+            return false;
+        }
+
+        var path = DefinitionPath(key);
+        if (!Io.Fs.FileExists(path))
+        {
+            return false;
+        }
+
+        Io.Fs.DeleteFile(path);
+        return true;
+    }
+
     public bool Exists(string key) => Io.Fs.FileExists(DefinitionPath(key));
 }

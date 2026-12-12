@@ -227,6 +227,8 @@ class MockRpc implements RpcClient {
         return { presetId: params?.presetId, pinned: params?.pinned } as T
       case 'games.setRailVisible':
         return { gameKey: params?.gameKey, visible: params?.visible } as T
+      case 'games.remove':
+        return { gameKey: params?.gameKey } as T
       case 'mods.list':
         return this.mods.map((mod) => ({
           ...mod,

@@ -427,67 +427,6 @@ internal sealed class MainForm : Form
         }
     }
 
-    /// <summary>
-    /// 启动时检查已注册游戏的目录。换盘/移动目录后不静默失败，而是当场让用户重选；
-    /// 选「否」只保留配置，部署时仍会以 game-directory-missing 阻塞。
-    /// </summary>
-    private void PromptMissingGameDirectories(RrmSession session)
-    {
-        foreach (var game in session.Games.List())
-        {
-            if (Directory.Exists(game.GameDirectory))
-            {
-                continue;
-            }
-
-            var choice = MessageBox.Show(
-                this,
-                $"游戏「{game.DisplayName}」的目录不存在：{Environment.NewLine}" +
-                $"{game.GameDirectory}{Environment.NewLine}{Environment.NewLine}" +
-                "是否现在重新选择游戏目录？" + Environment.NewLine +
-                "选择「否」会保留配置，但该游戏暂时无法部署。",
-                "游戏目录缺失",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning);
-
-            if (choice == DialogResult.Yes)
-            {
-                PromptForGameDirectory(session, game);
-            }
-        }
-    }
-
-    private bool PromptForGameDirectory(RrmSession session, GameDefinition game)
-    {
-        using var dialog = new FolderBrowserDialog
-        {
-            Description = $"选择「{game.DisplayName}」的游戏目录",
-            UseDescriptionForTitle = true,
-            ShowNewFolderButton = false,
-        };
-
-        if (Directory.Exists(game.GameDirectory))
-        {
-            dialog.SelectedPath = game.GameDirectory;
-        }
-
-        if (dialog.ShowDialog(this) != DialogResult.OK)
-        {
-            return false;
-        }
-
-        try
-        {
-            session.SetGameDirectory(game.Key, dialog.SelectedPath);
-            return true;
-        }
-        catch (Exception ex) when (ex is RrmException or IOException or ArgumentException)
-        {
-            MessageBox.Show(this, ex.Message, "无法使用该目录", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return false;
-        }
-    }
-
     private void NotifyPage(string eventName, object detail)
     {
         if (IsDisposed || webView.CoreWebView2 is null)
@@ -1369,7 +1308,6 @@ internal sealed class MainForm : Form
                 period: TimeSpan.FromSeconds(3));
             SetupTray();
             FluffyScanner.CleanTemp(session.DataRoot);
-            PromptMissingGameDirectories(session);
             Log($"stage session {startupClock.ElapsedMilliseconds}ms");
 
             // 旧版本卸载后可能留下空目录；启动时按受管路径清理一次（只删空目录）。

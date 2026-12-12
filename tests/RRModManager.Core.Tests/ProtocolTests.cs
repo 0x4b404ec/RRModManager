@@ -419,6 +419,35 @@ public class RrmRpcServiceTests
     }
 
     [Fact]
+    public void RemoveGameClearsStateButKeepsModLibrary()
+    {
+        using var env = new TestEnv();
+        var mod = env.ImportMod("Mod", ("natives/a.txt", "a"));
+        env.Session.Selections.Enable("test", mod.Id);
+        var settings = env.Session.UiSettings.Get();
+        settings.HiddenRailGames.Add("test");
+        env.Session.UiSettings.Save(settings);
+
+        var stateDirectory = Path.Combine(env.DataRoot, "state", "test");
+        Assert.True(Directory.Exists(stateDirectory));
+
+        using (var removed = Call(Create(env), "games.remove", """{"gameKey":"test"}"""))
+        {
+            Assert.Equal("test", removed.RootElement.GetProperty("result").GetProperty("gameKey").GetString());
+        }
+
+        using (var games = Call(Create(env), "games.list"))
+        {
+            Assert.Empty(games.RootElement.GetProperty("result").EnumerateArray());
+        }
+
+        Assert.False(Directory.Exists(stateDirectory));
+        Assert.Null(new Core.Application.RrmSession(env.DataRoot).Games.Get("test"));
+        Assert.DoesNotContain("test", new Core.Application.RrmSession(env.DataRoot).UiSettings.Get().HiddenRailGames);
+        Assert.NotNull(env.Library.Get(mod.Id));
+    }
+
+    [Fact]
     public void CachedTranslationLookupAndModDeleteCleanup()
     {
         using var env = new TestEnv();

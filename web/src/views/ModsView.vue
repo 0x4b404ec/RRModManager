@@ -21,6 +21,7 @@ import { runJob, type JobProgress } from '../jobs'
 import { formatBytes as formatSize } from '../format'
 import type { FluffyCandidate, ModUpdateInfo, StagedMod } from '../types'
 import Progress from '../components/ui/Progress.vue'
+import ConfirmDialog from '../components/ui/ConfirmDialog.vue'
 
 const props = defineProps<{
   gameKey: string | null
@@ -1773,28 +1774,15 @@ const progressFraction = computed(() => {
       </div>
     </div>
 
-    <div
+    <ConfirmDialog
       v-if="confirmDialog"
-      class="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-6"
-      @click.self="confirmDialog = null"
-    >
-      <div class="w-full max-w-sm rounded-xl border border-border bg-card p-5 shadow-2xl">
-        <h2 class="text-sm font-semibold">{{ confirmDialog.title }}</h2>
-        <p class="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
-          {{ confirmDialog.message }}
-        </p>
-        <div class="mt-5 flex justify-end gap-2">
-          <button class="toolbar-button" @click="confirmDialog = null">取消</button>
-          <button
-            class="toolbar-button"
-            :class="confirmDialog.danger ? 'danger' : 'primary'"
-            @click="runConfirmed"
-          >
-            {{ confirmDialog.confirmLabel }}
-          </button>
-        </div>
-      </div>
-    </div>
+      :title="confirmDialog.title"
+      :message="confirmDialog.message"
+      :confirm-label="confirmDialog.confirmLabel"
+      :danger="confirmDialog.danger"
+      @cancel="confirmDialog = null"
+      @confirm="runConfirmed"
+    />
 
   </section>
 </template>

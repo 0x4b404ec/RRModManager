@@ -2,11 +2,13 @@
 import { rpc } from '../rpc'
 import type { GameDefinition } from '../types'
 import { ref, onMounted } from 'vue'
+import ConfirmDialog from '../components/ui/ConfirmDialog.vue'
 
 const games = ref<GameDefinition[]>([])
 const error = ref<string | null>(null)
 const steamBusy = ref<string | null>(null)
 const steamNote = ref<string | null>(null)
+const removeTarget = ref<GameDefinition | null>(null)
 
 async function load() {
   games.value = await rpc.call<GameDefinition[]>('games.list')
@@ -35,6 +37,30 @@ async function chooseDirectory(game: GameDefinition) {
 
   try {
     await rpc.call('games.setDirectory', { gameKey: game.key, directory })
+    await load()
+    window.dispatchEvent(new CustomEvent('rrm:changed'))
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
+function removeMessage(game: GameDefinition) {
+  return [
+    `将注销「${game.displayName}」并从游戏列表移除。`,
+    '',
+    '启用集合、manifest 和事务日志会清空；本地 mod 库、预览和译文缓存保留。',
+    '游戏目录缺失，已部署文件不会由本工具清理；重新添加同一游戏后可继续使用 mod 库，但需要重新启用。',
+  ].join('\n')
+}
+
+/** 目录缺失时允许注销游戏；状态清空但不动 mod 库。 */
+async function confirmRemoveGame() {
+  const game = removeTarget.value
+  removeTarget.value = null
+  if (!game) return
+
+  try {
+    await rpc.call('games.remove', { gameKey: game.key })
     await load()
     window.dispatchEvent(new CustomEvent('rrm:changed'))
   } catch (caught) {
@@ -98,9 +124,14 @@ async function detectSteam(game: GameDefinition) {
           class="mt-2 flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
         >
           <span class="truncate">这个目录不存在（可能换盘或移动了）</span>
-          <button class="ml-auto shrink-0 rounded border border-destructive/50 px-2 py-0.5 hover:bg-destructive/10" @click="chooseDirectory(game)">
-            重新选择目录
-          </button>
+          <div class="ml-auto flex shrink-0 gap-1.5">
+            <button class="rounded border border-destructive/50 px-2 py-0.5 hover:bg-destructive/10" @click="chooseDirectory(game)">
+              重新选择目录
+            </button>
+            <button class="rounded border border-destructive/50 px-2 py-0.5 text-destructive hover:bg-destructive/20" @click="removeTarget = game">
+              删除游戏
+            </button>
+          </div>
         </div>
         <div class="mt-3 flex flex-wrap gap-1.5">
           <span
@@ -135,5 +166,15 @@ async function detectSteam(game: GameDefinition) {
         <p v-if="steamNote" class="mt-1 text-[11px] text-muted-foreground">{{ steamNote }}</p>
       </article>
     </div>
+
+    <ConfirmDialog
+      v-if="removeTarget"
+      title="删除游戏"
+      :message="removeMessage(removeTarget)"
+      confirm-label="删除游戏"
+      danger
+      @cancel="removeTarget = null"
+      @confirm="confirmRemoveGame"
+    />
   </section>
 </template>

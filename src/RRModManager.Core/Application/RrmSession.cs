@@ -324,6 +324,28 @@ public sealed class RrmSession
         return members;
     }
 
+    /// <summary>
+    /// 注销游戏：删除启用集合、manifest、journal 和事务目录，保留 mod 库、预览与译文缓存。
+    /// 目录缺失时无法 purge，已部署文件需由用户自行处理。
+    /// </summary>
+    public void RemoveGame(string gameKey)
+    {
+        var game = Games.GetRequired(gameKey);
+
+        // state 目录同时存放 selection / manifest / journal / tx，整体删除避免残留半套状态。
+        Fs.DeleteDirectory(Path.Combine(DataRoot, "state", game.Key));
+
+        // 左栏隐藏是随游戏存在的界面偏好，重新添加时应恢复可见。
+        var settings = UiSettings.Get();
+        if (settings.HiddenRailGames.RemoveAll(key =>
+                key.Equals(game.Key, StringComparison.OrdinalIgnoreCase)) > 0)
+        {
+            UiSettings.Save(settings);
+        }
+
+        Games.Remove(game.Key);
+    }
+
     /// <summary>删除整个 Fluffy 合集；任一变体仍被游戏启用时拒绝。</summary>
     public void RemoveBundle(string gameKey, string bundleId)
     {

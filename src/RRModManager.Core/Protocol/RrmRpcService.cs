@@ -249,6 +249,13 @@ public sealed class RrmRpcService
             RpcParams.RequireString(parameters, "gameKey"),
             RpcParams.RequireString(parameters, "directory")));
 
+        dispatcher.On("games.remove", parameters =>
+        {
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
+            session.RemoveGame(gameKey);
+            return new { gameKey };
+        });
+
         dispatcher.On("fluffy.scan", parameters =>
         {
             var candidates = session.ScanFluffy(RpcParams.RequireString(parameters, "path"));

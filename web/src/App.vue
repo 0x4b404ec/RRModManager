@@ -9,6 +9,7 @@ import ModsView from './views/ModsView.vue'
 import StatusView from './views/StatusView.vue'
 import SettingsView from './views/SettingsView.vue'
 import DownloadsView from './views/DownloadsView.vue'
+import ConfirmDialog from './components/ui/ConfirmDialog.vue'
 import { rpc, windowApi } from './rpc'
 import type { AppInfo, DownloadItem, GameDefinition, PresetInfo, ThemeMode } from './types'
 
@@ -22,6 +23,11 @@ const activeDownloads = computed(
   () => downloads.value.filter((item) => item.status === 'running' || item.status === 'queued').length,
 )
 const currentGame = computed(() => games.value.find((game) => game.key === context.value) ?? null)
+const missingGame = computed(() => games.value.find((game) => game.directoryMissing) ?? null)
+const missingPromptOpen = ref(false)
+const missingPromptChecked = ref(false)
+const missingError = ref<string | null>(null)
+const removeGameTarget = ref<GameDefinition | null>(null)
 
 const downloadPercent = computed(() => {
   const running = downloads.value.find(
@@ -114,6 +120,11 @@ onMounted(async () => {
     info.value = appInfo
     games.value = gameList
     presets.value = presetList
+    // 启动时只自动提示一次；「稍后」后用户仍可在游戏页处理。
+    if (!missingPromptChecked.value) {
+      missingPromptChecked.value = true
+      missingPromptOpen.value = gameList.some((game) => game.directoryMissing)
+    }
     applyTheme(uiSettings.theme ?? 'system')
     railOrder.value = uiSettings.railOrder ?? []
     pruneRailOrder()
@@ -160,7 +171,71 @@ async function reloadGames() {
   ])
   games.value = gameList
   presets.value = presetList
+  if (missingPromptOpen.value && !gameList.some((game) => game.directoryMissing)) {
+    missingPromptOpen.value = false
+  }
   await loadIcons()
+}
+
+function missingGameMessage(game: GameDefinition) {
+  return [
+    `「${game.displayName}」的游戏目录不存在：`,
+    game.gameDirectory,
+    '',
+    '可以重新选择目录，或注销这个游戏。删除只清空启用集合和部署记录，本地 mod 库、预览和译文缓存保留。',
+  ].join('\n')
+}
+
+function removeGameMessage(game: GameDefinition) {
+  return [
+    `将注销「${game.displayName}」并从游戏列表移除。`,
+    '',
+    '启用集合、manifest 和事务日志会清空；本地 mod 库、预览和译文缓存保留。',
+    '游戏目录缺失，已部署文件不会由本工具清理；重新添加同一游戏后需要重新启用 mod。',
+  ].join('\n')
+}
+
+async function relocateMissingGame() {
+  const game = missingGame.value
+  if (!game) return
+  missingError.value = null
+  try {
+    const directory = await rpc.call<string | null>('file.pickFolder')
+    if (!directory) return
+    await rpc.call('games.setDirectory', { gameKey: game.key, directory })
+    await reloadGames().then(pruneRailOrder)
+    if (!missingGame.value) {
+      missingPromptOpen.value = false
+    }
+  } catch (caught) {
+    missingError.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
+function askRemoveMissingGame() {
+  missingError.value = null
+  removeGameTarget.value = missingGame.value
+}
+
+async function confirmRemoveMissingGame() {
+  const game = removeGameTarget.value
+  removeGameTarget.value = null
+  if (!game) return
+  missingError.value = null
+  try {
+    await rpc.call('games.remove', { gameKey: game.key })
+    await reloadGames().then(pruneRailOrder)
+    if (!missingGame.value) {
+      missingPromptOpen.value = false
+    }
+  } catch (caught) {
+    missingError.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
+function dismissMissingPrompt() {
+  missingPromptOpen.value = false
+  missingError.value = null
 }
 
 async function loadIcons() {
@@ -328,5 +403,30 @@ function onDragStrip(event: MouseEvent) {
         </div>
       </main>
     </div>
+
+    <ConfirmDialog
+      v-if="missingPromptOpen && missingGame && !removeGameTarget"
+      title="游戏目录缺失"
+      :message="missingGameMessage(missingGame)"
+      confirm-label="重新选择目录"
+      cancel-label="稍后"
+      secondary-label="删除游戏"
+      secondary-danger
+      :error="missingError"
+      @confirm="relocateMissingGame"
+      @secondary="askRemoveMissingGame"
+      @cancel="dismissMissingPrompt"
+    />
+
+    <ConfirmDialog
+      v-if="removeGameTarget"
+      title="删除游戏"
+      :message="removeGameMessage(removeGameTarget)"
+      confirm-label="删除游戏"
+      danger
+      :error="missingError"
+      @cancel="removeGameTarget = null"
+      @confirm="confirmRemoveMissingGame"
+    />
   </div>
 </template>
