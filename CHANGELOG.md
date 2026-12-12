@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.5.6-test.10
+
+> 测试版（GitHub prerelease），概览页标题文案调整；不会成为 `/releases/latest`。
+
+- 概览页欢迎区标题由「你的 mod 控制台」改为「控制台」，保留品牌小字和动态摘要。
+
 ## 0.5.6-test.9
 
 > 测试版（GitHub prerelease），验证概览页新布局；不会成为 `/releases/latest`。

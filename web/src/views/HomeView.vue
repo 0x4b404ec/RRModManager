@@ -156,7 +156,7 @@ onMounted(async () => {
             />
             <div class="min-w-0 flex-1">
               <p class="text-[11px] font-medium tracking-[0.24em] text-primary">RRMODMANAGER</p>
-              <h1 class="mt-1 text-2xl font-semibold tracking-tight">你的 mod 控制台</h1>
+              <h1 class="mt-1 text-2xl font-semibold tracking-tight">控制台</h1>
               <p class="mt-1.5 max-w-xl text-sm leading-relaxed text-muted-foreground">
                 {{ heroSummary }}
               </p>
