@@ -71,6 +71,139 @@ const bundlePicker = ref<{
   expanded: Record<string, boolean>
 } | null>(null)
 
+/**
+ * 选项标题/描述的译文。只在悬停同一 mod 时显示；
+ * 首次翻译先确认联网，结果由 Core 按源文缓存，不是每次点击都请求。
+ */
+const translation = ref<{
+  modId: string
+  title: string
+  description: string
+  showOriginal: boolean
+  awaitingConfirm: boolean
+} | null>(null)
+const translating = ref(false)
+const translateError = ref('')
+const translateNoticeAccepted = ref(false)
+
+/** 与 Core 的 TranslationService.IsMostlyChinese 同一判定：主要是中文就不显示翻译按钮。 */
+function isMostlyChinese(text: string): boolean {
+  let letters = 0
+  let cjk = 0
+  for (const character of text) {
+    if (!/\p{L}/u.test(character)) continue
+    letters++
+    if (character >= '\u4e00' && character <= '\u9fff') cjk++
+  }
+  return letters > 0 && cjk * 2 >= letters
+}
+
+const hoveredSourceText = computed(() => {
+  const mod = bundlePicker.value?.hovered
+  if (!mod) return { title: '', description: '' }
+  return {
+    title: (mod.variantName ?? mod.name ?? '').trim(),
+    description: (mod.description ?? '').trim(),
+  }
+})
+
+const hoveredTranslationActive = computed(() => {
+  const mod = bundlePicker.value?.hovered
+  return !!mod && translation.value?.modId === mod.id
+})
+
+const hoveredTitle = computed(() => {
+  const mod = bundlePicker.value?.hovered
+  if (!mod) return ''
+  if (hoveredTranslationActive.value && !translation.value?.showOriginal) {
+    return translation.value?.title ?? ''
+  }
+  return hoveredSourceText.value.title
+})
+
+const hoveredDescription = computed(() => {
+  if (hoveredTranslationActive.value && !translation.value?.showOriginal) {
+    return translation.value?.description || '没有说明'
+  }
+  return hoveredSourceText.value.description || '没有说明'
+})
+
+const hoveredTranslatable = computed(() => {
+  const text = `${hoveredSourceText.value.title}\n${hoveredSourceText.value.description}`.trim()
+  return text.length > 0 && !isMostlyChinese(text)
+})
+
+function hoverBundleRow(mod: StagedMod) {
+  if (bundlePicker.value) {
+    bundlePicker.value.hovered = mod
+  }
+  translateError.value = ''
+  if (translation.value?.modId !== mod.id) {
+    translation.value = null
+  }
+}
+
+function startTranslation() {
+  const mod = bundlePicker.value?.hovered
+  if (!mod || translating.value) return
+  translateError.value = ''
+  if (translateNoticeAccepted.value) {
+    void runTranslation()
+    return
+  }
+  translation.value = {
+    modId: mod.id,
+    title: hoveredSourceText.value.title,
+    description: hoveredSourceText.value.description,
+    showOriginal: false,
+    awaitingConfirm: true,
+  }
+}
+
+async function confirmTranslation() {
+  translateNoticeAccepted.value = true
+  await runTranslation()
+}
+
+async function runTranslation() {
+  const mod = bundlePicker.value?.hovered
+  if (!mod || translating.value) return
+  const source = hoveredSourceText.value
+  translating.value = true
+  translateError.value = ''
+  try {
+    const [title, description] = await Promise.all([
+      source.title
+        ? rpc.call<{ text: string }>('text.translate', { text: source.title })
+        : Promise.resolve({ text: '' }),
+      source.description
+        ? rpc.call<{ text: string }>('text.translate', { text: source.description })
+        : Promise.resolve({ text: '' }),
+    ])
+    // 请求期间可能已悬停到别的选项，结果只回填给发起时的 mod。
+    if (bundlePicker.value?.hovered?.id !== mod.id) return
+    translation.value = {
+      modId: mod.id,
+      title: title.text || source.title,
+      description: description.text || source.description,
+      showOriginal: false,
+      awaitingConfirm: false,
+    }
+  } catch (caught) {
+    if (bundlePicker.value?.hovered?.id !== mod.id) return
+    translation.value = null
+    translateError.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    translating.value = false
+  }
+}
+
+function toggleTranslationOriginal() {
+  if (translation.value) {
+    translation.value.showOriginal = !translation.value.showOriginal
+  }
+}
+
 interface PickerNode {
   mod: StagedMod
   children: PickerNode[]
@@ -606,6 +739,8 @@ async function setManyEnabled(members: StagedMod[], selectedIds: string[], label
 function openBundlePicker(mod: StagedMod) {
   const members = bundleMembers(mod)
   bundleFilter.value = ''
+  translation.value = null
+  translateError.value = ''
   bundlePicker.value = {
     bundleName: mod.bundleName ?? mod.name,
     members,
@@ -1432,7 +1567,7 @@ const progressFraction = computed(() => {
               :class="bundlePicker.hovered?.id === row.mod.id ? 'bg-accent' : 'hover:bg-accent/50'"
               :style="{ paddingLeft: `${8 + row.depth * 20}px` }"
               tabindex="0"
-              @mouseenter="bundlePicker.hovered = row.mod"
+              @mouseenter="hoverBundleRow(row.mod)"
               @click="clickRow(row)"
               @keydown.space.prevent.stop="clickRow(row)"
             >
@@ -1506,14 +1641,49 @@ const progressFraction = computed(() => {
                 <span v-else class="text-xs text-muted-foreground">没有预览图</span>
               </div>
 
-              <div class="text-sm font-semibold">{{ bundlePicker.hovered.variantName ?? bundlePicker.hovered.name }}</div>
+              <div class="flex items-start gap-2">
+                <div class="line-clamp-2 min-w-0 flex-1 break-words text-sm font-semibold" :title="hoveredTitle">
+                  {{ hoveredTitle }}
+                </div>
+                <button
+                  v-if="hoveredTranslatable && !hoveredTranslationActive"
+                  class="toolbar-button h-6 shrink-0 px-2 text-[11px]"
+                  :disabled="translating"
+                  @click="startTranslation"
+                >
+                  {{ translating ? '翻译中…' : '翻译' }}
+                </button>
+                <button
+                  v-else-if="hoveredTranslationActive && !translation?.awaitingConfirm"
+                  class="toolbar-button h-6 shrink-0 px-2 text-[11px]"
+                  @click="toggleTranslationOriginal"
+                >
+                  {{ translation?.showOriginal ? '译文' : '原文' }}
+                </button>
+              </div>
               <div class="mt-0.5 text-xs text-muted-foreground">
                 <span v-if="displayVersion(bundlePicker.hovered)">v{{ displayVersion(bundlePicker.hovered) }} · </span>
                 {{ bundlePicker.hovered.files.length }} 文件 · {{ formatSize(modBytes(bundlePicker.hovered)) }}
               </div>
-              <p class="mt-3 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
-                {{ bundlePicker.hovered.description || '没有说明' }}
+              <p
+                class="mt-3 line-clamp-[8] whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground"
+                :title="hoveredDescription"
+              >
+                {{ hoveredDescription }}
               </p>
+              <div
+                v-if="translation?.awaitingConfirm && translation.modId === bundlePicker.hovered.id"
+                class="mt-3 rounded-md border border-border bg-muted/30 p-2 text-[11px] text-muted-foreground"
+              >
+                <p>标题和描述会通过 MyMemory 发送到在线翻译服务，只发送这两段文本。</p>
+                <div class="mt-2 flex items-center gap-2">
+                  <button class="toolbar-button" @click="translation = null">取消</button>
+                  <button class="toolbar-button primary" :disabled="translating" @click="confirmTranslation">
+                    {{ translating ? '翻译中…' : '继续翻译' }}
+                  </button>
+                </div>
+              </div>
+              <p v-if="translateError" class="mt-2 text-[11px] text-destructive">{{ translateError }}</p>
             </template>
           </div>
         </div>

@@ -1,0 +1,132 @@
+using System.Net;
+using System.Text;
+using RRModManager.Core.Translation;
+
+namespace RRModManager.Core.Tests;
+
+public class TranslationServiceTests
+{
+    [Theory]
+    [InlineData("这是一段中文说明", true)]
+    [InlineData("这是一段中文说明，包含 English", true)]
+    [InlineData("This is an English description", false)]
+    [InlineData("", false)]
+    public void DetectsMostlyChineseText(string text, bool expected)
+    {
+        Assert.Equal(expected, TranslationService.IsMostlyChinese(text));
+    }
+
+    [Fact]
+    public async Task TranslatesEnglishTextAndCachesResult()
+    {
+        var requests = new List<Uri>();
+        var handler = new StubHandler(request =>
+        {
+            requests.Add(request.RequestUri!);
+            return Json("""{ "responseData": { "translatedText": "你好" }, "responseStatus": 200 }""");
+        });
+        using var root = new TempRoot();
+        var service = new TranslationService(new HttpClient(handler), root.Path);
+
+        var first = await service.TranslateAsync("Hello");
+        var second = await service.TranslateAsync("Hello");
+
+        Assert.Equal("你好", first);
+        Assert.Equal("你好", second);
+        Assert.Single(requests);
+        Assert.Contains("langpair=en%7Czh-CN", requests[0].Query);
+
+        // 结果落盘到 data/cache/translations.json，换实例也不重复请求。
+        Assert.True(File.Exists(System.IO.Path.Combine(root.Path, "cache", "translations.json")));
+        var handler2 = new StubHandler(_ =>
+            Json("""{ "responseData": { "translatedText": "你好" }, "responseStatus": 200 }"""));
+        var service2 = new TranslationService(new HttpClient(handler2), root.Path);
+        Assert.Equal("你好", await service2.TranslateAsync("Hello"));
+        Assert.Equal(0, handler2.Requests);
+    }
+
+    [Fact]
+    public async Task LongTextIsSplitIntoRequestsUnderProviderLimit()
+    {
+        var queries = new List<string>();
+        var handler = new StubHandler(request =>
+        {
+            var query = request.RequestUri!.Query;
+            var start = query.IndexOf("q=", StringComparison.Ordinal) + 2;
+            var end = query.IndexOf("&langpair", start, StringComparison.Ordinal);
+            queries.Add(Uri.UnescapeDataString(query[start..end]));
+            return Json("""{ "responseData": { "translatedText": "译文" }, "responseStatus": 200 }""");
+        });
+        using var root = new TempRoot();
+        var service = new TranslationService(new HttpClient(handler), root.Path);
+        var text = string.Join(' ', Enumerable.Repeat("description", 100));
+
+        var translated = await service.TranslateAsync(text);
+
+        Assert.True(queries.Count > 1);
+        Assert.All(queries, query => Assert.True(query.Length <= 500, $"chunk {query.Length} > 500"));
+        Assert.Contains("译文", translated);
+    }
+
+    [Fact]
+    public async Task ChineseTextSkipsNetwork()
+    {
+        var handler = new StubHandler(_ =>
+            Json("""{ "responseData": { "translatedText": "不应调用" }, "responseStatus": 200 }"""));
+        using var root = new TempRoot();
+        var service = new TranslationService(new HttpClient(handler), root.Path);
+
+        Assert.Equal("中文说明", await service.TranslateAsync("中文说明"));
+        Assert.Equal(0, handler.Requests);
+    }
+
+    [Fact]
+    public async Task ProviderErrorBecomesReadableException()
+    {
+        var handler = new StubHandler(_ =>
+            Json("""{ "responseData": { "translatedText": "" }, "responseStatus": 403, "responseDetails": "QUERY LENGTH LIMIT EXCEEDED" }"""));
+        using var root = new TempRoot();
+        var service = new TranslationService(new HttpClient(handler), root.Path);
+
+        var exception = await Assert.ThrowsAsync<RrmException>(() => service.TranslateAsync("Hello"));
+        Assert.Contains("QUERY LENGTH LIMIT EXCEEDED", exception.Message);
+    }
+
+    private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(body, Encoding.UTF8, "application/json"),
+    };
+
+    private sealed class TempRoot : IDisposable
+    {
+        public string Path { get; } = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(),
+            "rrm-translation-" + Guid.NewGuid().ToString("N"));
+
+        public TempRoot() => Directory.CreateDirectory(Path);
+
+        public void Dispose()
+        {
+            try
+            {
+                Directory.Delete(Path, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        public int Requests { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            Requests++;
+            return Task.FromResult(responder(request));
+        }
+    }
+}

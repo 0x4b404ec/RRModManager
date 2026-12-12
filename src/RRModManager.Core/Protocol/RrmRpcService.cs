@@ -5,6 +5,7 @@ using RRModManager.Core.Library;
 using RRModManager.Core.Nexus;
 using RRModManager.Core.Prerequisites;
 using RRModManager.Core.Protocol;
+using RRModManager.Core.Translation;
 using RRModManager.Core.Updates;
 
 namespace RRModManager.Core.Protocol;
@@ -23,6 +24,7 @@ public sealed class RrmRpcService
     private readonly AppIdentity identity;
     private readonly PrerequisiteService prerequisites;
     private readonly BepInExService bepInEx;
+    private readonly TranslationService translation;
 
     public RrmRpcService(RrmSession session, AppIdentity identity)
     {
@@ -31,6 +33,7 @@ public sealed class RrmRpcService
         var http = new HttpClient { Timeout = TimeSpan.FromSeconds(90) };
         prerequisites = new PrerequisiteService(http, session.DataRoot, identity.Version);
         bepInEx = new BepInExService(http, session.DataRoot, identity.Version);
+        translation = new TranslationService(http, session.DataRoot);
         Dispatcher = Build();
     }
 
@@ -63,6 +66,14 @@ public sealed class RrmRpcService
                 Mode = ModeName(p.Mode),
                 p.NexusDomain,
             }),
+        });
+
+        // 标题/描述翻译：只发文本，不带 mod 元数据；结果由 Core 按源文哈希缓存。
+        dispatcher.On("text.translate", parameters =>
+        {
+            var text = RpcParams.RequireString(parameters, "text");
+            var target = RpcParams.GetString(parameters, "target") ?? "zh-CN";
+            return new { text = translation.TranslateAsync(text, target).GetAwaiter().GetResult() };
         });
 
         dispatcher.On("games.list", _ => session.Games.List().Select(game =>

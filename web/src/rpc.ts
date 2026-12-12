@@ -301,6 +301,8 @@ class MockRpc implements RpcClient {
       }
       case 'mods.preview':
         return { preview: null } as T
+      case 'text.translate':
+        return { text: `[译] ${String(params?.text ?? '')}` } as T
       case 'fluffy.scan':
         return {
           candidates: [
