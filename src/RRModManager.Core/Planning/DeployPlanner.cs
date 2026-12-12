@@ -58,6 +58,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
         var usedPatchNumbers = new HashSet<int>();
         var nextPatchNumber = 1;
         var renameNoted = false;
+        var textureFixNoted = false;
         if (RenamesRootPaks)
         {
             CollectUsedPatchNumbers(usedPatchNumbers, pakTargets.Values);
@@ -108,6 +109,14 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                 }
 
                 var targetRelative = game.MapTargetPath(file.Path);
+                if (!textureFixNoted &&
+                    file.Path.EndsWith(".tex.143230113", StringComparison.OrdinalIgnoreCase) &&
+                    targetRelative.EndsWith(".tex.241101895", StringComparison.OrdinalIgnoreCase))
+                {
+                    notes.Add("SF6 旧贴图扩展 .tex.143230113 已按 Fluffy v3.057 改写为 .tex.241101895");
+                    textureFixNoted = true;
+                }
+
                 if (RenamesRootPaks && IsRootPak(file.Path))
                 {
                     var mappingKey = $"{mod.Id}|{PathNormalizer.ToKey(file.Path)}";
@@ -174,6 +183,27 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
 
                 if (desired.TryGetValue(key, out var previous))
                 {
+                    // SF6 同一 mod 同时带新旧贴图扩展时，目标路径会相同；新扩展优先，
+                    // 避免旧文件覆盖新文件，也避免被误报成"自己和自己的冲突"。
+                    if (string.Equals(previous.ModId, mod.Id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var previousIsNew = previous.SourcePath.EndsWith(
+                            ".tex.241101895", StringComparison.OrdinalIgnoreCase);
+                        var currentIsOld = file.Path.EndsWith(
+                            ".tex.143230113", StringComparison.OrdinalIgnoreCase);
+                        if (previousIsNew && currentIsOld)
+                        {
+                            continue;
+                        }
+
+                        if (!previousIsNew &&
+                            file.Path.EndsWith(".tex.241101895", StringComparison.OrdinalIgnoreCase))
+                        {
+                            desired[key] = current;
+                            continue;
+                        }
+                    }
+
                     // Fluffy 合集内部：基础文件和选项经常写同一路径，选项按启用顺序覆盖基础，
                     // 不应该当成两个独立 mod 的冲突。跨合集的同路径写入仍然阻塞。
                     if (mod.BundleId is { Length: > 0 } bundleId &&

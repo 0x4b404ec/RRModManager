@@ -66,6 +66,14 @@ public sealed class GameDefinition
     public string MapTargetPath(string relativePath)
     {
         var normalized = relativePath.Replace('\\', '/').TrimStart('/');
+
+        // SF6 当前 PAK 只认 .tex.241101895；Fluffy v3.057 也会在安装时把旧扩展改写。
+        // 只改目标路径，压缩包里的源 entry 仍按旧名读取。
+        if (IsSf6 && normalized.EndsWith(".tex.143230113", StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = normalized[..^".tex.143230113".Length] + ".tex.241101895";
+        }
+
         if (Mode != DeploymentMode.Plugins)
         {
             return normalized;
@@ -92,6 +100,10 @@ public sealed class GameDefinition
 
     public string ResolveTarget(string relativePath) =>
         Path.Combine(GameDirectory, MapTargetPath(relativePath).Replace('/', Path.DirectorySeparatorChar));
+
+    private bool IsSf6 =>
+        string.Equals(PresetId, "sf6", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(Key, "sf6", StringComparison.OrdinalIgnoreCase);
 }
 
 public static partial class GameDefaults

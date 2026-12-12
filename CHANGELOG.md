@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.5.6-test.2
+
+> 测试版（GitHub prerelease），在 test.1 基础上验证 SF6 贴图扩展修复；不会成为 `/releases/latest`。
+
+- **SF6 贴图扩展修复**：部署时把旧 `.tex.143230113` 自动改写为当前 `.tex.241101895`（Fluffy v3.057 行为）；同一 mod 同时带新旧扩展时优先使用新扩展。本地 PAK 索引确认 `.tex.241101895` 存在、`.tex.143230113` 不存在。
+- 部署计划会提示“SF6 旧贴图扩展已改写”。
+
 ## 0.5.6-test.1
 
 > 测试版（GitHub prerelease），用于验证 Silksong / BepInEx 适配与更新重启；不会成为 `/releases/latest`。

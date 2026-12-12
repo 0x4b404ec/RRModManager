@@ -162,6 +162,7 @@ RRModManager.exe --self-test-update --root <目录>
 - **松散文件加载未开启**：REFramework 已装但 `re2_fw_config.txt` 没开 `LooseFileLoader_Enabled` 时，mod 库顶部提示并提供一键开启；`natives` 类 mod 必须开启后重启游戏才生效。
 - 右键 mod 行弹出自定义菜单：打开资源网页（Nexus 页面）、重命名、打开文件夹；右键其它区域不弹菜单（宿主已关闭 WebView2 默认菜单）。
 - SF6 这类受管路径含 `*.pak` 的 `pakMods` 游戏：根目录 `.pak` 部署时改名为 `re_chunk_000.pak.patch_NNN.pak`（按启用顺序，已有 patch 文件会跳过其编号）；manifest 记录源路径，重复部署复用同一编号，卸载删除。
+- SF6 loose 文件部署时把旧 `.tex.143230113` 目标路径改写为 `.tex.241101895`（Fluffy v3.057 行为）；同一 mod 同时带新旧扩展时优先新扩展，部署计划会显示提示。
 - 计划前会自动清掉 selection 里 mod 库已不存在的 mod id（`missing-mod`），避免删过 mod 后永远卡住部署。
 - 非 `basic` 模式下，图片文件（`1.jpg`/预览图）不参与部署，旧 staging 里的图片也不会再触发 `out-of-scope`。
 - 开关即应用；「卸载」按 manifest 还原并清空该游戏的部署与启用集合。重新启用/选择选项时自动重新部署。
