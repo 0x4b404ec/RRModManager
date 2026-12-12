@@ -28,9 +28,14 @@ public sealed class UpdateChecker(HttpClient http, string repository, string api
 
     public async Task<UpdateCheckResult> CheckAsync(SemanticVersion current, CancellationToken cancellationToken = default)
     {
-        using var request = new HttpRequestMessage(
-            HttpMethod.Get,
-            $"{ApiBase}/repos/{Repository}/releases/latest");
+        // 稳定版只看 /releases/latest（GitHub 会排除 prerelease）；
+        // 测试版需要能看到后续测试版，因此拉取 release 列表并取 semver 最大者。
+        var prereleaseChannel = current.Prerelease is not null;
+        var url = prereleaseChannel
+            ? $"{ApiBase}/repos/{Repository}/releases?per_page=30"
+            : $"{ApiBase}/repos/{Repository}/releases/latest";
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
 
@@ -43,11 +48,24 @@ public sealed class UpdateChecker(HttpClient http, string repository, string api
                 "（仓库不存在、无 Releases，或触发了未认证频率限制）");
         }
 
-        var release = await response.Content
-            .ReadFromJsonAsync<GitHubRelease>(Serialization.JsonIo.Options, cancellationToken)
-            .ConfigureAwait(false);
+        GitHubRelease release;
+        if (prereleaseChannel)
+        {
+            var releases = await response.Content
+                .ReadFromJsonAsync<List<GitHubRelease>>(Serialization.JsonIo.Options, cancellationToken)
+                .ConfigureAwait(false)
+                ?? throw new RrmException("检查更新失败：返回的 Release 列表无法解析");
+            release = SelectNewest(releases);
+        }
+        else
+        {
+            release = await response.Content
+                .ReadFromJsonAsync<GitHubRelease>(Serialization.JsonIo.Options, cancellationToken)
+                .ConfigureAwait(false)
+                ?? throw new RrmException("检查更新失败：返回的 Release 数据无法解析");
+        }
 
-        if (release is null || string.IsNullOrWhiteSpace(release.TagName))
+        if (string.IsNullOrWhiteSpace(release.TagName))
         {
             throw new RrmException("检查更新失败：返回的 Release 数据无法解析");
         }
@@ -73,6 +91,22 @@ public sealed class UpdateChecker(HttpClient http, string repository, string api
             assets);
     }
 
+    private static GitHubRelease SelectNewest(IReadOnlyList<GitHubRelease>? releases)
+    {
+        var candidates = releases?
+            .Where(item => !item.Draft && !string.IsNullOrWhiteSpace(item.TagName))
+            .Select(item => (Release: item, Parsed: SemanticVersion.TryParse(item.TagName, out var parsed)
+                ? parsed
+                : null))
+            .Where(item => item.Parsed is not null)
+            .OrderByDescending(item => item.Parsed)
+            .ToList();
+
+        return candidates is { Count: > 0 }
+            ? candidates[0].Release
+            : throw new RrmException("检查更新失败：没有可用的 Release");
+    }
+
     private sealed class GitHubRelease
     {
         [JsonPropertyName("tag_name")]
@@ -86,6 +120,9 @@ public sealed class UpdateChecker(HttpClient http, string repository, string api
 
         [JsonPropertyName("published_at")]
         public DateTimeOffset? PublishedAt { get; set; }
+
+        [JsonPropertyName("draft")]
+        public bool Draft { get; set; }
 
         [JsonPropertyName("assets")]
         public List<GitHubAsset>? Assets { get; set; }

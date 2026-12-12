@@ -151,6 +151,72 @@ public class UpdateCheckerTests
     }
 
     [Fact]
+    public async Task PrereleaseBuildChecksReleaseListAndPicksNewestPrerelease()
+    {
+        const string json = """
+            [
+              {
+                "tag_name": "v0.5.6-test.3",
+                "html_url": "https://example.invalid/test3",
+                "assets": []
+              },
+              {
+                "tag_name": "v0.5.6-test.1",
+                "html_url": "https://example.invalid/test1",
+                "assets": []
+              },
+              {
+                "tag_name": "v0.5.5",
+                "html_url": "https://example.invalid/stable",
+                "assets": []
+              }
+            ]
+            """;
+        string? requested = null;
+        var checker = new UpdateChecker(
+            new HttpClient(new StubHandler(request =>
+            {
+                requested = request.RequestUri!.AbsolutePath;
+                return Json(json);
+            })),
+            "owner/repo");
+
+        Assert.True(SemanticVersion.TryParse("0.5.6-test.2", out var current));
+        var result = await checker.CheckAsync(current);
+
+        Assert.Equal("/repos/owner/repo/releases", requested);
+        Assert.True(result.IsNewer);
+        Assert.Equal("v0.5.6-test.3", result.TagName);
+        Assert.Equal("0.5.6-test.3", result.Latest.ToString());
+    }
+
+    [Fact]
+    public async Task StableBuildStillUsesLatestEndpoint()
+    {
+        string? requested = null;
+        var checker = new UpdateChecker(
+            new HttpClient(new StubHandler(request =>
+            {
+                requested = request.RequestUri!.AbsolutePath;
+                return Json("""{ "tag_name": "v0.1.0", "assets": [] }""");
+            })),
+            "owner/repo");
+
+        await checker.CheckAsync(new SemanticVersion(0, 1, 0));
+
+        Assert.Equal("/repos/owner/repo/releases/latest", requested);
+    }
+
+    [Fact]
+    public void PrereleaseNumbersCompareNumerically()
+    {
+        Assert.True(SemanticVersion.TryParse("1.0.0-test.10", out var ten));
+        Assert.True(SemanticVersion.TryParse("1.0.0-test.2", out var two));
+        Assert.True(ten.CompareTo(two) > 0);
+        Assert.True(two.CompareTo(ten) < 0);
+    }
+
+    [Fact]
     public async Task HttpFailureBecomesReadableError()
     {
         var checker = new UpdateChecker(

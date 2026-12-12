@@ -1,5 +1,13 @@
 # 更新记录
 
+## 0.5.6-test.3
+
+> 测试版（GitHub prerelease），验证“测试版可更新到后续测试版”；不会成为 `/releases/latest`。
+
+- 当前版本是预发布（如 `0.5.6-test.x`）时，更新检查改为读取 GitHub release 列表并选择 semver 最大的版本，因此可以看到后续测试版；稳定版仍只查 `/releases/latest`。
+- 预发布版本号按 SemVer 分段比较，`test.2 < test.10`，避免字符串排序导致旧测试版被当成最新。
+- 稳定版发布后，测试版也会正常更新到更高的正式版。
+
 ## 0.5.6-test.2
 
 > 测试版（GitHub prerelease），在 test.1 基础上验证 SF6 贴图扩展修复；不会成为 `/releases/latest`。

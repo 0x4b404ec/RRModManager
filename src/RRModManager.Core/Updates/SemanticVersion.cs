@@ -84,7 +84,51 @@ public sealed record SemanticVersion(int Major, int Minor, int Patch, string? Pr
             return -1;
         }
 
-        return string.Compare(Prerelease, other.Prerelease, StringComparison.Ordinal);
+        if (Prerelease is null)
+        {
+            return 0;
+        }
+
+        return ComparePrerelease(Prerelease, other.Prerelease!);
+    }
+
+    /// <summary>
+    /// SemVer 预发布比较：以点分段，纯数字段按数值比较且低于字母段；
+    /// 这样 test.2 &lt; test.10，而不是字符串比较的 test.2 &gt; test.10。
+    /// </summary>
+    private static int ComparePrerelease(string left, string right)
+    {
+        var leftParts = left.Split('.');
+        var rightParts = right.Split('.');
+        var count = Math.Min(leftParts.Length, rightParts.Length);
+        for (var index = 0; index < count; index++)
+        {
+            var leftIsNumber = int.TryParse(leftParts[index], out var leftNumber);
+            var rightIsNumber = int.TryParse(rightParts[index], out var rightNumber);
+            if (leftIsNumber && rightIsNumber)
+            {
+                var numberResult = leftNumber.CompareTo(rightNumber);
+                if (numberResult != 0)
+                {
+                    return numberResult;
+                }
+
+                continue;
+            }
+
+            if (leftIsNumber != rightIsNumber)
+            {
+                return leftIsNumber ? -1 : 1;
+            }
+
+            var textResult = string.Compare(leftParts[index], rightParts[index], StringComparison.Ordinal);
+            if (textResult != 0)
+            {
+                return textResult;
+            }
+        }
+
+        return leftParts.Length.CompareTo(rightParts.Length);
     }
 
     public override string ToString() =>
