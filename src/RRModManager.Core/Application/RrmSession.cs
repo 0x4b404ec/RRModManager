@@ -159,7 +159,8 @@ public sealed class RrmSession
         string? presetId = null,
         bool? requiresReframework = null,
         string? nexusDomain = null,
-        string? steamAppId = null)
+        string? steamAppId = null,
+        bool? requiresBepInEx = null)
     {
         if (!GameDefaults.IsValidKey(key))
         {
@@ -197,6 +198,7 @@ public sealed class RrmSession
             ManagedPaths = managed,
             PresetId = presetId,
             RequiresReframework = requiresReframework ?? GameDefaults.RequiresReframework(mode),
+            RequiresBepInEx = requiresBepInEx ?? GameDefaults.RequiresBepInEx(mode),
             NexusDomain = nexusDomain,
             SteamAppId = steamAppId,
         };
@@ -220,7 +222,8 @@ public sealed class RrmSession
             preset.Id,
             preset.RequiresReframework,
             preset.NexusDomain,
-            preset.SteamAppId);
+            preset.SteamAppId,
+            preset.RequiresBepInEx);
     }
 
     /// <summary>游戏的目录可能被移动/换盘：更新路径只改配置，不动 manifest 与 mod 目录。</summary>
@@ -256,8 +259,14 @@ public sealed class RrmSession
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+        var pluginMode = game.Mode == DeploymentMode.Plugins;
         var result = new ModImporter(DataRoot, library)
-            .Import(new ImportRequest(sourcePath, displayName), protectedRoots, game.ManagedPaths, progress);
+            .Import(
+                new ImportRequest(sourcePath, displayName),
+                protectedRoots,
+                pluginMode ? null : game.ManagedPaths,
+                progress,
+                rootHints: pluginMode ? game.ManagedPaths : null);
 
         var nexusModId = string.IsNullOrWhiteSpace(game.NexusDomain)
             ? null
@@ -570,11 +579,13 @@ public sealed class RrmSession
                 }
 
                 // 目录来源仍走原来的解包/复制导入。
+                var pluginMode = game.Mode == DeploymentMode.Plugins;
                 var result = importer.Import(
                     new ImportRequest(candidate.Directory),
                     protectedRoots,
-                    game.ManagedPaths,
-                    progress);
+                    pluginMode ? null : game.ManagedPaths,
+                    progress,
+                    rootHints: pluginMode ? game.ManagedPaths : null);
 
                 var imported = result.Mod;
                 imported.GameKey = gameKey;

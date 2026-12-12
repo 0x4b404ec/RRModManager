@@ -13,6 +13,9 @@ public enum DeploymentMode
 
     /// <summary>只做通用文件投放，受管路径必须由用户显式给出。</summary>
     Basic,
+
+    /// <summary>Unity/BepInEx：根目录 DLL、plugins/ 与 BepInEx/ 统一落到 BepInEx/plugins。</summary>
+    Plugins,
 }
 
 /// <summary>
@@ -35,6 +38,9 @@ public sealed class GameDefinition
 
     public bool RequiresReframework { get; set; }
 
+    /// <summary>Unity/BepInEx 游戏：前置运行环境由 BepInEx 服务安装而不是 REFramework。</summary>
+    public bool RequiresBepInEx { get; set; }
+
     /// <summary>Nexus Mods 的游戏域名（如 residentevil42023）；注册游戏时可从预设带入。</summary>
     public string? NexusDomain { get; set; }
 
@@ -43,12 +49,49 @@ public sealed class GameDefinition
 
     public bool IsManagedPath(string relativePath)
     {
+        // Plugins 模式在导入时不做白名单过滤；真正的元数据/图片由 planner 统一跳过。
+        if (Mode == DeploymentMode.Plugins)
+        {
+            return true;
+        }
+
         var key = PathNormalizer.ToKey(relativePath);
         return ManagedPaths.Any(managed => PathNormalizer.MatchesManaged(key, managed));
     }
 
+    /// <summary>
+    /// Unity/BepInEx 的目标映射：已有 BepInEx/ 前缀保持；plugins/ 重定到 BepInEx/plugins；
+    /// 其余根文件（DLL、资源等）放进 BepInEx/plugins。
+    /// </summary>
+    public string MapTargetPath(string relativePath)
+    {
+        var normalized = relativePath.Replace('\\', '/').TrimStart('/');
+        if (Mode != DeploymentMode.Plugins)
+        {
+            return normalized;
+        }
+
+        if (normalized.Equals("BepInEx", StringComparison.OrdinalIgnoreCase) ||
+            normalized.StartsWith("BepInEx/", StringComparison.OrdinalIgnoreCase))
+        {
+            return normalized;
+        }
+
+        if (normalized.Equals("plugins", StringComparison.OrdinalIgnoreCase))
+        {
+            return "BepInEx/plugins";
+        }
+
+        if (normalized.StartsWith("plugins/", StringComparison.OrdinalIgnoreCase))
+        {
+            return "BepInEx/plugins/" + normalized["plugins/".Length..];
+        }
+
+        return "BepInEx/plugins/" + normalized;
+    }
+
     public string ResolveTarget(string relativePath) =>
-        Path.Combine(GameDirectory, relativePath.Replace('/', Path.DirectorySeparatorChar));
+        Path.Combine(GameDirectory, MapTargetPath(relativePath).Replace('/', Path.DirectorySeparatorChar));
 }
 
 public static partial class GameDefaults
@@ -62,10 +105,13 @@ public static partial class GameDefaults
     {
         DeploymentMode.Loose => ["natives", "reframework", "dinput8.dll"],
         DeploymentMode.PakMods => ["pak_mods", "reframework"],
+        DeploymentMode.Plugins => ["BepInEx", "plugins"],
         _ => [],
     };
 
     public static bool RequiresReframework(DeploymentMode mode) => mode == DeploymentMode.PakMods;
+
+    public static bool RequiresBepInEx(DeploymentMode mode) => mode == DeploymentMode.Plugins;
 }
 
 /// <summary>游戏的增删查，落盘到 <c>&lt;root&gt;/config/games/&lt;key&gt;.json</c>。</summary>

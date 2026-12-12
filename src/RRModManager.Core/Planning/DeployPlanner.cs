@@ -107,7 +107,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                     continue;
                 }
 
-                var targetRelative = file.Path;
+                var targetRelative = game.MapTargetPath(file.Path);
                 if (RenamesRootPaks && IsRootPak(file.Path))
                 {
                     var mappingKey = $"{mod.Id}|{PathNormalizer.ToKey(file.Path)}";

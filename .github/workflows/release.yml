@@ -98,6 +98,8 @@ jobs:
         with:
           name: RRModManager ${{ env.VERSION }}
           tag_name: ${{ github.ref_name }}
+          # 版本号带 -test/-rc 等后缀的 tag 发布为 prerelease，不进入 /releases/latest。
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: |
             out/RRModManager-${{ env.VERSION }}-win-x64-selfcontained.zip

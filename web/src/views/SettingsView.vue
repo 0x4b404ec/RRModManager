@@ -22,7 +22,14 @@ import { runJob, type JobProgress } from '../jobs'
 import { formatBytes } from '../format'
 import { applyUpdate, updateState } from '../update'
 import Progress from '../components/ui/Progress.vue'
-import type { AppInfo, GameDefinition, PresetInfo, PrerequisiteStatus, ThemeMode } from '../types'
+import type {
+  AppInfo,
+  BepInExStatus,
+  GameDefinition,
+  PresetInfo,
+  PrerequisiteStatus,
+  ThemeMode,
+} from '../types'
 const props = defineProps<{
   info: AppInfo | null
   presets: PresetInfo[]
@@ -54,6 +61,113 @@ const cleanupTarget = ref<PrerequisiteStatus | null>(null)
 const cleanupStep = ref<1 | 2>(1)
 let prereqRefreshTimer: number | null = null
 
+// ---- BepInEx 运行环境 ----
+const bepInExStatuses = ref<BepInExStatus[]>([])
+const bepInExBusy = ref<string | null>(null)
+const bepInExProgress = ref<JobProgress | null>(null)
+const bepInExMessage = ref<string | null>(null)
+const bepInExNote = ref<string | null>(null)
+const bepInExCleanupTarget = ref<BepInExStatus | null>(null)
+
+async function loadBepInExStatuses() {
+  try {
+    bepInExStatuses.value = await rpc.call<BepInExStatus[]>('bepinex.list')
+  } catch (caught) {
+    bepInExMessage.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
+async function checkBepInEx() {
+  bepInExBusy.value = 'check'
+  bepInExMessage.value = null
+  bepInExNote.value = null
+  try {
+    bepInExStatuses.value = await runJob<BepInExStatus[]>('bepinex.check', {}, (progress) => {
+      bepInExProgress.value = progress
+    })
+  } catch (caught) {
+    bepInExMessage.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    bepInExBusy.value = null
+    bepInExProgress.value = null
+  }
+}
+
+async function installBepInEx(gameKey: string) {
+  bepInExBusy.value = `${gameKey}:install`
+  bepInExMessage.value = null
+  bepInExNote.value = null
+  bepInExProgress.value = null
+  try {
+    await runJob<BepInExStatus>('bepinex.install', { gameKey }, (progress) => {
+      bepInExProgress.value = progress
+    })
+    await loadBepInExStatuses()
+    bepInExNote.value = 'BepInEx 已安装/更新，首次启动游戏后会生成 config 与缓存'
+    window.dispatchEvent(new CustomEvent('rrm:changed'))
+  } catch (caught) {
+    bepInExMessage.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    bepInExBusy.value = null
+    bepInExProgress.value = null
+  }
+}
+
+function askBepInExCleanup(item: BepInExStatus) {
+  bepInExCleanupTarget.value = item
+}
+
+async function runBepInExCleanup(item: BepInExStatus) {
+  bepInExCleanupTarget.value = null
+  bepInExBusy.value = `${item.gameKey}:cleanup`
+  bepInExMessage.value = null
+  bepInExNote.value = null
+  bepInExProgress.value = null
+  try {
+    const result = await runJob<{ removed: string[]; failed: string[] }>(
+      'bepinex.cleanup',
+      { gameKey: item.gameKey },
+      (progress) => {
+        bepInExProgress.value = progress
+      },
+    )
+    await loadBepInExStatuses()
+    window.dispatchEvent(new CustomEvent('rrm:changed'))
+    if (result.failed.length > 0) {
+      bepInExMessage.value = `清理未完成：${result.failed.slice(0, 3).join('；')}`
+    } else {
+      bepInExNote.value = 'BepInEx 加载器已清理，plugins/config 保留'
+    }
+  } catch (caught) {
+    bepInExMessage.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    bepInExBusy.value = null
+    bepInExProgress.value = null
+  }
+}
+
+const bepInExPercent = computed(() => {
+  const job = bepInExProgress.value
+  if (!job?.total || job.current == null) return null
+  return Math.min(100, Math.round((job.current / job.total) * 100))
+})
+
+const bepInExText = computed(() => {
+  const job = bepInExProgress.value
+  if (!job) return ''
+  const stage = job.stage === 'download'
+    ? '下载'
+    : job.stage === 'install'
+      ? '安装'
+      : job.stage === 'cleanup'
+        ? '清理'
+        : job.stage
+  const counter = job.total && job.current != null
+    ? ` ${job.current}/${job.total}`
+    : ''
+  return `${stage}${counter}${job.message ? ` · ${job.message}` : ''}`
+})
+
 const prereqPercent = computed(() => {
   const job = prereqProgress.value
   if (!job?.total || job.current == null) return null
@@ -78,9 +192,12 @@ onMounted(async () => {
     closeToTray.value = false
   }
 
-  await loadPrerequisites()
+  await Promise.all([loadPrerequisites(), loadBepInExStatuses()])
   // 游戏可能在使用设置页时启动/退出；定期刷新状态，避免按钮状态过期。
-  prereqRefreshTimer = window.setInterval(loadPrerequisites, 5000)
+  prereqRefreshTimer = window.setInterval(() => {
+    void loadPrerequisites()
+    void loadBepInExStatuses()
+  }, 5000)
 })
 
 onBeforeUnmount(() => {
@@ -253,6 +370,7 @@ const links = [
 
 const thirdParty = [
   'REFramework（praydog，MIT）— 松散文件/pak_mods 加载',
+  'BepInEx（BepInEx team，LGPL-2.1）— Unity/BepInEx 插件加载',
   'SharpCompress（MIT）— zip/7z/rar 解包',
   'Vue 3 / Vite / Tailwind CSS / shadcn-vue 约定（MIT）— 界面',
   'Microsoft Edge WebView2 — 界面渲染宿主',
@@ -402,7 +520,13 @@ function gameFor(preset: PresetInfo) {
 }
 
 function modeLabel(mode: string) {
-  return mode === 'pakMods' ? 'pak' : mode === 'loose' ? '松散文件' : mode
+  return mode === 'pakMods'
+    ? 'pak'
+    : mode === 'loose'
+      ? '松散文件'
+      : mode === 'plugins'
+        ? 'BepInEx'
+        : mode
 }
 
 async function togglePinned(preset: PresetInfo) {
@@ -537,6 +661,85 @@ async function togglePinned(preset: PresetInfo) {
         </div>
         <div v-if="prereqMessage" class="border-t border-border/60 px-5 py-2 text-[11px] text-destructive">
           {{ prereqMessage }}
+        </div>
+      </div>
+
+      <!-- BepInEx 运行环境（Unity 游戏） -->
+      <div v-if="bepInExStatuses.length > 0" class="rounded-xl border border-border/70 bg-card/50">
+        <div class="flex items-center gap-2 border-b border-border/60 px-5 py-3">
+          <Download class="size-4 text-muted-foreground" />
+          <span class="text-sm font-medium">BepInEx 运行环境</span>
+          <span class="text-xs text-muted-foreground">Unity / BepInEx 5</span>
+          <button
+            class="ml-auto rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+            :disabled="bepInExBusy !== null"
+            @click="checkBepInEx"
+          >
+            {{ bepInExBusy === 'check' ? '检查中…' : '检查更新' }}
+          </button>
+        </div>
+
+        <div class="divide-y divide-border/60">
+          <div v-for="item in bepInExStatuses" :key="item.gameKey" class="px-5 py-3">
+            <div class="flex items-center gap-3">
+              <div class="min-w-0">
+                <div class="text-sm font-medium">
+                  {{ games.find((game) => game.key === item.gameKey)?.displayName ?? item.gameKey }}
+                </div>
+                <div class="mt-0.5 text-[11px] text-muted-foreground">
+                  <template v-if="!item.supported">该游戏没有标记 BepInEx 需求</template>
+                  <template v-else>
+                    BepInEx
+                    {{ item.installed ? (item.installedVersion ?? '已安装') : '未安装' }}
+                    <template v-if="item.latestVersion"> · 最新 {{ item.latestVersion }}</template>
+                    <template v-if="item.updateAvailable"> · 可更新</template>
+                    · plugins {{ item.pluginsDirectoryExists ? '已生成' : '首次运行后生成' }}
+                  </template>
+                  <template v-if="item.gameRunning">
+                    <span class="mx-1">·</span>
+                    <span class="text-primary">游戏运行中</span>
+                  </template>
+                </div>
+              </div>
+              <div class="ml-auto flex shrink-0 items-center gap-1.5">
+                <button
+                  v-if="item.supported && item.installed"
+                  class="rounded border border-destructive/40 px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-40"
+                  :disabled="bepInExBusy !== null || item.gameRunning"
+                  @click="askBepInExCleanup(item)"
+                >
+                  {{ bepInExBusy === `${item.gameKey}:cleanup` ? '清理中…' : '清理' }}
+                </button>
+                <button
+                  class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+                  :disabled="!item.supported || bepInExBusy !== null || item.gameRunning"
+                  @click="installBepInEx(item.gameKey)"
+                >
+                  {{
+                    bepInExBusy === `${item.gameKey}:install`
+                      ? '安装中…'
+                      : item.updateAvailable
+                        ? '更新'
+                        : item.installed
+                          ? '重装'
+                          : '安装'
+                  }}
+                </button>
+              </div>
+            </div>
+            <div v-if="item.error" class="mt-1 text-[11px] text-destructive">{{ item.error }}</div>
+          </div>
+        </div>
+
+        <div v-if="bepInExProgress" class="border-t border-border/60 px-5 py-2">
+          <Progress :value="bepInExPercent === null ? 35 : bepInExPercent" />
+          <p class="mt-1 text-[11px] text-muted-foreground">{{ bepInExText }}</p>
+        </div>
+        <div v-if="bepInExNote" class="border-t border-border/60 px-5 py-2 text-[11px] text-primary">
+          {{ bepInExNote }}
+        </div>
+        <div v-if="bepInExMessage" class="border-t border-border/60 px-5 py-2 text-[11px] text-destructive">
+          {{ bepInExMessage }}
         </div>
       </div>
 
@@ -826,6 +1029,31 @@ async function togglePinned(preset: PresetInfo) {
             @click="confirmCleanupStep"
           >
             {{ cleanupStep === 1 ? '继续' : '仍要清理' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="bepInExCleanupTarget"
+      class="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-6"
+      @click.self="bepInExCleanupTarget = null"
+    >
+      <div class="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl">
+        <h2 class="text-sm font-semibold">清理 BepInEx</h2>
+        <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
+          将删除 winhttp.dll、doorstop_config.ini、.doorstop_version 和 BepInEx/core/；
+          <strong>保留 BepInEx/plugins、config、patchers</strong> 里的内容，重装后 mod 仍可使用。
+        </p>
+        <div class="mt-5 flex justify-end gap-2">
+          <button class="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent" @click="bepInExCleanupTarget = null">
+            取消
+          </button>
+          <button
+            class="rounded-md bg-destructive px-3 py-1.5 text-xs text-white hover:bg-destructive/90"
+            @click="runBepInExCleanup(bepInExCleanupTarget)"
+          >
+            清理
           </button>
         </div>
       </div>

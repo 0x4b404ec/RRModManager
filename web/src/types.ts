@@ -1,4 +1,4 @@
-export type DeploymentMode = 'loose' | 'pakMods' | 'basic'
+export type DeploymentMode = 'loose' | 'pakMods' | 'plugins' | 'basic'
 export type ThemeMode = 'system' | 'light' | 'dark'
 
 export interface GameDefinition {
@@ -15,6 +15,21 @@ export interface GameDefinition {
   reframeworkMissing?: boolean
   looseFileLoaderDisabled?: boolean
   reframeworkChannelStale?: boolean
+  requiresBepInEx?: boolean
+  bepInExInstalled?: boolean
+  bepInExMissing?: boolean
+}
+
+export interface BepInExStatus {
+  gameKey: string
+  supported: boolean
+  installed: boolean
+  installedVersion?: string | null
+  latestVersion?: string | null
+  updateAvailable: boolean
+  pluginsDirectoryExists: boolean
+  gameRunning: boolean
+  error?: string | null
 }
 
 export interface StagedFile {

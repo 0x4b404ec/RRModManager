@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using RRModManager.Core;
 using RRModManager.Core.State;
@@ -27,12 +28,12 @@ internal static class Program
             return 0;
         }
 
-        // 更新后新进程会带这个参数启动：先删旧文件，再正常开界面。
-        // 必须在拿数据目录锁之前——旧实例可能还没释放。
+        // 更新后新进程会带这个参数启动：先等旧实例退出，删掉 *.old，再继续正常开界面。
+        // 之前这里直接 return 0，导致点「重启生效」只清理文件、不启动新版本。
         if (ReadOption(args, "--post-update-cleanup") is { } cleanupTarget)
         {
+            WaitForProcessExit(ReadOption(args, "--wait-pid"));
             FolderReplacer.TryCleanup(cleanupTarget);
-            return 0;
         }
 
         // 单实例判定放在 UI 初始化之前：浏览器拉起的第二个进程只做转发，不该加载 WinForms/WebView2。
@@ -112,6 +113,12 @@ internal static class Program
 
     private static string ResolveGamesRoot(string[] args, string dataRoot)
     {
+        var explicitGamesRoot = ReadOption(args, "--games-root");
+        if (!string.IsNullOrWhiteSpace(explicitGamesRoot))
+        {
+            return Path.GetFullPath(explicitGamesRoot);
+        }
+
         var explicitRoot = ReadOption(args, "--root");
         if (string.IsNullOrWhiteSpace(explicitRoot))
         {
@@ -122,6 +129,29 @@ internal static class Program
         return string.IsNullOrWhiteSpace(explicitRoot)
             ? Path.Combine(AppContext.BaseDirectory, "Games")
             : Path.Combine(dataRoot, "Games");
+    }
+
+    /// <summary>等旧实例释放单实例锁与数据目录锁，避免新进程把自己当成第二个实例直接退出。</summary>
+    private static void WaitForProcessExit(string? pidText)
+    {
+        if (!int.TryParse(pidText, out var pid))
+        {
+            return;
+        }
+
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            process.WaitForExit(15000);
+        }
+        catch (ArgumentException)
+        {
+            // 旧进程已经退出。
+        }
+        catch (InvalidOperationException)
+        {
+            // 进程在查询期间退出。
+        }
     }
 
     private static string? ReadOption(string[] args, string name)

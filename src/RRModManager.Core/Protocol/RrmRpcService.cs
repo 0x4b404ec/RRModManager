@@ -22,15 +22,15 @@ public sealed class RrmRpcService
     private readonly RrmSession session;
     private readonly AppIdentity identity;
     private readonly PrerequisiteService prerequisites;
+    private readonly BepInExService bepInEx;
 
     public RrmRpcService(RrmSession session, AppIdentity identity)
     {
         this.session = session;
         this.identity = identity;
-        prerequisites = new PrerequisiteService(
-            new HttpClient { Timeout = TimeSpan.FromSeconds(90) },
-            session.DataRoot,
-            identity.Version);
+        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(90) };
+        prerequisites = new PrerequisiteService(http, session.DataRoot, identity.Version);
+        bepInEx = new BepInExService(http, session.DataRoot, identity.Version);
         Dispatcher = Build();
     }
 
@@ -78,9 +78,12 @@ public sealed class RrmRpcService
                 game.ManagedPaths,
                 game.PresetId,
                 game.RequiresReframework,
+                game.RequiresBepInEx,
                 game.NexusDomain,
                 game.SteamAppId,
                 DirectoryMissing = !Io.Fs.DirectoryExists(game.GameDirectory),
+                BepInExInstalled = !game.RequiresBepInEx || BepInExService.IsInstalled(game),
+                BepInExMissing = game.RequiresBepInEx && !BepInExService.IsInstalled(game),
                 ReframeworkSupported = supported,
                 ReframeworkMissing = supported && !installed,
                 // 已装 REF 但松散加载关闭：natives 类 mod 会"看起来启用了但不生效"。
@@ -133,6 +136,30 @@ public sealed class RrmRpcService
         {
             var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
             return prerequisites.CleanupAsync(game, Progress).GetAwaiter().GetResult();
+        });
+
+        dispatcher.On("bepinex.list", _ =>
+            session.Games.List()
+                .Where(game => game.RequiresBepInEx)
+                .Select(game => bepInEx.GetStatusAsync(game).GetAwaiter().GetResult())
+                .ToList());
+
+        dispatcher.On("bepinex.check", _ =>
+            session.Games.List()
+                .Where(game => game.RequiresBepInEx)
+                .Select(game => bepInEx.GetStatusAsync(game, checkLatest: true).GetAwaiter().GetResult())
+                .ToList());
+
+        dispatcher.On("bepinex.install", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            return bepInEx.InstallAsync(game, Progress).GetAwaiter().GetResult();
+        });
+
+        dispatcher.On("bepinex.cleanup", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            return bepInEx.CleanupAsync(game, Progress).GetAwaiter().GetResult();
         });
 
         dispatcher.On("game.running", parameters =>
@@ -734,6 +761,7 @@ public sealed class RrmRpcService
     {
         DeploymentMode.Loose => "loose",
         DeploymentMode.PakMods => "pakMods",
+        DeploymentMode.Plugins => "plugins",
         _ => "basic",
     };
 

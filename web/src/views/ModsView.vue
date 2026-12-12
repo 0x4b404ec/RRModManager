@@ -27,6 +27,7 @@ const props = defineProps<{
   reframeworkMissing?: boolean
   reframeworkChannelStale?: boolean
   looseFileLoaderDisabled?: boolean
+  bepinexMissing?: boolean
   gameDirectory?: string
 }>()
 
@@ -771,6 +772,16 @@ async function installReframework() {
   }
 }
 
+async function installBepInEx() {
+  if (!props.gameKey) return
+  error.value = null
+  try {
+    await runWithProgress('安装 BepInEx', 'bepinex.install', { gameKey: props.gameKey })
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
 /** natives 类 mod 需要 REFramework 的松散文件加载；开启后要重启游戏才生效。 */
 async function enableLooseFileLoader() {
   if (!props.gameKey) return
@@ -920,6 +931,20 @@ function menuNexusMod() {
     : menu.value.row.mod
 }
 
+/** 来源压缩包/目录名去掉扩展名；用于没有 Nexus 来源时按原始名搜索，而不是用户改的备注名。 */
+function sourceStem(path: string | null | undefined) {
+  if (!path) return ''
+  const name = path.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? ''
+  return name.replace(/\.(zip|7z|rar|tar|gz|tgz)$/i, '').trim()
+}
+
+function nexusSearchQuery(row: ModRow) {
+  const members = rowMembers(row)
+  const source = members.find((mod) => mod.sourcePath)?.sourcePath
+    ?? members.find((mod) => mod.packagePath)?.packagePath
+  return sourceStem(source) || rowName(row)
+}
+
 function menuOpenNexus() {
   if (!menu.value) return
 
@@ -929,7 +954,7 @@ function menuOpenNexus() {
   } else if (menu.value.row.kind === 'bundle' && props.gameKey) {
     void rpc.call('shell.openNexusSearch', {
       gameKey: props.gameKey,
-      query: menu.value.row.name,
+      query: nexusSearchQuery(menu.value.row),
     })
   }
 
@@ -1126,6 +1151,24 @@ const progressFraction = computed(() => {
       <div class="min-w-0 flex-1">
         <span class="font-medium">游戏正在运行</span>
         —— 请先关闭游戏，再启用/禁用 mod、部署或卸载，避免写入被游戏占用或状态不一致。
+      </div>
+    </div>
+
+    <div
+      v-if="bepinexMissing"
+      class="flex shrink-0 items-start gap-2 border-b border-warning/40 bg-warning/10 px-6 py-2 text-xs text-warning"
+    >
+      <AlertTriangle class="mt-0.5 size-4 shrink-0" />
+      <div class="min-w-0 flex-1">
+        <span class="font-medium">缺少 BepInEx</span>
+        —— Unity 游戏的所有插件都需要 BepInEx 5 才能加载。
+        <button
+          class="ml-1 font-medium underline underline-offset-2 hover:no-underline disabled:opacity-40"
+          :disabled="!!job || gameRunning"
+          @click="installBepInEx"
+        >
+          为本游戏安装
+        </button>
       </div>
     </div>
 
@@ -1358,7 +1401,7 @@ const progressFraction = computed(() => {
       class="absolute inset-0 z-40 flex items-center justify-center bg-black/60 p-6"
       @click.self="bundlePicker = null"
     >
-      <div class="flex max-h-[80vh] w-full max-w-[760px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
+      <div class="flex h-[80vh] max-h-[760px] w-full max-w-[760px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
         <div class="flex items-center gap-2 border-b border-border px-5 py-3">
           <h2 class="text-sm font-semibold">选择要启用的选项</h2>
           <span class="truncate text-xs text-muted-foreground">{{ bundleTree.title || bundlePicker.bundleName }}</span>
@@ -1451,17 +1494,16 @@ const progressFraction = computed(() => {
 
           <div class="flex min-w-0 flex-1 flex-col overflow-auto p-4">
             <template v-if="bundlePicker.hovered">
-              <img
-                v-if="bundlePicker.previews[bundlePicker.hovered.id]"
-                :src="bundlePicker.previews[bundlePicker.hovered.id]"
-                alt=""
-                class="mb-3 w-full rounded-md border border-border object-cover"
-              />
               <div
-                v-else
-                class="mb-3 flex h-36 items-center justify-center rounded-md border border-dashed border-border text-xs text-muted-foreground"
+                class="mb-3 flex h-64 w-full shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/20"
               >
-                没有预览图
+                <img
+                  v-if="bundlePicker.previews[bundlePicker.hovered.id]"
+                  :src="bundlePicker.previews[bundlePicker.hovered.id]"
+                  alt=""
+                  class="h-full w-full object-contain"
+                />
+                <span v-else class="text-xs text-muted-foreground">没有预览图</span>
               </div>
 
               <div class="text-sm font-semibold">{{ bundlePicker.hovered.variantName ?? bundlePicker.hovered.name }}</div>

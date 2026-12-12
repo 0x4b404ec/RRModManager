@@ -51,6 +51,9 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 | `prereq.installReframework` `{gameKey}` | 下载并安装当前游戏的 REFramework；SF6 用 nightly 单体包，其它游戏用 stable 分游戏包 |
 | `prereq.enableLoose` `{gameKey}` | 已装 REFramework 时，把 `re2_fw_config.txt` 的 `LooseFileLoader_Enabled` 设为 true |
 | `prereq.cleanup` `{gameKey}` | 删除该游戏的 REFramework/FirstNatives、配置、运行时目录、日志/VR DLL 与下载缓存；不动 mod |
+| `bepinex.list` / `bepinex.check` | 读取 BepInEx 状态 / 检查 GitHub 最新 5.x |
+| `bepinex.install` `{gameKey}` | 下载并安装 BepInEx 5 到游戏根目录，保留 plugins/config |
+| `bepinex.cleanup` `{gameKey}` | 只删除 BepInEx 加载器，保留 plugins/config/patchers |
 | `prereq.installFirstNatives` `{gameKey}` | 下载并安装可选 FirstNatives 插件 |
 | `games.setDirectory` `{gameKey, directory}` | 目录被移动/换盘后更新游戏路径 |
 | `game.running` `{gameKey}` | 只读查询游戏进程是否运行（宿主后台刷新快照，页面轮询） |
@@ -116,7 +119,7 @@ RRModManager.exe --self-test-update --root <目录>
 - 设置页「更新」：`update.check` 查最新版并返回当前安装包大小；`update.apply` 走后台任务（检查版本 → 下载 → SHA256 校验 → 解包 → 逐文件替换）。
 - 下载阶段显示真实字节进度（`1.2 / 2.3 MB · 52%`），校验/解包/替换显示阶段与文件计数；更新任务状态放在模块级，切到别的页面再回来仍显示同一进度，任务结束前不会重复触发第二次替换。
 - UI 包是整目录替换：旧文件改名为 `*.old` → 放新文件；失败则整体回滚。`data/` 永远跳过。
-- 替换完成后页面显示「重启生效」，`window.restart` 起新进程并关闭当前窗口；新进程用 `--post-update-cleanup <安装目录>` 删掉 `*.old`。
+- 替换完成后页面显示「重启生效」；`window.restart` 起新进程并带上 `--post-update-cleanup <安装目录> --wait-pid <旧进程> --root <数据根> --games-root <Games>`，旧窗口先退出，新进程等旧实例释放锁、删掉 `*.old` 后继续正常启动新版本。关闭到托盘开启时也会真正退出。
 - 本地构建（`Distribution=ui-dev`）不能自更新，只会提示手动下载。
 
 ## 设置页
@@ -133,7 +136,7 @@ RRModManager.exe --self-test-update --root <目录>
 - 每个 mod 一个**启用开关**；打开/关闭立即应用（内部走 `deploy.run`），不需要再点"部署"。启用先后即写入顺序，不提供手动排序。
 - mod 表列为「启用 / 名称 / 版本 / 文件 / 大小 / …」；目录入口收进行尾「…」菜单，右键菜单仍保留。
 - 卸载、删除 mod/合集使用应用内确认弹窗；加载时显示骨架行，空列表保留导入说明。
-- 合集选择器自适应最大 760px、最高 80vh；左侧可筛选选项；`Esc` 关闭、`Enter` 应用、`Space` 切换当前项。
+- 合集选择器自适应最大 760px、固定高度 80vh（上限 760px），左右两栏各自滚动；右侧预览图区域固定 256px 高并使用 `object-contain` 适配，切换不同尺寸图片不会改变窗口大小。左侧可筛选选项；`Esc` 关闭、`Enter` 应用、`Space` 切换当前项。
 - 白色标题是显示名，**双击可重命名**（写 `mods.rename`，只改 `mods.json`，不重新部署）；下面灰色一行显示资源名（Nexus 标题或导入的压缩包名）。
 - 版本列优先取来源包名（如 `... 1.1 ...`），合集行统一显示包版本；没有包名版本时才回退 modinfo.ini / Nexus 文件版本。点「检查更新」会按 Nexus 来源去重查询，有更新时显示 `1.2 → 1.3` 并在筛选栏上方汇总；手动导入的 Fluffy 包会从包名里的站点 id 自动补上 Nexus 来源，例如 `... 3093 1.1 ...`。
 - 多 mod 冲突**不再自动后者覆盖**：同一目标文件被两个启用的 mod 写入时整单阻塞，计划里标 `conflict`，要求先停用其中一个。
@@ -150,6 +153,7 @@ RRModManager.exe --self-test-update --root <目录>
 - **REFramework / FirstNatives**：设置页「前置组件」按游戏显示状态与下载进度条；SF6 用 nightly 单体 `REFramework.zip`，其它游戏用 stable 分游戏资产，均只安装 `dinput8.dll` 并缓存到 `data/prerequisites/<game>/`；安装后自动把 `re2_fw_config.txt` 的 `LooseFileLoader_Enabled` 设为 `true`。
 - 前置安装用 `data/prerequisites/<game>/install.lock` 做跨进程互斥，双击或两个窗口同时安装会直接提示“正在下载或安装”；下载先写唯一 `.part` 文件再原子替换，上次中断留下的半包会自动删除重下。FirstNatives 可选安装到 `reframework/plugins`，手动检查更新。
 - **清理 REFramework**：设置页每个游戏行有「清理」按钮，只要有任意 REF 残留就显示。确认后删除 `dinput8.dll`、`re2_fw_config.txt`、`reframework/`、REF 日志/revision、两个 VR DLL 和整个下载缓存；mod、存档和游戏本体不动。没有安装记录（手动/未知）会再弹一次确认，游戏运行中禁用。
+- **BepInEx 运行环境**：设置页单独区块列出标记了 `RequiresBepInEx` 的游戏（当前 Silksong）。从 BepInEx GitHub 最新 5.x 安装 `winhttp.dll`、`doorstop_config.ini`、`.doorstop_version`、`BepInEx/core/`；更新只覆盖加载器，保留 `plugins/config/patchers`。清理同样只删加载器；手动安装会被识别版本。插件部署时根 DLL、`plugins/` 与已有 `BepInEx/` 路径统一映射到 `BepInEx/plugins`，跳过 `modinfo.ini`、截图和 README。
 - **左栏排序**：游戏/待添加预置图标可拖拽排序，顺序保存到 `data/config/ui.json` 的 `railOrder`；Home 与底部工具固定。
 - **README**：顶部图标、下载入口、GUI/CLI 快速开始、`data/backup` 说明、前置组件和开发文档入口。
 - **启动游戏**：mod 库右上角「启动游戏」用 `steam://rungameid/<AppID>` 交给 Steam 启动，保留覆盖层、云存档和 DRM；未识别 AppID 时提示先到游戏页「识别 Steam」。
@@ -163,7 +167,7 @@ RRModManager.exe --self-test-update --root <目录>
 - 开关即应用；「卸载」按 manifest 还原并清空该游戏的部署与启用集合。重新启用/选择选项时自动重新部署。
 - **游戏运行中禁止写游戏目录**：按进程可执行文件路径是否落在游戏目录判断运行状态；运行中 mod 开关、卸载、合集应用全部置灰，后端 `mods.enable` / `deploy` / `purge` / `recover` 与前置安装也会再次拒绝（CLI 退出码 3）。宿主每 3 秒后台刷新，页面每 2 秒轮询只读缓存。
 - 卸载或停用最后一个 mod 后，会从被删文件所在目录向上清理空目录（停在游戏根目录）；manifest 清空时还会清理受管路径下遗留的空目录，启动时也会做一次。
-- 右键 mod 行可删除 mod 库里的 mod；仍被任何游戏启用时会拒绝，先停用再删。合集行右键始终有「打开资源网页」：有 Nexus 来源开原页，没有则按合集名在 Nexus 搜索。
+- 右键 mod 行可删除 mod 库里的 mod；仍被任何游戏启用时会拒绝，先停用再删。合集行右键始终有「打开资源网页」：有 Nexus 来源开原页，没有则按来源压缩包/目录的**原始名**在 Nexus 搜索；显示名重命名后不会影响搜索词。
 
 ## 下载中心
 

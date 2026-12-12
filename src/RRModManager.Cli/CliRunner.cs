@@ -203,7 +203,7 @@ public static class CliRunner
         {
             if (!Enum.TryParse<DeploymentMode>(modeText, ignoreCase: true, out mode))
             {
-                throw new UsageException($"未知部署模式: {modeText}（可选 loose / pak-mods / basic）");
+                throw new UsageException($"未知部署模式: {modeText}（可选 loose / pak-mods / plugins / basic）");
             }
         }
 
@@ -220,7 +220,9 @@ public static class CliRunner
             managed,
             preset?.Id,
             modeOverridden ? null : preset?.RequiresReframework,
-            parsed.Value("nexus-domain") ?? preset?.NexusDomain);
+            parsed.Value("nexus-domain") ?? preset?.NexusDomain,
+            parsed.Value("steam-appid") ?? preset?.SteamAppId,
+            modeOverridden ? null : preset?.RequiresBepInEx);
 
         if (json)
         {
@@ -236,6 +238,10 @@ public static class CliRunner
         if (definition.RequiresReframework)
         {
             stdout.WriteLine("  注意: 该模式要求游戏已安装 REFramework（否则引擎不读松散文件/pak_mods）");
+        }
+        else if (definition.RequiresBepInEx)
+        {
+            stdout.WriteLine("  注意: 该游戏需要 BepInEx 5，请在设置页「BepInEx 运行环境」安装");
         }
 
         if (preset is not null)
@@ -1108,6 +1114,7 @@ public static class CliRunner
     {
         DeploymentMode.Loose => "loose",
         DeploymentMode.PakMods => "pak-mods",
+        DeploymentMode.Plugins => "plugins",
         DeploymentMode.Basic => "basic",
         _ => mode.ToString(),
     };
@@ -1121,7 +1128,7 @@ public static class CliRunner
     };
 
     private const string HelpText = """
-        RRModManager（rrm）— RE Engine 系 mod 管理器
+        RRModManager（rrm）— RE Engine / Unity(BepInEx) mod 管理器
 
         用法:
           rrm [--root <数据目录>] <命令> [参数]
@@ -1129,7 +1136,7 @@ public static class CliRunner
         游戏:
           rrm game presets
           rrm game add <key> --dir <游戏目录> [--preset <id>] [--name <显示名>]
-                        [--mode loose|pak-mods|basic] [--managed <a,b>] [--nexus-domain <域>]
+                        [--mode loose|pak-mods|plugins|basic] [--managed <a,b>] [--nexus-domain <域>]
           rrm game list
 
         Nexus Mods:

@@ -170,9 +170,33 @@ internal sealed class MainForm : Form
                 };
                 startInfo.ArgumentList.Add("--post-update-cleanup");
                 startInfo.ArgumentList.Add(AppContext.BaseDirectory);
+                startInfo.ArgumentList.Add("--wait-pid");
+                startInfo.ArgumentList.Add(Environment.ProcessId.ToString());
+                startInfo.ArgumentList.Add("--root");
+                startInfo.ArgumentList.Add(dataRoot);
+                if (!string.IsNullOrWhiteSpace(gamesRoot))
+                {
+                    startInfo.ArgumentList.Add("--games-root");
+                    startInfo.ArgumentList.Add(gamesRoot);
+                }
 
-                Process.Start(startInfo);
-                Close();
+                try
+                {
+                    Process.Start(startInfo);
+                    // close-to-tray can cancel Close(); restart must really exit.
+                    allowExit = true;
+                    Close();
+                }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+                {
+                    MessageBox.Show(
+                        this,
+                        "Restart failed: " + ex.Message + Environment.NewLine + "Close the app and open it again.",
+                        "RRModManager",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+
                 return null;
             });
     }

@@ -5,15 +5,19 @@
 ## Description
 
 ```text
-RE Engine mod manager for Windows. Loose-file deployment, Fluffy/Nexus import, REFramework setup.
+Mod manager for RE Engine and Unity games. Loose-file deployment, Fluffy/Nexus import, REFramework and BepInEx setup.
 ```
 
 ## Topics
 
 ```text
 re-engine
+unity
+bepinex
 mod-manager
 reframework
+silksong
+hollow-knight
 resident-evil
 street-fighter-6
 windows

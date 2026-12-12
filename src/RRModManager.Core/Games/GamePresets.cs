@@ -22,7 +22,8 @@ public sealed record GamePreset(
     string? NexusDomain = null,
 
     /// <summary>Steam AppID（已知游戏直接写死，省去扫描本地库；用于取商店头图当图标）。</summary>
-    string? SteamAppId = null);
+    string? SteamAppId = null,
+    bool RequiresBepInEx = false);
 
 public static class GamePresets
 {
@@ -34,6 +35,16 @@ public static class GamePresets
 
     public static readonly IReadOnlyList<GamePreset> All =
     [
+        new GamePreset(
+            "silksong",
+            "Hollow Knight: Silksong",
+            DeploymentMode.Plugins,
+            ["BepInEx", "plugins"],
+            RequiresReframework: false,
+            "Unity/BepInEx 5: root DLLs and plugins/ are mapped to BepInEx/plugins; install BepInEx first.",
+            ["hollow-knight-silksong", "hk-silksong"],
+            NexusDomain: "hollowknightsilksong", SteamAppId: "1030300",
+            RequiresBepInEx: true),
         new GamePreset(
             "sf6",
             "Street Fighter 6",

@@ -12,6 +12,8 @@ git push origin v0.2.0
 Release 工作流只在 **推 `v*` tag** 时触发：`test → 两次 publish → 打包 → 写校验文件 → 建 Release`。
 `main` / PR 不再跑任何 GitHub Actions（2026-12-10 起关闭），提交前请本地执行 `dotnet test` 与 `dotnet build src/RRModManager.App`。
 
+tag 带 `-test` / `-rc` 等后缀（如 `v0.5.6-test.1`）会发布为 **GitHub prerelease**，不会进入 `/releases/latest`，适合测试版；正式版仍用 `v0.5.6` 这类 tag。
+
 ### 资产契约（改名字等于改协议）
 
 | 资产 | 内容 |

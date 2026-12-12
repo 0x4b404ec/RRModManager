@@ -22,7 +22,8 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
         ImportRequest request,
         IReadOnlyCollection<string> protectedRootNames,
         IReadOnlyCollection<string>? allowedPaths = null,
-        IProgress<OperationProgress>? progress = null)
+        IProgress<OperationProgress>? progress = null,
+        IReadOnlyCollection<string>? rootHints = null)
     {
         var sourcePath = Path.GetFullPath(request.SourcePath);
 
@@ -39,7 +40,7 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
                 throw new RrmException($"不支持的压缩格式: {Path.GetExtension(sourcePath)}（支持 zip/7z/rar/tar 等）");
             }
 
-            return ImportArchive(sourcePath, request, protectedRootNames, allowedPaths, progress);
+            return ImportArchive(sourcePath, request, protectedRootNames, allowedPaths, progress, rootHints);
         }
 
         var sourceName = new DirectoryInfo(sourcePath).Name;
@@ -74,7 +75,8 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
 
             progress?.Report(new OperationProgress(ActivityNames.Import, "analyze", allFiles.Count, allFiles.Count, "判定根目录"));
 
-            var detection = RootDetector.Detect(allFiles, sourceName, protectedRootNames, allowedPaths);
+            var detection = RootDetector.Detect(
+                allFiles, sourceName, protectedRootNames, rootHints ?? allowedPaths);
             warnings.AddRange(detection.Warnings);
 
             var modInfo = ReadModInfo(contentDirectory, detection.Root);
@@ -127,7 +129,8 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
         ImportRequest request,
         IReadOnlyCollection<string> protectedRootNames,
         IReadOnlyCollection<string>? allowedPaths,
-        IProgress<OperationProgress>? progress)
+        IProgress<OperationProgress>? progress,
+        IReadOnlyCollection<string>? rootHints)
     {
         var sourceName = Path.GetFileNameWithoutExtension(sourcePath);
         var sourceHash = Hashing.Sha256File(sourcePath);
@@ -145,7 +148,8 @@ public sealed class ModImporter(string dataRoot, ModLibrary library)
             progress?.Report(new OperationProgress(
                 ActivityNames.Import, "analyze", names.Count, names.Count, "判定根目录"));
 
-            var detection = RootDetector.Detect(names, sourceName, protectedRootNames, allowedPaths);
+            var detection = RootDetector.Detect(
+                names, sourceName, protectedRootNames, rootHints ?? allowedPaths);
             warnings.AddRange(detection.Warnings);
 
             var modInfo = ReadModInfo(probe, detection.Root);

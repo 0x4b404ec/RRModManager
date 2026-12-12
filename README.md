@@ -5,7 +5,7 @@
 <h1 align="center">RRModManager</h1>
 
 <p align="center">
-  RE Engine 游戏 mod 管理器：松散文件部署、Fluffy 导入、Nexus 接入、REFramework 前置管理。
+  RE Engine + Unity/BepInEx 游戏 mod 管理器：松散文件部署、Fluffy 导入、Nexus 接入、REFramework / BepInEx 前置管理。
   <br />
   Windows · .NET 8 · WebView2 + Vue 3
 </p>
@@ -27,7 +27,7 @@
 - **压缩包懒加载**：导入只记录元数据与文件清单，启用部署时才从 `Mods` 里的压缩包写目标。
 - **Mods 自动识别**：直接往 `Games/<game>/Mods` 放压缩包，启动或刷新时自动识别并入库。
 - **Nexus 接入**：API key 本地加密；支持搜索、安装、检查更新和 `nxm://` 链接。
-- **前置组件**：每个游戏独立下载并安装 REFramework；FirstNatives 作为可选组件。
+- **前置组件**：每个游戏独立下载并安装 REFramework；Unity 游戏通过独立的 BepInEx 运行环境安装 BepInEx 5，插件自动进 `BepInEx/plugins`。
 - **现代界面**：明暗主题、无标题栏、小怪兽启动页、拖拽排序、应用内确认框。
 - **左栏排序**：游戏与待添加预置图标可拖拽排序，顺序保存在 `data/config/ui.json`。
 
@@ -87,9 +87,16 @@ data/                         内部状态
 - FirstNatives 是可选旧插件，安装到 `reframework/plugins/FirstNatives.dll`；SF6 与新版本 REFramework 优先使用自带的 LooseFileLoader。
 - 非光追版 RE2/RE3/RE7 需要对应 TDB 资产时，目前请手动下载对应 zip。
 
+## BepInEx（Unity 游戏）
+
+- 适用于 Hollow Knight: Silksong 等 Unity/Mono 游戏，安装 BepInEx 5（当前 5.4.23.6）到游戏根目录。
+- 根目录 `Mod.dll`、`plugins/...` 和已经带 `BepInEx/...` 的文件统一映射到 `BepInEx/plugins`；`modinfo.ini`、截图、README 不会进 plugins。
+- 更新 BepInEx 只覆盖加载器，保留 `BepInEx/plugins`、`config`、`patchers`；清理也只删加载器，不删用户 mod。
+- 手动安装的 BepInEx 会被识别出版本，可继续用应用更新/清理；不接 Thunderstore，但 Thunderstore 的 zip 可以手动导入。
+
 ## 支持的游戏
 
-内置预设：`sf6`、`tekken8`、`re2`、`re3`、`re4`、`re8`、`re9`。
+内置预设：`silksong`、`sf6`、`tekken8`、`re2`、`re3`、`re4`、`re8`、`re9`。
 
 REFramework 资产：SF6 用 nightly 单体包；`RE2`、`RE3`、`RE4`、`RE7`、`RE8`、`DMC5`、`MHRISE`、`DD2`、`MHWILDS` 用 stable 分游戏包。没有可用资产映射的游戏会显示提示，不会假装安装成功。
 
@@ -97,6 +104,7 @@ REFramework 资产：SF6 用 nightly 单体包；`RE2`、`RE3`、`RE4`、`RE7`�
 
 - REFramework（praydog，MIT）— 松散文件 / pak_mods 加载；
 - FirstNatives（nfh994 / FluffyQuack fork）— 可选 natives 优先加载插件；
+- BepInEx（BepInEx team，LGPL-2.1）— Unity/Mono 插件加载器；
 - SharpCompress（MIT）— zip / 7z / rar / tar 读取；
 - WebView2（Microsoft）— 桌面界面宿主。
 
