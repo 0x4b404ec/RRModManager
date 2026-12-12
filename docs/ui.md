@@ -58,6 +58,8 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 | `prereq.installFirstNatives` `{gameKey}` | 下载并安装可选 FirstNatives 插件 |
 | `games.setDirectory` `{gameKey, directory}` | 目录被移动/换盘后更新游戏路径 |
 | `games.remove` `{gameKey}` | 注销游戏并清空该游戏的选择/manifest/journal/tx；保留 mod 库、预览和译文 |
+| `backup.status` | 读取 `data/backup` 的总占用、文件数与可清理量 |
+| `backup.cleanup` | 删除不再被 manifest/journal 引用的备份和半包 `.tmp` |
 | `game.running` `{gameKey}` | 只读查询游戏进程是否运行（宿主后台刷新快照，页面轮询） |
 | `mods.enable` `{gameKey, modId, enabled}` | 开关启用/禁用（界面随后自动 `deploy.run`）；游戏运行中拒绝 |
 | `mods.rename` `{gameKey, modId, name}` | 改 mod 显示名（只改 meta） |
@@ -200,6 +202,7 @@ RRModManager.exe --self-test-update --root <目录>
 - 侧栏不再显示游戏目录路径（只作为内部配置）。
 - 启动时检查每个已注册游戏的目录：不存在就用应用内弹窗逐个提示，可选择「重新选择目录」「删除游戏」或「稍后」；选「稍后」保留配置，部署时仍会以 `game-directory-missing` 阻塞。
 - 游戏页的卡片在目录缺失时显示红色提示、「重新选择目录」和「删除游戏」；删除确认使用应用内确认框，不弹原生对话框。
+- 设置页「存储维护」显示 `data/backup` 的总占用、文件数、可清理量与「清理未引用备份」按钮；卸载、恢复和删除游戏后自动清理一次，清理失败不影响主操作。
 - 「删除游戏」只注销配置并清空 `state/<game>/`（启用集合、manifest、journal 和事务目录），保留 `Games/<game>/` 的 mod 库、预览和译文缓存；重新添加同一游戏后 mod 仍在，但需要重新启用。
 
 ## Nexus 链接（nxm://）

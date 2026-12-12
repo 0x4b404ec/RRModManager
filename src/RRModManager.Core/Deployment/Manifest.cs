@@ -1,3 +1,4 @@
+using System.Text.Json;
 using RRModManager.Core.Serialization;
 
 namespace RRModManager.Core.Deployment;
@@ -117,4 +118,181 @@ public sealed class BackupStore(string dataRoot)
 
         Io.Fs.Copy(PathFor(sha256), targetPath, overwrite: true);
     }
+
+    public BackupUsage GetUsage()
+    {
+        var references = CollectReferences();
+        var fileCount = 0;
+        var bytes = 0L;
+        var orphanCount = 0;
+        var orphanBytes = 0L;
+
+        foreach (var file in EnumerateBackupFiles())
+        {
+            var name = Path.GetFileName(file);
+            if (!IsBackupFile(name))
+            {
+                continue;
+            }
+
+            fileCount++;
+            var length = new FileInfo(Io.Fs.Long(file)).Length;
+            bytes += length;
+            if (IsOrphan(name, references))
+            {
+                orphanCount++;
+                orphanBytes += length;
+            }
+        }
+
+        return new BackupUsage(fileCount, bytes, orphanCount, orphanBytes);
+    }
+
+    /// <summary>
+    /// 只删除 manifest / 待恢复 journal / 事务前 manifest 不再引用的备份。
+    /// 删除前重新收集引用；任何正在等待恢复的事务都会保留。
+    /// </summary>
+    public BackupCleanupResult CleanupUnreferenced()
+    {
+        var references = CollectReferences();
+        var removed = 0;
+        var bytes = 0L;
+
+        foreach (var file in EnumerateBackupFiles().ToList())
+        {
+            var name = Path.GetFileName(file);
+            if (!IsBackupFile(name) || !IsOrphan(name, references))
+            {
+                continue;
+            }
+
+            var length = new FileInfo(Io.Fs.Long(file)).Length;
+            Io.Fs.DeleteFile(file);
+            removed++;
+            bytes += length;
+        }
+
+        return new BackupCleanupResult(removed, bytes);
+    }
+
+    private IEnumerable<string> EnumerateBackupFiles()
+    {
+        if (!Io.Fs.DirectoryExists(BackupDirectory))
+        {
+            yield break;
+        }
+
+        foreach (var file in Directory.EnumerateFiles(Io.Fs.Long(BackupDirectory)))
+        {
+            yield return file;
+        }
+    }
+
+    private static bool IsBackupFile(string name) =>
+        IsBackupName(name) ||
+        (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && IsBackupName(name[..^4]));
+
+    private static bool IsOrphan(string name, HashSet<string> references)
+    {
+        if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+        {
+            // EnsureBackup 先写 <hash>.tmp；进程异常退出会留下半包，不应占空间。
+            return true;
+        }
+
+        return !references.Contains(name);
+    }
+
+    private HashSet<string> CollectReferences()
+    {
+        var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var stateRoot = Path.Combine(dataRoot, "state");
+        if (!Io.Fs.DirectoryExists(stateRoot))
+        {
+            return references;
+        }
+
+        foreach (var manifestPath in Directory.EnumerateFiles(
+                     Io.Fs.Long(stateRoot),
+                     "manifest.*",
+                     SearchOption.AllDirectories))
+        {
+            CollectManifestReferences(manifestPath, references);
+        }
+
+        foreach (var journalPath in Directory.EnumerateFiles(
+                     Io.Fs.Long(stateRoot),
+                     "journal.jsonl",
+                     SearchOption.AllDirectories))
+        {
+            CollectJournalReferences(journalPath, references);
+        }
+
+        return references;
+    }
+
+    private static void CollectManifestReferences(string path, HashSet<string> references)
+    {
+        try
+        {
+            var manifest = JsonIo.ReadFile<Manifest>(path);
+            if (manifest is null)
+            {
+                return;
+            }
+
+            foreach (var entry in manifest.Overwritten.Values)
+            {
+                AddReference(references, entry.BackupName);
+                AddReference(references, entry.Sha256);
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            // 读不了的 manifest 不影响其它游戏；保守起见不收集会导致误删，所以调用方
+            // 在损坏文件存在时应放弃清理。
+            throw;
+        }
+    }
+
+    private static void CollectJournalReferences(string path, HashSet<string> references)
+    {
+        foreach (var line in File.ReadLines(Io.Fs.Long(path)))
+        {
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                continue;
+            }
+
+            try
+            {
+                var record = JsonSerializer.Deserialize<JournalRecord>(line, JsonIo.Compact);
+                if (record is not null)
+                {
+                    AddReference(references, record.BackupName);
+                    AddReference(references, record.PreviousSha256);
+                }
+            }
+            catch (JsonException)
+            {
+                // 崩溃可能只写了半行；前面的完整记录已经收集。
+                break;
+            }
+        }
+    }
+
+    private static void AddReference(HashSet<string> references, string? name)
+    {
+        if (!string.IsNullOrWhiteSpace(name) && IsBackupName(name))
+        {
+            references.Add(name);
+        }
+    }
+
+    private static bool IsBackupName(string name) =>
+        name.Length == 64 && name.All(char.IsAsciiHexDigit);
 }
+
+public sealed record BackupUsage(int FileCount, long Bytes, int OrphanCount, long OrphanBytes);
+
+public sealed record BackupCleanupResult(int RemovedFiles, long RemovedBytes);

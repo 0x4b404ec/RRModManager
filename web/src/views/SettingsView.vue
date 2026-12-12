@@ -10,6 +10,7 @@ import {
   Download,
   RotateCw,
   Link2,
+  HardDrive,
   KeyRound,
   ChevronDown,
   X,
@@ -22,6 +23,7 @@ import { runJob, type JobProgress } from '../jobs'
 import { formatBytes } from '../format'
 import { applyUpdate, updateState } from '../update'
 import Progress from '../components/ui/Progress.vue'
+import ConfirmDialog from '../components/ui/ConfirmDialog.vue'
 import type {
   AppInfo,
   BepInExStatus,
@@ -68,6 +70,44 @@ const bepInExProgress = ref<JobProgress | null>(null)
 const bepInExMessage = ref<string | null>(null)
 const bepInExNote = ref<string | null>(null)
 const bepInExCleanupTarget = ref<BepInExStatus | null>(null)
+
+// ---- 存储维护 ----
+interface BackupStatus {
+  fileCount: number
+  bytes: number
+  orphanCount: number
+  orphanBytes: number
+}
+
+const backupStatus = ref<BackupStatus | null>(null)
+const backupBusy = ref(false)
+const backupMessage = ref<string | null>(null)
+const backupNote = ref<string | null>(null)
+const backupConfirm = ref(false)
+
+async function loadBackupStatus() {
+  try {
+    backupStatus.value = await rpc.call<BackupStatus>('backup.status')
+  } catch (caught) {
+    backupMessage.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
+async function runBackupCleanup() {
+  backupConfirm.value = false
+  backupBusy.value = true
+  backupMessage.value = null
+  backupNote.value = null
+  try {
+    const result = await rpc.call<{ removedFiles: number; removedBytes: number }>('backup.cleanup')
+    backupNote.value = `已清理 ${result.removedFiles} 个文件，释放 ${formatBytes(result.removedBytes)}`
+    await loadBackupStatus()
+  } catch (caught) {
+    backupMessage.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    backupBusy.value = false
+  }
+}
 
 async function loadBepInExStatuses() {
   try {
@@ -192,7 +232,7 @@ onMounted(async () => {
     closeToTray.value = false
   }
 
-  await Promise.all([loadPrerequisites(), loadBepInExStatuses()])
+  await Promise.all([loadPrerequisites(), loadBepInExStatuses(), loadBackupStatus()])
   // 游戏可能在使用设置页时启动/退出；定期刷新状态，避免按钮状态过期。
   prereqRefreshTimer = window.setInterval(() => {
     void loadPrerequisites()
@@ -920,6 +960,55 @@ async function togglePinned(preset: PresetInfo, visible: boolean) {
         <p v-if="protocolError" class="mt-2 text-xs text-destructive">{{ protocolError }}</p>
       </div>
 
+      <!-- 存储维护 -->
+      <div class="rounded-xl border border-border/70 bg-card/50">
+        <div class="flex items-center gap-2 border-b border-border/60 px-5 py-3">
+          <HardDrive class="size-4 text-muted-foreground" />
+          <span class="text-sm font-medium">存储维护</span>
+          <span class="text-xs text-muted-foreground">data/backup</span>
+          <button
+            class="ml-auto rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+            :disabled="backupBusy"
+            @click="loadBackupStatus"
+          >
+            {{ backupBusy ? '处理中…' : '刷新' }}
+          </button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-4 px-5 py-4">
+          <div class="min-w-0 flex-1">
+            <div class="text-sm">
+              备份占用
+              <span class="font-semibold">{{ backupStatus ? formatBytes(backupStatus.bytes) : '—' }}</span>
+              <span class="text-xs text-muted-foreground">
+                · {{ backupStatus?.fileCount ?? 0 }} 个文件
+              </span>
+            </div>
+            <p class="mt-1 text-xs text-muted-foreground">
+              备份用于还原被 mod 覆盖的原文件，卸载 mod 后应清理；不再被 manifest/journal 引用的部分可以安全删除。
+            </p>
+            <p class="mt-1 text-xs" :class="(backupStatus?.orphanBytes ?? 0) > 0 ? 'text-warning' : 'text-muted-foreground'">
+              可清理 {{ backupStatus?.orphanCount ?? 0 }} 个 ·
+              {{ formatBytes(backupStatus?.orphanBytes ?? 0) }}
+            </p>
+          </div>
+          <button
+            class="shrink-0 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-40"
+            :disabled="backupBusy || !backupStatus?.orphanCount"
+            @click="backupConfirm = true"
+          >
+            {{ backupBusy ? '清理中…' : '清理未引用备份' }}
+          </button>
+        </div>
+
+        <p v-if="backupNote" class="border-t border-border/60 px-5 py-2 text-[11px] text-primary">
+          {{ backupNote }}
+        </p>
+        <p v-if="backupMessage" class="border-t border-border/60 px-5 py-2 text-[11px] text-destructive">
+          {{ backupMessage }}
+        </p>
+      </div>
+
       <!-- 关于（含更新） -->
       <div class="rounded-xl border border-border/70 bg-card/50 p-5">
         <div class="mb-3 flex items-center gap-2 text-sm font-medium">
@@ -1015,6 +1104,17 @@ async function togglePinned(preset: PresetInfo, visible: boolean) {
         </p>
       </div>
     </div>
+
+    <ConfirmDialog
+      v-if="backupConfirm"
+      title="清理未引用备份"
+      :message="`将删除 ${backupStatus?.orphanCount ?? 0} 个不再被 manifest/journal 引用的备份，释放 ${formatBytes(backupStatus?.orphanBytes ?? 0)}。不会删除仍可用于还原的备份。`"
+      confirm-label="清理"
+      danger
+      :error="backupMessage"
+      @cancel="backupConfirm = false"
+      @confirm="runBackupCleanup"
+    />
 
     <div
       v-if="cleanupTarget"

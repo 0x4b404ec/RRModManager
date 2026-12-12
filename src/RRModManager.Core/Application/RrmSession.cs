@@ -344,6 +344,7 @@ public sealed class RrmSession
         }
 
         Games.Remove(game.Key);
+        TryCleanupBackups();
     }
 
     /// <summary>删除整个 Fluffy 合集；任一变体仍被游戏启用时拒绝。</summary>
@@ -950,6 +951,7 @@ public sealed class RrmSession
         var plan = planner.BuildPurge(manifest);
         var result = Deployer.Execute(game, plan, progress, ActivityNames.Purge);
         Selections.Clear(gameKey);
+        TryCleanupBackups();
         return result;
     }
 
@@ -957,7 +959,23 @@ public sealed class RrmSession
     {
         var game = Games.GetRequired(gameKey);
         GameProcessGuard.EnsureNotRunning(game);
-        return Deployer.Recover(game);
+        var result = Deployer.Recover(game);
+        TryCleanupBackups();
+        return result;
+    }
+
+    /// <summary>备份清理是维护动作，失败不影响卸载/恢复/删除游戏本身。</summary>
+    private void TryCleanupBackups()
+    {
+        try
+        {
+            Backups.CleanupUnreferenced();
+        }
+        catch (Exception ex) when (ex is RrmException or IOException or UnauthorizedAccessException or
+                                       System.Text.Json.JsonException)
+        {
+            // 下次启动或设置页手动清理还能继续处理。
+        }
     }
 
     public StatusReport Status(string gameKey)

@@ -229,6 +229,10 @@ class MockRpc implements RpcClient {
         return { gameKey: params?.gameKey, visible: params?.visible } as T
       case 'games.remove':
         return { gameKey: params?.gameKey } as T
+      case 'backup.status':
+        return { fileCount: 0, bytes: 0, orphanCount: 0, orphanBytes: 0 } as T
+      case 'backup.cleanup':
+        return { removedFiles: 0, removedBytes: 0 } as T
       case 'mods.list':
         return this.mods.map((mod) => ({
           ...mod,

@@ -222,6 +222,10 @@ public sealed class RrmRpcService
             return new { running = GameProcessGuard.IsRunning(game) };
         });
 
+        dispatcher.On("backup.status", _ => session.Backups.GetUsage());
+
+        dispatcher.On("backup.cleanup", _ => session.Backups.CleanupUnreferenced());
+
         dispatcher.On("games.presets", _ =>
         {
             var registered = session.Games.List()
