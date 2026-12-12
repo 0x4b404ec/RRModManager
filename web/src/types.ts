@@ -12,6 +12,7 @@ export interface GameDefinition {
   nexusDomain?: string | null
   steamAppId?: string | null
   directoryMissing?: boolean
+  hiddenInRail?: boolean
   reframeworkMissing?: boolean
   looseFileLoaderDisabled?: boolean
   reframeworkChannelStale?: boolean

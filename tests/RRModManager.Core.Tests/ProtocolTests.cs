@@ -383,6 +383,42 @@ public class RrmRpcServiceTests
     }
 
     [Fact]
+    public void RailVisibilityToggleHidesRegisteredGameAndPersists()
+    {
+        using var env = new TestEnv();
+        var dispatcher = Create(env);
+
+        using (var registered = Call(
+            dispatcher,
+            "games.register",
+            $$"""{"presetId":"sf6","directory":{{System.Text.Json.JsonSerializer.Serialize(env.GameDirectory)}}}"""))
+        {
+            Assert.Equal("sf6", registered.RootElement.GetProperty("result").GetProperty("key").GetString());
+        }
+
+        using (var hide = Call(dispatcher, "games.setRailVisible", """{"gameKey":"sf6","visible":false}"""))
+        {
+            Assert.False(hide.RootElement.GetProperty("result").GetProperty("visible").GetBoolean());
+        }
+
+        using (var games = Call(dispatcher, "games.list"))
+        {
+            var sf6 = games.RootElement.GetProperty("result").EnumerateArray()
+                .Single(game => game.GetProperty("key").GetString() == "sf6");
+            Assert.True(sf6.GetProperty("hiddenInRail").GetBoolean());
+        }
+
+        Assert.Contains("sf6", new Core.Application.RrmSession(env.DataRoot).UiSettings.Get().HiddenRailGames);
+
+        using (var show = Call(dispatcher, "games.setRailVisible", """{"gameKey":"sf6","visible":true}"""))
+        {
+            Assert.True(show.RootElement.GetProperty("result").GetProperty("visible").GetBoolean());
+        }
+
+        Assert.DoesNotContain("sf6", new Core.Application.RrmSession(env.DataRoot).UiSettings.Get().HiddenRailGames);
+    }
+
+    [Fact]
     public void NexusKeyStatusAndClearWorkWithoutNetwork()
     {
         using var env = new TestEnv();

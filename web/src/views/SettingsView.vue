@@ -529,8 +529,19 @@ function modeLabel(mode: string) {
         : mode
 }
 
-async function togglePinned(preset: PresetInfo) {
-  await rpc.call('games.setPinned', { presetId: preset.id, pinned: !preset.pinned })
+function railVisible(preset: PresetInfo) {
+  const game = gameFor(preset)
+  return game ? !game.hiddenInRail : preset.pinned
+}
+
+async function togglePinned(preset: PresetInfo, visible: boolean) {
+  const game = gameFor(preset)
+  if (game) {
+    // 已添加的游戏只隐藏左栏图标，注册和 mod 不受影响。
+    await rpc.call('games.setRailVisible', { gameKey: game.key, visible })
+  } else {
+    await rpc.call('games.setPinned', { presetId: preset.id, pinned: visible })
+  }
   emit('changed')
 }
 </script>
@@ -795,16 +806,14 @@ async function togglePinned(preset: PresetInfo) {
 
             <label
               class="flex w-32 items-center justify-end gap-2 text-[11px] text-muted-foreground"
-              :class="gameFor(preset) ? 'opacity-40' : ''"
-              :title="gameFor(preset) ? '已添加的游戏始终显示在左栏' : '未添加时是否在左栏显示入口'"
+              :title="gameFor(preset) ? '已添加的游戏也可以隐藏左栏图标，注册和 mod 不受影响' : '未添加时是否在左栏显示入口'"
             >
               显示在左栏
               <input
                 type="checkbox"
                 class="size-4 accent-[var(--primary)]"
-                :checked="preset.pinned"
-                :disabled="!!gameFor(preset)"
-                @change="togglePinned(preset)"
+                :checked="railVisible(preset)"
+                @change="togglePinned(preset, !railVisible(preset))"
               />
             </label>
           </div>

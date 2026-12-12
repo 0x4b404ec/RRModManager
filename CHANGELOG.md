@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.5.6-test.5
+
+> 测试版（GitHub prerelease），验证左栏游戏图标可隐藏；不会成为 `/releases/latest`。
+
+- 设置 →「支持的游戏」的「显示在左栏」现在对已添加的游戏也可取消：取消后只隐藏左栏图标，游戏注册、mod 库和部署不受影响，重新勾选即可恢复。
+- 已添加游戏的隐藏状态保存到 `data/config/ui.json` 的 `hiddenRailGames`；旧配置没有该字段时保持全部显示。
+
 ## 0.5.6-test.4
 
 > 测试版（GitHub prerelease），验证启用选项的标题/描述翻译；不会成为 `/releases/latest`。

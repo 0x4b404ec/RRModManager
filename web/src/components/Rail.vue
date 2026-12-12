@@ -42,7 +42,7 @@ interface RailItem {
 
 const railItems = computed<RailItem[]>(() => {
   const items: RailItem[] = [
-    ...props.games.map((game) => ({
+    ...props.games.filter((game) => !game.hiddenInRail).map((game) => ({
       id: `game:${game.key}`,
       kind: 'game' as const,
       key: game.key,

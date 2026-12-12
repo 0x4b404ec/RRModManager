@@ -10,6 +10,12 @@ public sealed class UiSettings
 {
     public List<string> PinnedPresets { get; set; } = ["sf6"];
 
+    /// <summary>
+    /// 已添加但被用户从最左栏隐藏的游戏键；只影响图标显示，
+    /// 不影响游戏注册、mod 库和部署。旧配置没有该字段时视为全部显示。
+    /// </summary>
+    public List<string> HiddenRailGames { get; set; } = [];
+
     /// <summary>点关闭按钮时：true = 最小化到托盘，false = 直接退出。</summary>
     public bool CloseToTray { get; set; }
 

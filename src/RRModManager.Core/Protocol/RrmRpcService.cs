@@ -76,38 +76,43 @@ public sealed class RrmRpcService
             return new { text = translation.TranslateAsync(text, target).GetAwaiter().GetResult() };
         });
 
-        dispatcher.On("games.list", _ => session.Games.List().Select(game =>
+        dispatcher.On("games.list", _ =>
         {
-            var supported = PrerequisiteService.AssetFor(game) is not null;
-            var installed = PrerequisiteService.IsReframeworkInstalled(game.GameDirectory);
-            return new
+            var hiddenRailGames = session.UiSettings.Get().HiddenRailGames;
+            return session.Games.List().Select(game =>
             {
-                game.Key,
-                game.DisplayName,
-                game.GameDirectory,
-                game.Mode,
-                game.ManagedPaths,
-                game.PresetId,
-                game.RequiresReframework,
-                game.RequiresBepInEx,
-                game.NexusDomain,
-                game.SteamAppId,
-                DirectoryMissing = !Io.Fs.DirectoryExists(game.GameDirectory),
-                BepInExInstalled = !game.RequiresBepInEx || BepInExService.IsInstalled(game),
-                BepInExMissing = game.RequiresBepInEx && !BepInExService.IsInstalled(game),
-                ReframeworkSupported = supported,
-                ReframeworkMissing = supported && !installed,
-                // 已装 REF 但松散加载关闭：natives 类 mod 会"看起来启用了但不生效"。
-                LooseFileLoaderDisabled = supported && installed &&
-                                          !PrerequisiteService.IsLooseFileLoaderEnabled(game.GameDirectory),
-                // SF6 需要 nightly；旧版 stable 或手动安装（无 state）都提示更新一次。
-                ReframeworkChannelStale = supported &&
-                                          installed &&
-                                          PrerequisiteService.UsesNightlyChannel(game) &&
-                                          !PrerequisiteService.IsNightlyVersion(
-                                              prerequisites.InstalledVersionLabel(game.Key)),
-            };
-        }));
+                var supported = PrerequisiteService.AssetFor(game) is not null;
+                var installed = PrerequisiteService.IsReframeworkInstalled(game.GameDirectory);
+                return new
+                {
+                    game.Key,
+                    game.DisplayName,
+                    game.GameDirectory,
+                    game.Mode,
+                    game.ManagedPaths,
+                    game.PresetId,
+                    game.RequiresReframework,
+                    game.RequiresBepInEx,
+                    game.NexusDomain,
+                    game.SteamAppId,
+                    HiddenInRail = hiddenRailGames.Contains(game.Key, StringComparer.OrdinalIgnoreCase),
+                    DirectoryMissing = !Io.Fs.DirectoryExists(game.GameDirectory),
+                    BepInExInstalled = !game.RequiresBepInEx || BepInExService.IsInstalled(game),
+                    BepInExMissing = game.RequiresBepInEx && !BepInExService.IsInstalled(game),
+                    ReframeworkSupported = supported,
+                    ReframeworkMissing = supported && !installed,
+                    // 已装 REF 但松散加载关闭：natives 类 mod 会"看起来启用了但不生效"。
+                    LooseFileLoaderDisabled = supported && installed &&
+                                              !PrerequisiteService.IsLooseFileLoaderEnabled(game.GameDirectory),
+                    // SF6 需要 nightly；旧版 stable 或手动安装（无 state）都提示更新一次。
+                    ReframeworkChannelStale = supported &&
+                                              installed &&
+                                              PrerequisiteService.UsesNightlyChannel(game) &&
+                                              !PrerequisiteService.IsNightlyVersion(
+                                                  prerequisites.InstalledVersionLabel(game.Key)),
+                };
+            });
+        });
 
         dispatcher.On("prereq.status", parameters =>
         {
@@ -293,6 +298,25 @@ public sealed class RrmRpcService
 
             session.UiSettings.Save(settings);
             return new { presetId = preset.Id, pinned };
+        });
+
+        // 左栏图标可见性：只隐藏图标，不影响已注册游戏、mod 库或部署。
+        dispatcher.On("games.setRailVisible", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            var visible = RpcParams.GetBool(parameters, "visible") ?? true;
+
+            var settings = session.UiSettings.Get();
+            settings.HiddenRailGames = settings.HiddenRailGames
+                .Where(key => !key.Equals(game.Key, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (!visible)
+            {
+                settings.HiddenRailGames.Add(game.Key);
+            }
+
+            session.UiSettings.Save(settings);
+            return new { gameKey = game.Key, visible };
         });
 
         dispatcher.On("mods.recognize", parameters =>
