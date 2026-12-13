@@ -86,6 +86,14 @@ const translation = ref<{
 const translating = ref(false)
 const translateError = ref('')
 const translateNoticeAccepted = ref(false)
+const batchTranslating = ref(false)
+const batchCancelRequested = ref(false)
+const batchTranslateNoticeAccepted = ref(false)
+const batchConfirmOpen = ref(false)
+const batchDone = ref(0)
+const batchTotal = ref(0)
+const batchFailed = ref(0)
+const batchNote = ref('')
 let translationLookupSeq = 0
 
 /** 与 Core 的 TranslationService.IsMostlyChinese 同一判定：主要是中文就不显示翻译按钮。 */
@@ -138,6 +146,27 @@ const hoveredTranslatable = computed(() => {
   return text.length > 0 && !isMostlyChinese(text)
 })
 
+function batchDescriptionItems(members: StagedMod[]) {
+  const items: Array<{ modId: string; text: string }> = []
+  for (const member of members) {
+    if (member.isDummy) continue
+    const text = (member.description ?? '').trim()
+    if (!text || isMostlyChinese(text)) continue
+    items.push({ modId: member.id, text })
+  }
+  return items
+}
+
+const batchCandidateCount = computed(() =>
+  batchDescriptionItems(bundlePicker.value?.members ?? []).length,
+)
+
+const batchConfirmMessage = computed(
+  () =>
+    `将把当前合集 ${batchCandidateCount.value} 条备注发送到 MyMemory 在线翻译。` +
+    '已缓存或主要是中文的备注会直接跳过；翻译期间可以随时停止。',
+)
+
 function hoverBundleRow(mod: StagedMod) {
   const changed = bundlePicker.value?.hovered?.id !== mod.id
   if (bundlePicker.value) {
@@ -172,10 +201,15 @@ async function loadCachedTranslation(mod: StagedMod) {
       return
     }
 
-    // 缺任一非空字段就不算完整译文，保持原文并让用户点「翻译」补齐。
     const titleReady = !source.title || !!cached.title
     const descriptionReady = !source.description || !!cached.description
-    if (!titleReady || !descriptionReady || (!cached.title && !cached.description)) {
+    // “翻译全部备注”只写 description 缓存，因此描述已翻译就允许默认显示译文；
+    // 只有标题缓存而没有描述缓存时仍保持原文，避免半翻译状态。
+    const descriptionTranslated = !!source.description && !!cached.description
+    if (!cached.title && !cached.description) {
+      return
+    }
+    if (!descriptionTranslated && !(titleReady && descriptionReady)) {
       return
     }
 
@@ -193,7 +227,7 @@ async function loadCachedTranslation(mod: StagedMod) {
 
 function startTranslation() {
   const mod = bundlePicker.value?.hovered
-  if (!mod || translating.value) return
+  if (!mod || translating.value || batchTranslating.value) return
   translationLookupSeq++
   translateError.value = ''
   if (translateNoticeAccepted.value) {
@@ -260,6 +294,70 @@ async function runTranslation() {
 function toggleTranslationOriginal() {
   if (translation.value) {
     translation.value.showOriginal = !translation.value.showOriginal
+  }
+}
+
+function requestBatchTranslation() {
+  if (!bundlePicker.value || batchTranslating.value || batchCandidateCount.value === 0) {
+    return
+  }
+
+  if (!batchTranslateNoticeAccepted.value) {
+    batchConfirmOpen.value = true
+    return
+  }
+
+  void runBatchTranslation()
+}
+
+async function confirmBatchTranslation() {
+  batchTranslateNoticeAccepted.value = true
+  batchConfirmOpen.value = false
+  await runBatchTranslation()
+}
+
+async function runBatchTranslation() {
+  const picker = bundlePicker.value
+  if (!picker || batchTranslating.value) return
+  const items = batchDescriptionItems(picker.members)
+  if (items.length === 0) return
+
+  batchTranslating.value = true
+  batchCancelRequested.value = false
+  batchDone.value = 0
+  batchTotal.value = items.length
+  batchFailed.value = 0
+  batchNote.value = ''
+  try {
+    for (const item of items) {
+      if (batchCancelRequested.value || bundlePicker.value !== picker) break
+      try {
+        await rpc.call<{ text: string }>('text.translate', {
+          gameKey: props.gameKey,
+          modId: item.modId,
+          field: 'description',
+          text: item.text,
+        })
+      } catch {
+        batchFailed.value++
+      }
+      batchDone.value++
+    }
+
+    if (bundlePicker.value !== picker) return
+    if (batchCancelRequested.value) {
+      batchNote.value = `已停止：完成 ${batchDone.value}/${batchTotal.value}，失败 ${batchFailed.value}`
+    } else if (batchFailed.value > 0) {
+      batchNote.value = `完成 ${batchDone.value}/${batchTotal.value}，失败 ${batchFailed.value}；再点一次会跳过已缓存项`
+    } else {
+      batchNote.value = `已处理 ${batchDone.value} 条备注，结果已缓存`
+    }
+
+    if (translation.value === null && bundlePicker.value.hovered) {
+      void loadCachedTranslation(bundlePicker.value.hovered)
+    }
+  } finally {
+    batchTranslating.value = false
   }
 }
 
@@ -801,6 +899,11 @@ function openBundlePicker(mod: StagedMod) {
   bundleFilter.value = ''
   translation.value = null
   translateError.value = ''
+  batchNote.value = ''
+  batchConfirmOpen.value = false
+  if (batchTranslating.value) {
+    batchCancelRequested.value = true
+  }
   translationLookupSeq++
   bundlePicker.value = {
     bundleName: mod.bundleName ?? mod.name,
@@ -1618,14 +1721,36 @@ const progressFraction = computed(() => {
 
         <div class="flex min-h-0 flex-1">
           <div class="w-[58%] shrink-0 overflow-auto border-r border-border p-3">
-            <div class="mb-2 flex items-center justify-between px-1">
-              <span class="text-[11px] text-muted-foreground">
+            <div class="mb-2 flex flex-wrap items-center justify-between gap-1.5 px-1">
+              <span class="min-w-0 text-[11px] text-muted-foreground">
                 树形选项；组内单选，组内有已选项时左侧显示 −，悬停看右侧预览与说明。
               </span>
-              <button class="rounded border border-border px-2 py-0.5 text-[11px] hover:bg-accent" @click="toggleAllGroups">
-                全部展开/收起
-              </button>
+              <div class="ml-auto flex shrink-0 items-center gap-1.5">
+                <button
+                  v-if="batchTranslating"
+                  class="rounded border border-warning/50 px-2 py-0.5 text-[11px] text-warning hover:bg-warning/10"
+                  @click="batchCancelRequested = true"
+                >
+                  {{ batchCancelRequested ? '正在停止…' : `停止翻译 ${batchDone}/${batchTotal}` }}
+                </button>
+                <button
+                  v-else
+                  class="rounded border border-primary/40 bg-primary/5 px-2 py-0.5 text-[11px] text-primary hover:bg-primary/10 disabled:opacity-40"
+                  :disabled="batchCandidateCount === 0"
+                  :title="batchCandidateCount === 0 ? '当前没有可翻译的备注' : '翻译当前合集所有选项的备注'"
+                  @click="requestBatchTranslation"
+                >
+                  翻译全部备注
+                </button>
+                <button class="rounded border border-border px-2 py-0.5 text-[11px] hover:bg-accent" @click="toggleAllGroups">
+                  全部展开/收起
+                </button>
+              </div>
             </div>
+
+            <p v-if="batchNote" class="mb-2 px-1 text-[11px]" :class="batchFailed > 0 ? 'text-warning' : 'text-muted-foreground'">
+              {{ batchNote }}
+            </p>
 
             <input
               v-model="bundleFilter"
@@ -1721,7 +1846,7 @@ const progressFraction = computed(() => {
                 <button
                   v-if="hoveredTranslatable && !hoveredTranslationActive"
                   class="toolbar-button h-6 shrink-0 px-2 text-[11px]"
-                  :disabled="translating"
+                  :disabled="translating || batchTranslating"
                   @click="startTranslation"
                 >
                   {{ translating ? '翻译中…' : '翻译' }}
@@ -1773,6 +1898,15 @@ const progressFraction = computed(() => {
         </div>
       </div>
     </div>
+
+    <ConfirmDialog
+      v-if="batchConfirmOpen"
+      title="翻译全部备注"
+      :message="batchConfirmMessage"
+      confirm-label="开始翻译"
+      @cancel="batchConfirmOpen = false"
+      @confirm="confirmBatchTranslation"
+    />
 
     <ConfirmDialog
       v-if="confirmDialog"
