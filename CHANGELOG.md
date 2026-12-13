@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.5.8
+
+正式版，包含批量备注翻译、默认深色主题，并移除 Hollow Knight 支持。
+
+- 启用选项弹窗新增「翻译全部备注」：批量翻译当前合集全部非 Dummy 选项的描述，跳过已缓存/中文内容；首次确认，显示进度，可停止，单条失败继续。
+- 新配置默认深色主题；已有显式主题设置不变，「跟随系统 / 浅色 / 深色」仍可切换。
+- 移除 Hollow Knight: Silksong 预设、Steam/Nexus 元数据及文档/测试引用；通用 `plugins` 部署与 BepInEx 运行环境保留给其他 Unity 游戏。
+- 测试：**277/277 通过**；Web / App Release 构建与 `--self-test` 均通过。
+
 ## 0.5.8-test.2
 
 > 测试版（GitHub prerelease），验证默认深色与移除 Hollow Knight 支持；不会成为 `/releases/latest`。
