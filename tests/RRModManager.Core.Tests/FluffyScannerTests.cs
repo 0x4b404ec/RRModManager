@@ -311,6 +311,28 @@ public class FluffyScannerTests
     }
 
     [Fact]
+    public void RemovingModAlsoPrunesOrphanPreviewFiles()
+    {
+        using var env = new TestEnv();
+        var source = env.CreateModSource(
+            "Preview Mod",
+            ("modinfo.ini", "name=Preview Mod\nscreenshot=screenshot.png"),
+            ("natives/STM/a.pfb.16", "a"),
+            ("screenshot.png", "png-bytes"));
+        var imported = Assert.Single(env.Session.ImportFluffy("test", source, null));
+        var preview = env.Library.PreviewPath(imported.Mod.Id, imported.Mod.PreviewFile!);
+        Assert.True(File.Exists(preview));
+
+        var orphan = Path.Combine(env.Library.PreviewsDirectory, "orphan-old.png");
+        File.WriteAllText(orphan, "old");
+
+        env.Session.RemoveMod("test", imported.Mod.Id);
+
+        Assert.False(File.Exists(preview));
+        Assert.False(File.Exists(orphan));
+    }
+
+    [Fact]
     public void RemoveModRejectsEnabledModAndDeletesDisabledOne()
     {
         using var env = new TestEnv();

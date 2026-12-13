@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 277 个用例应通过，耗时约 3 秒。
+全部 278 个用例应通过，耗时约 3 秒。
 
 ## 覆盖范围
 
@@ -31,6 +31,7 @@ dotnet test
 | 标题/描述翻译 | `TranslationServiceTests` / `ProtocolTests`：中英判定、MyMemory 请求与错误、450 字符分块、按 mod 字段缓存跨实例复用、源文变化失效、删除 mod/合集清理、旧扁平缓存丢弃 |
 | 删除游戏 | `ProtocolTests`：`games.remove` 清空 `state/<game>` 与左栏隐藏状态，保留 mod 库 |
 | 备份清理 | `BackupCleanupTests`：manifest/journal 引用的备份保留，孤儿备份与半包 `.tmp` 删除 |
+| 预览图清理 | `FluffyScannerTests`：删除 mod 时清理 `data/cache/previews` 下不再被索引引用的预览图 |
 
 ## 性能基线（本机测量）
 

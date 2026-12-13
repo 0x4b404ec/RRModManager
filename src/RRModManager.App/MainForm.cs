@@ -1291,6 +1291,7 @@ internal sealed class MainForm : Form
     {
         try
         {
+            Log("loaded-start");
             splash.SetStep("准备运行环境");
             var webRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
             if (!Directory.Exists(webRoot))
@@ -1340,13 +1341,9 @@ internal sealed class MainForm : Form
 
             // WebView2 的用户数据（缓存/Cookie）也放在数据目录里，保持便携、不写用户目录。
             splash.SetStep("加载界面");
-            var environment = await CoreWebView2Environment.CreateAsync(
-                browserExecutableFolder: null,
-                userDataFolder: Path.Combine(dataRoot, "webview2"));
-            Log($"stage webview-env {startupClock.ElapsedMilliseconds}ms");
-
-            await webView.EnsureCoreWebView2Async(environment);
+            await WebViewBootstrap.EnsureAsync(webView, dataRoot, Log);
             Log($"stage webview-core {startupClock.ElapsedMilliseconds}ms");
+
             var core = webView.CoreWebView2;
 
             // 默认右键菜单是浏览器的（刷新/另存为/检查），在桌面应用里既突兀又容易误导：
@@ -1404,7 +1401,8 @@ internal sealed class MainForm : Form
             await core.AddScriptToExecuteOnDocumentCreatedAsync(
                 $"window.__rrmInitialTheme={JsonSerializer.Serialize(initialTheme)};");
 
-            core.Navigate($"http://{VirtualHost}/index.html{RouteHash()}");
+            var cacheVersion = Uri.EscapeDataString(ReadVersion() + "-" + (ReadCommit() ?? "local"));
+            core.Navigate($"http://{VirtualHost}/index.html?v={cacheVersion}{RouteHash()}");
             splash.SetStep("读取游戏库");
             Log($"stage navigate {startupClock.ElapsedMilliseconds}ms");
 
@@ -1449,13 +1447,16 @@ internal sealed class MainForm : Form
     private async Task HideSplashWhenReadyAsync()
     {
         var started = Stopwatch.StartNew();
+        var pageReady = false;
         try
         {
-            while (started.Elapsed < TimeSpan.FromSeconds(3))
+            while (started.Elapsed < TimeSpan.FromSeconds(20))
             {
                 var ready = await webView.ExecuteScriptAsync("window.__rrmReady === true");
                 if (ready == "true")
                 {
+                    pageReady = true;
+                    Log("page-ready");
                     break;
                 }
 
@@ -1464,7 +1465,16 @@ internal sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
         {
+            if (IsDisposed) return;
             // 页面/宿主正在关闭：直接走淡出，不再查询。
+        }
+
+        Log($"page-wait-finished ready={pageReady}");
+        if (!pageReady)
+        {
+            Log("page-not-ready");
+            ShowFatal(StartupMessages.PageNotReady);
+            return;
         }
 
         splash.SetStep("完成");
@@ -1690,6 +1700,7 @@ internal sealed class MainForm : Form
 
     private void Log(string message)
     {
+        AppLog.Write(dataRoot, message);
         if (selfTestLogPath is null)
         {
             return;

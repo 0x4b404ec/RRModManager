@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using RRModManager.Core;
+using RRModManager.Core.Io;
 using RRModManager.Core.State;
 using RRModManager.Core.Updates;
 
@@ -28,16 +29,23 @@ internal static class Program
             return 0;
         }
 
+        AppLog.Write(dataRoot, "process-start");
+
         // 更新后新进程会带这个参数启动：先等旧实例退出，删掉 *.old，再继续正常开界面。
         // 之前这里直接 return 0，导致点「重启生效」只清理文件、不启动新版本。
         if (ReadOption(args, "--post-update-cleanup") is { } cleanupTarget)
         {
+            AppLog.Write(dataRoot, "post-update-cleanup-start");
             WaitForProcessExit(ReadOption(args, "--wait-pid"));
+            AppLog.Write(dataRoot, "post-update-old-process-exited");
             FolderReplacer.TryCleanup(cleanupTarget);
+            TryCleanupUpdateStaging(dataRoot);
+            AppLog.Write(dataRoot, "post-update-cleanup-done");
         }
 
         // 单实例判定放在 UI 初始化之前：浏览器拉起的第二个进程只做转发，不该加载 WinForms/WebView2。
         using var singleInstance = new SingleInstance(dataRoot);
+        AppLog.Write(dataRoot, $"single-instance first={singleInstance.IsFirstInstance}");
         if (!singleInstance.IsFirstInstance)
         {
             if (nxmLink is not null)
@@ -62,6 +70,7 @@ internal static class Program
         {
             // GUI 全程持有写锁：CLI 的写命令会明确提示"被占用"，而不是和界面抢 state。
             writeLock = DataRootLock.Acquire(dataRoot);
+            AppLog.Write(dataRoot, "data-lock-acquired");
 
             using var form = new MainForm(
                 dataRoot,
@@ -72,10 +81,12 @@ internal static class Program
                 nxmLink,
                 selfTestDownload,
                 gamesRoot);
+            AppLog.Write(dataRoot, "main-form-created");
 
             singleInstance.MessageReceived += link => form.BeginInvoke(() => form.HandleNexusLink(link));
 
             Application.Run(form);
+            AppLog.Write(dataRoot, $"application-exit code={form.ExitCode}");
             return form.ExitCode;
         }
         catch (RrmException ex)
@@ -132,6 +143,18 @@ internal static class Program
     }
 
     /// <summary>等旧实例释放单实例锁与数据目录锁，避免新进程把自己当成第二个实例直接退出。</summary>
+    private static void TryCleanupUpdateStaging(string dataRoot)
+    {
+        try
+        {
+            Fs.DeleteDirectory(Path.Combine(dataRoot, "updates"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 更新已应用；残留临时包下次启动还能再清，不影响启动。
+        }
+    }
+
     private static void WaitForProcessExit(string? pidText)
     {
         if (!int.TryParse(pidText, out var pid))

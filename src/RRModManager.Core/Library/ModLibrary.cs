@@ -344,6 +344,31 @@ public sealed class ModLibrary
             {
                 Io.Fs.DeleteFile(package);
             }
+
+            // 预览图按 modId 命名；重导入可能换扩展名，旧图或半途导入留下的图
+            // 不会自动被 mod.PreviewFile 指向，这里按当前索引统一收口。
+            PrunePreviewsLocked();
+        }
+    }
+
+    private void PrunePreviewsLocked()
+    {
+        if (!Io.Fs.DirectoryExists(PreviewsDirectory))
+        {
+            return;
+        }
+
+        var expected = EnsureLoaded()
+            .Where(mod => mod.PreviewFile is { Length: > 0 })
+            .Select(mod => mod.PreviewFile!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var file in Directory.EnumerateFiles(Io.Fs.Long(PreviewsDirectory)))
+        {
+            if (!expected.Contains(Path.GetFileName(file)))
+            {
+                Io.Fs.DeleteFile(file);
+            }
         }
     }
 
