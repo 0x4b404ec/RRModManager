@@ -37,7 +37,7 @@ const downloadPercent = computed(() => {
 })
 const info = ref<AppInfo | null>(null)
 const error = ref<string | null>(null)
-const themeMode = ref<ThemeMode>('system')
+const themeMode = ref<ThemeMode>('dark')
 const dark = ref(true)
 const railOrder = ref<string[]>([])
 const themeMedia = window.matchMedia('(prefers-color-scheme: dark)')
@@ -125,7 +125,7 @@ onMounted(async () => {
       missingPromptChecked.value = true
       missingPromptOpen.value = gameList.some((game) => game.directoryMissing)
     }
-    applyTheme(uiSettings.theme ?? 'system')
+    applyTheme(uiSettings.theme ?? 'dark')
     railOrder.value = uiSettings.railOrder ?? []
     pruneRailOrder()
     themeMedia.addEventListener('change', onSystemThemeChanged)

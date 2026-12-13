@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 278 个用例应通过，耗时约 3 秒。
+全部 277 个用例应通过，耗时约 3 秒。
 
 ## 覆盖范围
 
@@ -26,7 +26,7 @@ dotnet test
 | CLI | `CliTests`：端到端流程、预设注册与覆盖、`--all` 跳过不适配的 mod、`version` 输出、`--post-update-cleanup` 无需命令即可执行、阻塞返回 3、未知命令返回 2、`--dry-run` 不落盘 |
 | 前置组件 | `PrerequisiteTests`：stable 资产映射、SF6 走 nightly 且只解压 `dinput8.dll`、`re2_fw_config.txt` 合并开启 `LooseFileLoader_Enabled` 且保留其它键、半包自动重下、安装锁占用时快速失败、清理全部 REF 痕迹且保留 mod、清理幂等、只有残留时可清理、游戏运行中拒绝清理 |
 | 进程保护 | `GameProcessGuardTests`：进程路径必须在游戏目录内、旧快照必须重新检查、游戏运行中拒绝 `mods.enable` 与 `deploy` |
-| Unity/BepInEx | `PluginModeTests` / `BepInExTests`：根 DLL、`plugins/`、`BepInEx/` 映射；Silksong 预设；BepInEx 安装/版本识别/清理保留 plugins；运行中拒绝安装 |
+| Unity/BepInEx | `PluginModeTests` / `BepInExTests`：根 DLL、`plugins/`、`BepInEx/` 映射；BepInEx 安装/版本识别/清理保留 plugins；运行中拒绝安装 |
 | SF6 贴图扩展 | `Sf6TextureRewriteTests`：`.tex.143230113` 目标路径改写为 `.tex.241101895`、同 mod 新旧同路径时新扩展优先、部署/卸载 |
 | 标题/描述翻译 | `TranslationServiceTests` / `ProtocolTests`：中英判定、MyMemory 请求与错误、450 字符分块、按 mod 字段缓存跨实例复用、源文变化失效、删除 mod/合集清理、旧扁平缓存丢弃 |
 | 删除游戏 | `ProtocolTests`：`games.remove` 清空 `state/<game>` 与左栏隐藏状态，保留 mod 库 |
@@ -61,9 +61,9 @@ dotnet test
 3. 启动游戏按 `Insert` 能看到 REFramework 菜单，LooseFileLoader 显示已启用；
 4. 启用一个 `natives` 类 mod 后重启游戏，确认模型/贴图变化。
 
-**Hollow Knight: Silksong / BepInEx**：预设、插件路径映射与 BepInEx 安装/清理已用单测和 fake HTTP 覆盖；真机需确认：
+**Unity/BepInEx（通用插件模式）**：插件路径映射与 BepInEx 安装/清理已用单测和 fake HTTP 覆盖；真机需确认：
 
-1. 注册 Silksong 后设置页出现 BepInEx 运行环境，未安装时 mod 库显示缺少 BepInEx；
+1. 注册一个标记 `RequiresBepInEx` 的 Unity 游戏后，设置页出现 BepInEx 运行环境，未安装时 mod 库显示缺少 BepInEx；
 2. 安装后游戏根目录出现 `winhttp.dll`、`BepInEx/core/`，`BepInEx/plugins` 存在；
 3. 导入只含 `Mod.dll` 的压缩包，启用后部署到 `BepInEx/plugins/Mod.dll`，游戏内插件生效；
 4. 更新/清理 BepInEx 后 `BepInEx/plugins` 与 `config` 保留。

@@ -36,16 +36,6 @@ public static class GamePresets
     public static readonly IReadOnlyList<GamePreset> All =
     [
         new GamePreset(
-            "silksong",
-            "Hollow Knight: Silksong",
-            DeploymentMode.Plugins,
-            ["BepInEx", "plugins"],
-            RequiresReframework: false,
-            "Unity/BepInEx 5: root DLLs and plugins/ are mapped to BepInEx/plugins; install BepInEx first.",
-            ["hollow-knight-silksong", "hk-silksong"],
-            NexusDomain: "hollowknightsilksong", SteamAppId: "1030300",
-            RequiresBepInEx: true),
-        new GamePreset(
             "sf6",
             "Street Fighter 6",
             DeploymentMode.PakMods,

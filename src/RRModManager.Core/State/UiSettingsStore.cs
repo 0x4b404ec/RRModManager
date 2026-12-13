@@ -19,8 +19,8 @@ public sealed class UiSettings
     /// <summary>点关闭按钮时：true = 最小化到托盘，false = 直接退出。</summary>
     public bool CloseToTray { get; set; }
 
-    /// <summary>主题：system / light / dark。</summary>
-    public string Theme { get; set; } = "system";
+    /// <summary>主题：system / light / dark；新配置默认深色，用户显式选择后不再改动。</summary>
+    public string Theme { get; set; } = "dark";
 
     /// <summary>最左栏游戏图标的顺序；空表示按注册/预置默认顺序。</summary>
     public List<string> RailOrder { get; set; } = [];

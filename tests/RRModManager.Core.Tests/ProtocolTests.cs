@@ -181,6 +181,11 @@ public class RrmRpcServiceTests
         using var env = new TestEnv();
         var dispatcher = Create(env);
 
+        using (var defaults = Call(dispatcher, "ui.settings.get"))
+        {
+            Assert.Equal("dark", defaults.RootElement.GetProperty("result").GetProperty("theme").GetString());
+        }
+
         Call(dispatcher, "ui.settings.set", """{"theme":"light","railOrder":["game:test","preset:sf6"]}""").Dispose();
         using var document = Call(dispatcher, "ui.settings.get");
 

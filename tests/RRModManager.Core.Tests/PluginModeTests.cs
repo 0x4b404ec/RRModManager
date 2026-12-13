@@ -13,8 +13,8 @@ public class PluginModeTests
     {
         var game = new GameDefinition
         {
-            Key = "silksong",
-            GameDirectory = @"C:\Games\Silksong",
+            Key = "unity-game",
+            GameDirectory = @"C:\Games\UnityGame",
             Mode = DeploymentMode.Plugins,
         };
 
@@ -26,13 +26,13 @@ public class PluginModeTests
     {
         using var env = new TestEnv();
         env.Session.RegisterGame(
-            "silksong",
+            "unity-game",
             env.GameDirectory,
-            "Hollow Knight: Silksong",
+            "Unity Game",
             DeploymentMode.Plugins);
 
         var zip = TestEnv.CreateZip(
-            Path.Combine(env.BaseDirectory, "silksong-mod.zip"),
+            Path.Combine(env.BaseDirectory, "unity-mod.zip"),
             [
                 ("Mod.dll", "dll"),
                 ("readme.md", "readme"),
@@ -40,33 +40,19 @@ public class PluginModeTests
                 ("BepInEx/plugins/Nested.dll", "nested"),
             ]);
 
-        var imported = env.Session.Import(zip, "silksong");
-        env.Session.SetModEnabled("silksong", imported.Mod.Id, enabled: true);
-        env.Session.Deploy("silksong");
+        var imported = env.Session.Import(zip, "unity-game");
+        env.Session.SetModEnabled("unity-game", imported.Mod.Id, enabled: true);
+        env.Session.Deploy("unity-game");
 
         Assert.True(File.Exists(Path.Combine(env.GameDirectory, "BepInEx", "plugins", "Mod.dll")));
         Assert.True(File.Exists(Path.Combine(env.GameDirectory, "BepInEx", "plugins", "Helper.dll")));
         Assert.True(File.Exists(Path.Combine(env.GameDirectory, "BepInEx", "plugins", "Nested.dll")));
         Assert.False(File.Exists(Path.Combine(env.GameDirectory, "readme.md")));
 
-        env.Session.Purge("silksong");
+        env.Session.Purge("unity-game");
 
         Assert.False(File.Exists(Path.Combine(env.GameDirectory, "BepInEx", "plugins", "Mod.dll")));
         Assert.False(File.Exists(Path.Combine(env.GameDirectory, "BepInEx", "plugins", "Helper.dll")));
         Assert.False(File.Exists(Path.Combine(env.GameDirectory, "BepInEx", "plugins", "Nested.dll")));
-    }
-
-    [Fact]
-    public void SilksongPresetUsesPluginsModeAndBepInEx()
-    {
-        var preset = GamePresets.Find("silksong");
-
-        Assert.NotNull(preset);
-        Assert.Equal(DeploymentMode.Plugins, preset!.Mode);
-        Assert.True(preset.RequiresBepInEx);
-        Assert.Equal("hollowknightsilksong", preset.NexusDomain);
-        Assert.Equal("1030300", preset.SteamAppId);
-        Assert.Contains("BepInEx", preset.ManagedPaths);
-        Assert.Contains("plugins", preset.ManagedPaths);
     }
 }

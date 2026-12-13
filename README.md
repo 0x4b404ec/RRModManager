@@ -91,14 +91,14 @@ data/                         内部状态
 
 ## BepInEx（Unity 游戏）
 
-- 适用于 Hollow Knight: Silksong 等 Unity/Mono 游戏，安装 BepInEx 5（当前 5.4.23.6）到游戏根目录。
+- 适用于 Unity/Mono 游戏，安装 BepInEx 5（当前 5.4.23.6）到游戏根目录。
 - 根目录 `Mod.dll`、`plugins/...` 和已经带 `BepInEx/...` 的文件统一映射到 `BepInEx/plugins`；`modinfo.ini`、截图、README 不会进 plugins。
 - 更新 BepInEx 只覆盖加载器，保留 `BepInEx/plugins`、`config`、`patchers`；清理也只删加载器，不删用户 mod。
 - 手动安装的 BepInEx 会被识别出版本，可继续用应用更新/清理；不接 Thunderstore，但 Thunderstore 的 zip 可以手动导入。
 
 ## 支持的游戏
 
-内置预设：`silksong`、`sf6`、`tekken8`、`re2`、`re3`、`re4`、`re8`、`re9`。
+内置预设：`sf6`、`tekken8`、`re2`、`re3`、`re4`、`re8`、`re9`。
 
 REFramework 资产：SF6 用 nightly 单体包；`RE2`、`RE3`、`RE4`、`RE7`、`RE8`、`DMC5`、`MHRISE`、`DD2`、`MHWILDS` 用 stable 分游戏包。没有可用资产映射的游戏会显示提示，不会假装安装成功。
 

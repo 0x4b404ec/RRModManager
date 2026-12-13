@@ -16,8 +16,6 @@ unity
 bepinex
 mod-manager
 reframework
-silksong
-hollow-knight
 resident-evil
 street-fighter-6
 windows

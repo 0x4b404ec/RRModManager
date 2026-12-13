@@ -1,5 +1,13 @@
 # 更新记录
 
+## 0.5.8-test.2
+
+> 测试版（GitHub prerelease），验证默认深色与移除 Hollow Knight 支持；不会成为 `/releases/latest`。
+
+- 新配置默认主题改为深色；已有 `data/config/ui.json` 里的显式浅色/深色/跟随系统设置保持不变，设置页仍可切换三种主题。
+- 移除 Hollow Knight: Silksong 内置预设及其 Steam/Nexus 元数据、文档和测试引用；通用 `plugins` 部署与 BepInEx 运行环境保留给其他 Unity 游戏。
+- 测试：**277/277 通过**。
+
 ## 0.5.8-test.1
 
 > 测试版（GitHub prerelease），验证启用选项的批量备注翻译；不会成为 `/releases/latest`。

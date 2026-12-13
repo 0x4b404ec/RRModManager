@@ -155,11 +155,11 @@ RRModManager.exe --self-test-update --root <目录>
 - **拖拽导入**：把压缩包/目录拖进窗口，宿主拦截 WebView2 的 file:// 打开/下载拿到真实路径；目录会先探测是否为 Fluffy 游戏目录，是则逐项导入，否则按普通目录导入。
 - **Mods 目录自动识别**：直接往 `Games/<game>/Mods` 放压缩包即可；启动时后台扫描，进入 mod 库或点刷新时补齐。有 `modinfo.ini` 按 Fluffy 合集/变体处理，没有的按普通包；未启用且包已删除的条目会自动清理，启用中的保留并报告 `missing-source`。
 - **启动页**：深色光晕 + 小怪兽（弹跳、眨眼、眼睛跟随鼠标）+ `RR MOD MANAGER` 矢量字标 + 圆角滑片进度；显示“准备运行环境 / 整理 mod 库 / 加载界面 / 读取游戏库 / 完成”，等前端 `__rrmReady` 后淡出。启动失败时在页内显示错误与「重试 / 退出」。
-- **主题**：设置页顶部「外观」支持跟随系统 / 浅色 / 深色；浅色为 zinc 白内容 + 灰侧栏。主题存 `data/config/ui.json`，启动首帧前注入避免闪烁；左栏太阳/月亮按钮左键切换明暗、右键恢复跟随系统；启动页同步明暗。
+- **主题**：设置页顶部「外观」支持跟随系统 / 浅色 / 深色，新配置默认深色；浅色为 zinc 白内容 + 灰侧栏。主题存 `data/config/ui.json`，启动首帧前注入避免闪烁；左栏太阳/月亮按钮左键切换明暗、右键恢复跟随系统；启动页同步明暗。
 - **REFramework / FirstNatives**：设置页「前置组件」按游戏显示状态与下载进度条；SF6 用 nightly 单体 `REFramework.zip`，其它游戏用 stable 分游戏资产，均只安装 `dinput8.dll` 并缓存到 `data/prerequisites/<game>/`；安装后自动把 `re2_fw_config.txt` 的 `LooseFileLoader_Enabled` 设为 `true`。
 - 前置安装用 `data/prerequisites/<game>/install.lock` 做跨进程互斥，双击或两个窗口同时安装会直接提示“正在下载或安装”；下载先写唯一 `.part` 文件再原子替换，上次中断留下的半包会自动删除重下。FirstNatives 可选安装到 `reframework/plugins`，手动检查更新。
 - **清理 REFramework**：设置页每个游戏行有「清理」按钮，只要有任意 REF 残留就显示。确认后删除 `dinput8.dll`、`re2_fw_config.txt`、`reframework/`、REF 日志/revision、两个 VR DLL 和整个下载缓存；mod、存档和游戏本体不动。没有安装记录（手动/未知）会再弹一次确认，游戏运行中禁用。
-- **BepInEx 运行环境**：设置页单独区块列出标记了 `RequiresBepInEx` 的游戏（当前 Silksong）。从 BepInEx GitHub 最新 5.x 安装 `winhttp.dll`、`doorstop_config.ini`、`.doorstop_version`、`BepInEx/core/`；更新只覆盖加载器，保留 `plugins/config/patchers`。清理同样只删加载器；手动安装会被识别版本。插件部署时根 DLL、`plugins/` 与已有 `BepInEx/` 路径统一映射到 `BepInEx/plugins`，跳过 `modinfo.ini`、截图和 README。
+- **BepInEx 运行环境**：设置页单独区块列出标记了 `RequiresBepInEx` 的游戏。从 BepInEx GitHub 最新 5.x 安装 `winhttp.dll`、`doorstop_config.ini`、`.doorstop_version`、`BepInEx/core/`；更新只覆盖加载器，保留 `plugins/config/patchers`。清理同样只删加载器；手动安装会被识别版本。插件部署时根 DLL、`plugins/` 与已有 `BepInEx/` 路径统一映射到 `BepInEx/plugins`，跳过 `modinfo.ini`、截图和 README。
 - **左栏排序**：游戏/待添加预置图标可拖拽排序，顺序保存到 `data/config/ui.json` 的 `railOrder`；Home 与底部工具固定。
 - **README**：顶部图标、下载入口、GUI/CLI 快速开始、`data/backup` 说明、前置组件和开发文档入口。
 - **启动游戏**：mod 库右上角「启动游戏」用 `steam://rungameid/<AppID>` 交给 Steam 启动，保留覆盖层、云存档和 DRM；未识别 AppID 时提示先到游戏页「识别 Steam」。

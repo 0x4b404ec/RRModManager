@@ -12,11 +12,11 @@ public class BepInExTests
     {
         using var env = new TestEnv();
         env.Session.RegisterGame(
-            "silksong",
+            "unity-game",
             env.GameDirectory,
-            "Hollow Knight: Silksong",
+            "Unity Game",
             DeploymentMode.Plugins);
-        var game = env.Session.Games.GetRequired("silksong");
+        var game = env.Session.Games.GetRequired("unity-game");
 
         var fixture = TestEnv.CreateZip(
             Path.Combine(env.BaseDirectory, "bepinex.zip"),
@@ -63,11 +63,11 @@ public class BepInExTests
     {
         using var env = new TestEnv();
         env.Session.RegisterGame(
-            "silksong",
+            "unity-game",
             env.GameDirectory,
-            "Hollow Knight: Silksong",
+            "Unity Game",
             DeploymentMode.Plugins);
-        var game = env.Session.Games.GetRequired("silksong");
+        var game = env.Session.Games.GetRequired("unity-game");
 
         try
         {
