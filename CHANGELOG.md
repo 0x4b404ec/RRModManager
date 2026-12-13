@@ -1,5 +1,13 @@
 # 更新记录
 
+## 0.5.9-test.1
+
+> 测试版（GitHub prerelease），验证更新重启/退出的进程退出看门狗；不会成为 `/releases/latest`。
+
+- 更新重启和正常退出都增加 5 秒后台退出看门狗：窗口已关闭但 WebView2/NotifyIcon 的 Dispose 卡住时强制结束进程，避免黑屏阻塞或残留 `RRModManager.exe`。
+- `post-update` 日志记录旧进程是否在 15 秒内退出，便于确认更新重启是否卡在旧实例。
+- 测试：**277/277 通过**。
+
 ## 0.5.8
 
 正式版，包含批量备注翻译、默认深色主题，并移除 Hollow Knight 支持。

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Threading;
 using RRModManager.Core;
 using RRModManager.Core.Io;
 using RRModManager.Core.State;
@@ -36,8 +37,8 @@ internal static class Program
         if (ReadOption(args, "--post-update-cleanup") is { } cleanupTarget)
         {
             AppLog.Write(dataRoot, "post-update-cleanup-start");
-            WaitForProcessExit(ReadOption(args, "--wait-pid"));
-            AppLog.Write(dataRoot, "post-update-old-process-exited");
+            var oldProcessExited = WaitForProcessExit(ReadOption(args, "--wait-pid"));
+            AppLog.Write(dataRoot, $"post-update-old-process-exited exited={oldProcessExited}");
             FolderReplacer.TryCleanup(cleanupTarget);
             TryCleanupUpdateStaging(dataRoot);
             AppLog.Write(dataRoot, "post-update-cleanup-done");
@@ -86,8 +87,21 @@ internal static class Program
             singleInstance.MessageReceived += link => form.BeginInvoke(() => form.HandleNexusLink(link));
 
             Application.Run(form);
-            AppLog.Write(dataRoot, $"application-exit code={form.ExitCode}");
-            return form.ExitCode;
+            var exitCode = form.ExitCode;
+            AppLog.Write(dataRoot, $"application-exit code={exitCode}");
+
+            // WebView2/NotifyIcon 的 Dispose 偶尔会卡住，窗口已经关闭但进程不退；
+            // 给正常退出也挂一个后台看门狗，避免留下一个没有界面的 RRModManager.exe。
+            var shutdownWatchdog = new Thread(() =>
+            {
+                Thread.Sleep(5000);
+                Environment.Exit(exitCode);
+            })
+            { IsBackground = true };
+            shutdownWatchdog.Start();
+
+            form.Dispose();
+            return exitCode;
         }
         catch (RrmException ex)
         {
@@ -155,25 +169,27 @@ internal static class Program
         }
     }
 
-    private static void WaitForProcessExit(string? pidText)
+    private static bool WaitForProcessExit(string? pidText)
     {
         if (!int.TryParse(pidText, out var pid))
         {
-            return;
+            return true;
         }
 
         try
         {
             using var process = Process.GetProcessById(pid);
-            process.WaitForExit(15000);
+            return process.WaitForExit(15000);
         }
         catch (ArgumentException)
         {
             // 旧进程已经退出。
+            return true;
         }
         catch (InvalidOperationException)
         {
             // 进程在查询期间退出。
+            return true;
         }
     }
 

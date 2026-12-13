@@ -183,6 +183,16 @@ internal sealed class MainForm : Form
                 try
                 {
                     Process.Start(startInfo);
+                    Log("restart-watchdog-armed");
+                    // WebView2 dispose can hang; force this instance out so the new one can take the single-instance lock.
+                    var restartWatchdog = new System.Threading.Thread(() =>
+                    {
+                        System.Threading.Thread.Sleep(5000);
+                        Environment.Exit(0);
+                    })
+                    { IsBackground = true };
+                    restartWatchdog.Start();
+
                     // close-to-tray can cancel Close(); restart must really exit.
                     allowExit = true;
                     Close();
