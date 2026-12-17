@@ -518,7 +518,32 @@ public sealed class FluffyScanner
             }
         }
 
-        return null;
+        var prefix = root is "." or "" ? string.Empty : root.TrimEnd('/') + "/";
+        var imagesPrefix = prefix + "Images/";
+        var images = new List<(string Name, string Key)>();
+        foreach (var entry in source.Entries)
+        {
+            if (!entry.Key.StartsWith(imagesPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var relative = entry.Key[imagesPrefix.Length..];
+            if (relative.Length == 0 ||
+                relative.Contains('/') ||
+                relative.StartsWith('.') ||
+                !IsImageFile(relative))
+            {
+                continue;
+            }
+
+            images.Add((relative, entry.Key));
+        }
+
+        return images
+            .OrderBy(item => item.Name, Comparer<string>.Create(NaturalCompare))
+            .Select(item => item.Key)
+            .FirstOrDefault();
     }
 
     private static ModInfo ParseText(string? text)
@@ -707,8 +732,8 @@ public sealed class FluffyScanner
         "thumbnail.jpg", "thumbnail.jpeg", "thumbnail.png",
     ];
 
-    /// <summary>预览图：先看 modinfo.ini 的 screenshot/preview 字段，再找常见文件名。</summary>
-    private static string? FindPreview(string directory, ModInfo info)
+    /// <summary>预览图：先看 modinfo.ini 的 screenshot/preview 字段，再找常见文件名，最后取 Images/ 第一张。</summary>
+    internal static string? FindPreview(string directory, ModInfo info)
     {
         var root = Path.GetFullPath(directory);
         var rootPrefix = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -739,6 +764,91 @@ public sealed class FluffyScanner
             }
         }
 
-        return null;
+        var imagesDirectory = Directory
+            .EnumerateDirectories(Fs.Long(root))
+            .FirstOrDefault(directory =>
+                Path.GetFileName(directory).Equals("Images", StringComparison.OrdinalIgnoreCase));
+        if (imagesDirectory is null)
+        {
+            return null;
+        }
+
+        var images = Directory.EnumerateFiles(Fs.Long(imagesDirectory))
+            .Select(Path.GetFileName)
+            .Where(name => name is { Length: > 0 } &&
+                           !name.StartsWith('.') &&
+                           IsImageFile(name))
+            .Select(name => name!)
+            .OrderBy(name => name, Comparer<string>.Create(NaturalCompare))
+            .ToList();
+        return images.Count == 0 ? null : Path.Combine(imagesDirectory, images[0]);
+    }
+
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".webp", ".gif",
+    };
+
+    private static bool IsImageFile(string name) =>
+        ImageExtensions.Contains(Path.GetExtension(name));
+
+    /// <summary>自然排序：1、2、10 而不是 1、10、2。</summary>
+    private static int NaturalCompare(string? left, string? right)
+    {
+        left ??= string.Empty;
+        right ??= string.Empty;
+        var i = 0;
+        var j = 0;
+        while (i < left.Length && j < right.Length)
+        {
+            if (char.IsDigit(left[i]) && char.IsDigit(right[j]))
+            {
+                var startLeft = i;
+                var startRight = j;
+                while (i < left.Length && char.IsDigit(left[i]))
+                {
+                    i++;
+                }
+
+                while (j < right.Length && char.IsDigit(right[j]))
+                {
+                    j++;
+                }
+
+                var leftNumber = left[startLeft..i].TrimStart('0');
+                var rightNumber = right[startRight..j].TrimStart('0');
+                var lengthCompare = leftNumber.Length.CompareTo(rightNumber.Length);
+                if (lengthCompare != 0)
+                {
+                    return lengthCompare;
+                }
+
+                var numberCompare = string.CompareOrdinal(leftNumber, rightNumber);
+                if (numberCompare != 0)
+                {
+                    return numberCompare;
+                }
+
+                var digitCountCompare = (i - startLeft).CompareTo(j - startRight);
+                if (digitCountCompare != 0)
+                {
+                    return digitCountCompare;
+                }
+
+                continue;
+            }
+
+            var leftChar = char.ToLowerInvariant(left[i]);
+            var rightChar = char.ToLowerInvariant(right[j]);
+            if (leftChar != rightChar)
+            {
+                return leftChar.CompareTo(rightChar);
+            }
+
+            i++;
+            j++;
+        }
+
+        return (left.Length - i).CompareTo(right.Length - j);
     }
 }

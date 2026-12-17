@@ -89,6 +89,66 @@ public class FluffyScannerTests
     }
 
     [Fact]
+    public void UsesFirstImagesFileAsPreviewFallbackInNaturalOrder()
+    {
+        using var env = new TestEnv();
+        var source = env.CreateModSource(
+            "Images Mod",
+            ("modinfo.ini", "name=Images Mod"),
+            ("natives/STM/a.pfb.16", "a"),
+            ("Images/10.png", "10"),
+            ("Images/2.jpg", "2"),
+            ("Images/1.webp", "1"));
+
+        var candidate = Assert.Single(env.Session.ScanFluffy(source));
+
+        Assert.NotNull(candidate.PreviewPath);
+        Assert.EndsWith(Path.Combine("Images", "1.webp"), candidate.PreviewPath);
+
+        var imported = Assert.Single(env.Session.ImportFluffy("test", source, null));
+        Assert.NotNull(imported.Mod.PreviewFile);
+        Assert.True(File.Exists(env.Library.PreviewPath(imported.Mod.Id, imported.Mod.PreviewFile!)));
+    }
+
+    [Fact]
+    public void PackageImagesFirstFileIsImportedAsPreview()
+    {
+        using var env = new TestEnv();
+        var zip = TestEnv.CreateZip(
+            Path.Combine(env.BaseDirectory, "images-mod.zip"),
+            [
+                ("modinfo.ini", "name=Images Mod"),
+                ("natives/STM/a.pfb.16", "a"),
+                ("Images/10.png", "10"),
+                ("Images/2.jpg", "2"),
+            ]);
+        env.Session.RegisterGame("pkg", env.GameDirectory, "Pkg Game", RRModManager.Core.Games.DeploymentMode.Loose);
+        var imported = env.Session.Import(zip, "pkg").Mod;
+
+        Assert.NotNull(imported.PreviewFile);
+        Assert.EndsWith(".jpg", imported.PreviewFile);
+        Assert.True(File.Exists(env.Session.LibraryFor("pkg").PreviewPath(imported.Id, imported.PreviewFile!)));
+    }
+
+    [Fact]
+    public void BackfillsOldDirectoryModPreviewFromImages()
+    {
+        using var env = new TestEnv();
+        var source = env.CreateModSource(
+            "Old Mod",
+            ("modinfo.ini", "name=Old Mod"),
+            ("natives/STM/a.pfb.16", "a"),
+            ("Images/1.png", "png"));
+        var imported = env.Session.Import(source, "test").Mod;
+        Assert.Null(imported.PreviewFile);
+
+        var previewed = env.Session.EnsureModPreview("test", imported.Id);
+
+        Assert.NotNull(previewed?.PreviewFile);
+        Assert.True(File.Exists(env.Library.PreviewPath(imported.Id, previewed!.PreviewFile!)));
+    }
+
+    [Fact]
     public void MultiModSourceTagsVariantsAsOneBundle()
     {
         using var env = new TestEnv();

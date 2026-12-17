@@ -519,7 +519,7 @@ public sealed class RrmRpcService
         {
             var gameKey = RpcParams.RequireString(parameters, "gameKey");
             var library = session.LibraryFor(gameKey);
-            var mod = library.Get(session.ResolveModId(gameKey, RpcParams.RequireString(parameters, "modId")));
+            var mod = session.EnsureModPreview(gameKey, RpcParams.RequireString(parameters, "modId"));
             if (mod?.PreviewFile is not { Length: > 0 } previewFile)
             {
                 return new { preview = (string?)null };

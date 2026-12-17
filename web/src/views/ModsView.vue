@@ -38,6 +38,17 @@ const mods = ref<StagedMod[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
 const filter = ref('')
+
+/** mod 行悬停预览：350ms 延迟、图片按 modId 缓存（null 表示没有预览）。 */
+const hoverPreview = ref<{ src: string; x: number; y: number } | null>(null)
+const previewCache = new Map<string, string | null>()
+let previewHoverTimer: number | null = null
+let previewHoverKey: string | null = null
+let previewHoverX = 0
+let previewHoverY = 0
+const PREVIEW_SIZE = 240
+const PREVIEW_GAP = 18
+const PREVIEW_MARGIN = 12
 const importMenuOpen = ref(false)
 const job = ref<(JobProgress & { label: string }) | null>(null)
 const gameRunning = ref(false)
@@ -679,6 +690,97 @@ function rowEnabled(row: ModRow) {
 
 function rowEnabledMembers(row: ModRow) {
   return rowMembers(row).filter((mod) => mod.enabled)
+}
+
+function previewCandidates(row: ModRow) {
+  if (row.kind === 'mod') {
+    return [row.mod.id]
+  }
+
+  const enabled = rowEnabledMembers(row)
+  const rest = row.members.filter((mod) => !mod.isDummy && !enabled.includes(mod))
+  return [...enabled, ...rest].map((mod) => mod.id)
+}
+
+function clampPreviewPosition(x: number, y: number) {
+  let left = x + PREVIEW_GAP
+  if (left + PREVIEW_SIZE > window.innerWidth - PREVIEW_MARGIN) {
+    left = x - PREVIEW_SIZE - PREVIEW_GAP
+  }
+  left = Math.max(PREVIEW_MARGIN, Math.min(left, window.innerWidth - PREVIEW_SIZE - PREVIEW_MARGIN))
+
+  let top = y + PREVIEW_GAP
+  if (top + PREVIEW_SIZE > window.innerHeight - PREVIEW_MARGIN) {
+    top = window.innerHeight - PREVIEW_SIZE - PREVIEW_MARGIN
+  }
+  top = Math.max(PREVIEW_MARGIN, top)
+  return { x: left, y: top }
+}
+
+function startHoverPreview(event: MouseEvent, row: ModRow) {
+  previewHoverKey = row.key
+  previewHoverX = event.clientX
+  previewHoverY = event.clientY
+  if (previewHoverTimer !== null) {
+    window.clearTimeout(previewHoverTimer)
+  }
+  hoverPreview.value = null
+
+  const key = row.key
+  previewHoverTimer = window.setTimeout(() => {
+    previewHoverTimer = null
+    void showHoverPreview(key, row)
+  }, 350)
+}
+
+function moveHoverPreview(event: MouseEvent) {
+  previewHoverX = event.clientX
+  previewHoverY = event.clientY
+  if (hoverPreview.value) {
+    const position = clampPreviewPosition(previewHoverX, previewHoverY)
+    hoverPreview.value = { ...hoverPreview.value, ...position }
+  }
+}
+
+function clearHoverPreview() {
+  previewHoverKey = null
+  if (previewHoverTimer !== null) {
+    window.clearTimeout(previewHoverTimer)
+    previewHoverTimer = null
+  }
+  hoverPreview.value = null
+}
+
+async function resolvePreview(row: ModRow) {
+  if (!props.gameKey) return null
+
+  for (const modId of previewCandidates(row)) {
+    if (previewCache.has(modId)) {
+      const cached = previewCache.get(modId)
+      if (cached) return cached
+      continue
+    }
+
+    try {
+      const result = await rpc.call<{ preview?: string | null }>('mods.preview', {
+        gameKey: props.gameKey,
+        modId,
+      })
+      const preview = result.preview ?? null
+      previewCache.set(modId, preview)
+      if (preview) return preview
+    } catch {
+      previewCache.set(modId, null)
+    }
+  }
+  return null
+}
+
+async function showHoverPreview(key: string, row: ModRow) {
+  const src = await resolvePreview(row)
+  if (!src || previewHoverKey !== key) return
+  const position = clampPreviewPosition(previewHoverX, previewHoverY)
+  hoverPreview.value = { src, ...position }
 }
 
 function rowName(row: ModRow) {
@@ -1359,15 +1461,18 @@ onMounted(() => {
   window.addEventListener('click', closeMenu)
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('scroll', closeMenu, true)
+  window.addEventListener('scroll', clearHoverPreview, true)
   window.addEventListener('rrm:drop', onFilesDropped)
   void refreshGameRunning()
   gameRunningTimer = window.setInterval(refreshGameRunning, 2000)
 })
 
 onBeforeUnmount(() => {
+  clearHoverPreview()
   window.removeEventListener('click', closeMenu)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('scroll', closeMenu, true)
+  window.removeEventListener('scroll', clearHoverPreview, true)
   window.removeEventListener('rrm:drop', onFilesDropped)
   if (gameRunningTimer !== null) {
     window.clearInterval(gameRunningTimer)
@@ -1610,6 +1715,9 @@ const progressFraction = computed(() => {
             class="border-t border-border/60 hover:bg-accent/40"
             :class="rowEnabled(row) ? '' : 'opacity-70'"
             @contextmenu.prevent.stop="openMenu($event, row)"
+            @mouseenter="startHoverPreview($event, row)"
+            @mousemove="moveHoverPreview"
+            @mouseleave="clearHoverPreview"
           >
             <td class="px-6 py-2">
               <button
@@ -1897,6 +2005,14 @@ const progressFraction = computed(() => {
           </div>
         </div>
       </div>
+    </div>
+
+    <div
+      v-if="hoverPreview"
+      class="pointer-events-none fixed z-50 flex size-60 items-center justify-center overflow-hidden rounded-xl border border-border bg-card p-2 shadow-2xl"
+      :style="{ left: `${hoverPreview.x}px`, top: `${hoverPreview.y}px` }"
+    >
+      <img :src="hoverPreview.src" alt="" class="h-full w-full object-contain" />
     </div>
 
     <ConfirmDialog

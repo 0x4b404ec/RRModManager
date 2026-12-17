@@ -4,6 +4,7 @@ using RRModManager.Core.Deployment;
 using RRModManager.Core.Games;
 using RRModManager.Core.Io;
 using RRModManager.Core.Library;
+using RRModManager.Core.Metadata;
 using RRModManager.Core.Planning;
 using RRModManager.Core.State;
 
@@ -345,6 +346,61 @@ public sealed class RrmSession
 
         Games.Remove(game.Key);
         TryCleanupBackups();
+    }
+
+    /// <summary>
+    /// 缺少预览图的旧 mod 按需补提取：优先现有预览，其次压缩包/目录 Mods 下的
+    /// modinfo 字段、根目录截图，最后是 Images/ 第一张图；结果写回 mods.json。
+    /// </summary>
+    public StagedMod? EnsureModPreview(string gameKey, string modId)
+    {
+        var library = LibraryFor(gameKey);
+        var id = ResolveModId(gameKey, modId);
+        var mod = library.Get(id);
+        if (mod is null)
+        {
+            return null;
+        }
+
+        if (mod.PreviewFile is { Length: > 0 } existing &&
+            Fs.FileExists(library.PreviewPath(mod.Id, existing)))
+        {
+            return mod;
+        }
+
+        string? previewFile = null;
+        if (mod.PackagePath is { Length: > 0 } package && Fs.FileExists(package))
+        {
+            using var source = new PackageSource(package);
+            var root = string.IsNullOrWhiteSpace(mod.PackageRoot) ? "." : mod.PackageRoot!;
+            var entry = FluffyScanner.FindPackagePreview(source, root, ModInfo.Empty);
+            if (entry is not null)
+            {
+                previewFile = library.SavePreviewBytes(mod.Id, entry, source.ReadBytes(entry));
+            }
+        }
+
+        if (previewFile is null)
+        {
+            var filesDirectory = library.FilesDirectory(mod.Id);
+            if (Fs.DirectoryExists(filesDirectory))
+            {
+                var found = FluffyScanner.FindPreview(filesDirectory, ModInfo.Empty);
+                if (found is not null)
+                {
+                    previewFile = library.SavePreview(mod.Id, found);
+                }
+            }
+        }
+
+        if (previewFile is not null)
+        {
+            mod.PreviewFile = previewFile;
+            library.Save(mod);
+            return library.Get(mod.Id);
+        }
+
+        return mod;
     }
 
     /// <summary>删除整个 Fluffy 合集；任一变体仍被游戏启用时拒绝。</summary>

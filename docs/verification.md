@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 277 个用例应通过，耗时约 3 秒。
+全部 280 个用例应通过，耗时约 3 秒。
 
 ## 覆盖范围
 
@@ -32,6 +32,7 @@ dotnet test
 | 删除游戏 | `ProtocolTests`：`games.remove` 清空 `state/<game>` 与左栏隐藏状态，保留 mod 库 |
 | 备份清理 | `BackupCleanupTests`：manifest/journal 引用的备份保留，孤儿备份与半包 `.tmp` 删除 |
 | 预览图清理 | `FluffyScannerTests`：删除 mod 时清理 `data/cache/previews` 下不再被索引引用的预览图 |
+| MOD 预览图 | `FluffyScannerTests`：`Images/` 首图自然排序兜底、压缩包预览提取、旧目录 mod 按需补提取 |
 
 ## 性能基线（本机测量）
 
