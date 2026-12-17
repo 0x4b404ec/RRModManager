@@ -75,6 +75,22 @@ public static class Fs
         stream.Flush(flushToDisk: true);
     }
 
+    public static byte[] ReadAllBytes(string path)
+    {
+        using var stream = OpenRead(path);
+        using var buffer = new MemoryStream(stream is FileStream file ? (int)file.Length : 0);
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+    }
+
+    public static void WriteAllBytes(string path, byte[] content)
+    {
+        EnsureDirectory(Path.GetDirectoryName(path)!);
+        using var stream = new FileStream(Long(path), FileMode.Create, FileAccess.Write, FileShare.None);
+        stream.Write(content);
+        stream.Flush(flushToDisk: true);
+    }
+
     /// <summary>追加一行并强制落盘；事务日志依赖这个语义。</summary>
     public static void AppendLineFlushed(string path, string line)
     {

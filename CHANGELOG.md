@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.5.11-test.1
+
+> 测试版（GitHub prerelease），验证 SF6 旧 CMD 文件 CRC 修复；不会成为 `/releases/latest`。
+
+- SF6 部署时自动修复旧版 CMD（`natives/stm/product/model/**/*_cmd*.user.2`）：按内置 RE_RSZ `rszsf6.json` 映射重算 InstanceInfo/UserdataInfo 的 CRC 哈希，行为对齐 Fluffy v3.081；只处理 loose 文件，PAK 不处理。
+- 只改 CRC 字段，不改变文件长度/布局；部署计划会提示修复的文件数，manifest 记录修复后哈希，重复部署不会重复重写。
+- 新增 `Sf6CmdFix` 测试（CRC 原地修复、幂等、路径限定、部署/重规划/卸载）；本地用 Cammy Ult Freyna C2 Swap 压缩包验证 12 个 CMD 全部修复。
+- 测试：**283/283 通过**。
+
 ## 0.5.10
 
 正式版，新增 mod 库悬停预览与 `Images/` 首图支持。

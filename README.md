@@ -21,7 +21,7 @@
 ## 特点
 
 - **不改写游戏 `.pak`**：只部署松散文件和 `pak_mods`，加载交给 REFramework。
-- **SF6 贴图兼容**：部署时把旧 `.tex.143230113` 自动改写为当前 `.tex.241101895`，与 Fluffy v3.057 行为一致。
+- **SF6 mod 兼容**：部署时把旧 `.tex.143230113` 自动改写为当前 `.tex.241101895`，并按 Fluffy v3.081 重算旧 CMD（`*_cmd*.user.2`）的 RSZ CRC 哈希。
 - **部署可撤销**：覆盖前备份原文件，卸载时按 SHA256 精确还原。
 - **Fluffy 兼容**：支持 Fluffy 压缩包/目录，按 `modinfo.ini` 拆成合集，`AddonFor` / `Dummymod` 组成二级选项树。
 - **Fluffy 游戏目录导入**：直接选择或拖入 `Games/<游戏>` / `Mods`，逐项导入压缩包和文件夹。
@@ -105,6 +105,7 @@ REFramework 资产：SF6 用 nightly 单体包；`RE2`、`RE3`、`RE4`、`RE7`�
 ## 第三方
 
 - REFramework（praydog，MIT）— 松散文件 / pak_mods 加载；
+- RE_RSZ（alphaZomega，MIT）— SF6 CMD/RSZ 结构 CRC 映射；
 - FirstNatives（nfh994 / FluffyQuack fork）— 可选 natives 优先加载插件；
 - BepInEx（BepInEx team，LGPL-2.1）— Unity/Mono 插件加载器；
 - SharpCompress（MIT）— zip / 7z / rar / tar 读取；

@@ -112,6 +112,15 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
                     Fs.Copy(write.SourceFullPath, temp, overwrite: true);
                 }
 
+                if (Sf6CmdFix.IsCandidate(game, write.Path))
+                {
+                    var bytes = Fs.ReadAllBytes(temp);
+                    if (Sf6CmdFix.TryFixBytes(bytes, out var fixedBytes, out _))
+                    {
+                        Fs.WriteAllBytes(temp, fixedBytes);
+                    }
+                }
+
                 var actual = Hashing.Sha256File(temp);
                 if (!actual.Equals(write.Sha256, StringComparison.OrdinalIgnoreCase))
                 {

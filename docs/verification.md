@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 280 个用例应通过，耗时约 3 秒。
+全部 283 个用例应通过，耗时约 3 秒。
 
 ## 覆盖范围
 
@@ -28,6 +28,7 @@ dotnet test
 | 进程保护 | `GameProcessGuardTests`：进程路径必须在游戏目录内、旧快照必须重新检查、游戏运行中拒绝 `mods.enable` 与 `deploy` |
 | Unity/BepInEx | `PluginModeTests` / `BepInExTests`：根 DLL、`plugins/`、`BepInEx/` 映射；BepInEx 安装/版本识别/清理保留 plugins；运行中拒绝安装 |
 | SF6 贴图扩展 | `Sf6TextureRewriteTests`：`.tex.143230113` 目标路径改写为 `.tex.241101895`、同 mod 新旧同路径时新扩展优先、部署/卸载 |
+| SF6 CMD 修复 | `Sf6CmdFixTests`：旧 CRC 字段原地更新、幂等、仅限 SF6 model CMD 路径；部署读取源包后写修复后内容，manifest 记录修复后哈希，再次 plan 无需重写，卸载正常 |
 | 标题/描述翻译 | `TranslationServiceTests` / `ProtocolTests`：中英判定、MyMemory 请求与错误、450 字符分块、按 mod 字段缓存跨实例复用、源文变化失效、删除 mod/合集清理、旧扁平缓存丢弃 |
 | 删除游戏 | `ProtocolTests`：`games.remove` 清空 `state/<game>` 与左栏隐藏状态，保留 mod 库 |
 | 备份清理 | `BackupCleanupTests`：manifest/journal 引用的备份保留，孤儿备份与半包 `.tmp` 删除 |

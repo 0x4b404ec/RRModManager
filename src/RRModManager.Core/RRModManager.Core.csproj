@@ -15,4 +15,12 @@
     <InternalsVisibleTo Include="RRModManager.Core.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\sf6-rsz-crc.gz"
+                      LogicalName="RRModManager.Core.Resources.sf6-rsz-crc.gz" />
+    <Content Include="Resources\RE_RSZ-LICENSE.txt"
+             Link="licenses\RE_RSZ-LICENSE.txt"
+             CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

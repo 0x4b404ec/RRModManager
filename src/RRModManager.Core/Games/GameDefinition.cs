@@ -101,7 +101,7 @@ public sealed class GameDefinition
     public string ResolveTarget(string relativePath) =>
         Path.Combine(GameDirectory, MapTargetPath(relativePath).Replace('/', Path.DirectorySeparatorChar));
 
-    private bool IsSf6 =>
+    internal bool IsSf6 =>
         string.Equals(PresetId, "sf6", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(Key, "sf6", StringComparison.OrdinalIgnoreCase);
 }

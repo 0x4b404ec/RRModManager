@@ -34,6 +34,104 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
         string? PackageEntry,
         string? BundleId);
 
+    /// <summary>
+    /// SF6 旧 CMD 的 CRC 修复要在计划阶段就算出修复后的 SHA/大小，否则 manifest 会记录
+    /// 源文件哈希，导致下次部署误判“磁盘被改动”并反复重写。
+    /// </summary>
+    private void ApplySf6CmdFixes(
+        Dictionary<string, DesiredFile> desired,
+        List<PlanProblem> problems,
+        List<string> notes)
+    {
+        if (!game.IsSf6)
+        {
+            return;
+        }
+
+        var pending = desired
+            .Where(kv => Sf6CmdFix.IsCandidate(game, kv.Value.SourcePath))
+            .Select(kv => (kv.Key, File: kv.Value))
+            .ToList();
+        if (pending.Count == 0)
+        {
+            return;
+        }
+
+        var fixedFiles = 0;
+        foreach (var group in pending.GroupBy(
+                     item => item.File.PackagePath ?? string.Empty,
+                     StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                if (group.Key.Length > 0)
+                {
+                    using var package = new PackageSource(group.Key);
+                    foreach (var (key, file) in group)
+                    {
+                        if (file.PackageEntry is not { Length: > 0 } entry)
+                        {
+                            continue;
+                        }
+
+                        var bytes = package.ReadBytes(entry);
+                        if (bytes is null)
+                        {
+                            problems.Add(new PlanProblem(
+                                PlanProblemKind.MissingSource,
+                                file.Path,
+                                file.ModId,
+                                $"来源压缩包缺少 CMD 文件: {entry}"));
+                            continue;
+                        }
+
+                        if (Sf6CmdFix.TryFixBytes(bytes, out var fixedBytes, out _))
+                        {
+                            desired[key] = file with
+                            {
+                                Sha256 = Hashing.Sha256Bytes(fixedBytes),
+                                Size = fixedBytes.Length,
+                            };
+                            fixedFiles++;
+                        }
+                    }
+                }
+                else
+                {
+                    foreach (var (key, file) in group)
+                    {
+                        var bytes = Fs.ReadAllBytes(file.SourceFullPath);
+                        if (Sf6CmdFix.TryFixBytes(bytes, out var fixedBytes, out _))
+                        {
+                            desired[key] = file with
+                            {
+                                Sha256 = Hashing.Sha256Bytes(fixedBytes),
+                                Size = fixedBytes.Length,
+                            };
+                            fixedFiles++;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or RrmException)
+            {
+                foreach (var (_, file) in group)
+                {
+                    problems.Add(new PlanProblem(
+                        PlanProblemKind.MissingSource,
+                        file.Path,
+                        file.ModId,
+                        $"读取 SF6 CMD 文件失败：{ex.Message}"));
+                }
+            }
+        }
+
+        if (fixedFiles > 0)
+        {
+            notes.Add($"SF6 旧 CMD 结构 CRC 已按 Fluffy v3.081 修复（{fixedFiles} 个文件）");
+        }
+    }
+
     public DeployPlan Build(IReadOnlyList<string> enabledModIds, Manifest? manifest, bool allowOverwrite)
     {
         var problems = new List<PlanProblem>();
@@ -242,6 +340,8 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                 desired[key] = current;
             }
         }
+
+        ApplySf6CmdFixes(desired, problems, notes);
 
         var conflicts = superseded
             .Where(kv => kv.Value.Count > 0 && desired.ContainsKey(kv.Key))
