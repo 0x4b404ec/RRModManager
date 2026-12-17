@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.5.10
+
+正式版，新增 mod 库悬停预览与 `Images/` 首图支持。
+
+- mod 库条目悬停约 350ms 后显示 240px 预览浮窗，靠近鼠标并自动限制在窗口内；合集优先取已启用变体的图，没有则找任一成员。
+- 预览图新增兜底：取 mod 根目录 `Images/` 第一张图片（大小写不敏感、自然排序，支持 jpg/jpeg/png/webp/gif）。
+- 旧 mod 缺少 `PreviewFile` 时，悬停查看会按需从来源压缩包或 `Mods/<id>/files` 提取一次并缓存，无需重新导入。
+- 测试：**280/280 通过**；Web / App Release 构建与 `--self-test` 均通过。
+
 ## 0.5.10-test.1
 
 > 测试版（GitHub prerelease），验证 mod 库悬停预览与 Images 首图；不会成为 `/releases/latest`。
