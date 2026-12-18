@@ -6,14 +6,14 @@
 dotnet test
 ```
 
-全部 283 个用例应通过，耗时约 3 秒。
+全部 284 个用例应通过，耗时约 3 秒。
 
 ## 覆盖范围
 
 | 主题 | 关键用例 |
 |---|---|
 | 路径安全 | `PathNormalizerTests`：`..`、盘符、非法字符、保留设备名、段尾空格/句点、越界解析 |
-| 顶层目录判定 | `RootDetectorTests`：modinfo 在根/在下一层、同名目录、`natives` 唯一顶层目录不被剥、多顶层目录标记歧义 |
+| 顶层目录判定 | `RootDetectorTests`：modinfo 在根/在下一层、同名目录、`natives` 唯一顶层目录不被剥、多顶层目录标记歧义、`.git`/`.vs`/git 元文件当垃圾忽略 |
 | 元数据 | `ModInfoParserTests`：大小写、引号、注释、坏行 |
 | 导入 | `ImportTests`：目录/压缩包、id 幂等、zip-slip 拦截、受管路径外文件被忽略、压缩包直放 `Mods` 且不建 mod 文件夹、共享 `mods.json` 索引、旧 `meta.json` 迁移 |
 | 计划 | `PlannerTests`：冲突裁决、外来文件阻塞/允许覆盖、收编、越界阻塞、缺失游戏目录 |

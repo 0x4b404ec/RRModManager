@@ -1,5 +1,13 @@
 # 更新记录
 
+## 0.5.11-test.2
+
+> 测试版（GitHub prerelease），补齐 Fluffy v3.084 垃圾目录忽略并整理 SF6 开发文档。
+
+- 导入/扫描时忽略 `.git/`、`.vs/` 目录以及 `.gitignore`、`.gitattributes` 等元文件，对齐 Fluffy v3.084。
+- 新增 [docs/sf6-development.md](docs/sf6-development.md)：SF6 预设、REFramework nightly、deploy 模型、贴图扩展/CMD CRC 修复、PAK 处理、测试与维护流程。
+- 测试：**284/284 通过**。
+
 ## 0.5.11-test.1
 
 > 测试版（GitHub prerelease），验证 SF6 旧 CMD 文件 CRC 修复；不会成为 `/releases/latest`。

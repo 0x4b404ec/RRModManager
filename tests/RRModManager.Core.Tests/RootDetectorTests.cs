@@ -96,11 +96,30 @@ public class RootDetectorTests
     public void JunkFilesAreIgnored()
     {
         var result = RootDetector.Detect(
-            ["__MACOSX/._a.txt", ".DS_Store", "Thumbs.db", "ModName/natives/a.txt"],
+            [
+                "__MACOSX/._a.txt",
+                ".DS_Store",
+                "Thumbs.db",
+                ".gitignore",
+                ".gitattributes",
+                ".git/config",
+                ".vs/settings.json",
+                "ModName/natives/a.txt",
+            ],
             "ModName",
             ProtectedRoots);
 
         Assert.Equal("ModName", result.Root);
+    }
+
+    [Fact]
+    public void GitAndIdeMetadataIsJunk()
+    {
+        Assert.True(RootDetector.IsJunk(".git/config"));
+        Assert.True(RootDetector.IsJunk("ModName/.vs/ProjectSettings.json"));
+        Assert.True(RootDetector.IsJunk(".gitignore"));
+        Assert.True(RootDetector.IsJunk(".gitattributes"));
+        Assert.False(RootDetector.IsJunk("natives/stm/product/file.txt"));
     }
 
     [Fact]

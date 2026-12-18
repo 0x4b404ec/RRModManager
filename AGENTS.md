@@ -56,7 +56,7 @@ web/           Vue 3 + Tailwind 4 + shadcn-vue 约定
 
 ```powershell
 dotnet build
-dotnet test          # 全部 283 个用例必须通过
+dotnet test          # 全部 284 个用例必须通过
 dotnet build src/RRModManager.App   # GUI 也要能编译（需要先 npm install）
 dotnet run --project src/RRModManager.Cli -- --root .\local-data --help
 ```

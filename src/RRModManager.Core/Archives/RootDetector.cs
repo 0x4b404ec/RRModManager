@@ -34,12 +34,31 @@ public static class RootDetector
         ".DS_Store",
         "Thumbs.db",
         ".gitkeep",
+        ".gitattributes",
+        ".gitignore",
+    };
+
+    private static readonly HashSet<string> JunkDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git",
+        ".vs",
     };
 
     public static bool IsJunk(string relativePath)
     {
-        var segments = relativePath.Split('/');
+        var segments = relativePath.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0)
+        {
+            return true;
+        }
+
         if (segments.Length > 1 && segments[0].Equals("__MACOSX", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Fluffy v3.084：忽略版本控制/IDE 目录与 git 元文件，避免整单 out-of-scope。
+        if (segments.Any(segment => JunkDirectoryNames.Contains(segment)))
         {
             return true;
         }
