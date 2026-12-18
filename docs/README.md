@@ -12,6 +12,8 @@
   WebView2 薄宿主 + Vue 的分层、JSON-RPC 通道、前端开发与无人工点击的自检方式。
 - [SF6 开发文档](sf6-development.md)
   街霸 6 的预设/受管路径、REFramework nightly 与 LooseFileLoader、贴图扩展与 CMD RSZ CRC 修复算法、PAK 处理、验证与 Fluffy 更新维护流程。
+- [RRM 与 Slotsloader Manager 对比](sf6-slotsloader-comparison.md)
+  SF6 额外服装槽位加载器机制、对方修复能力清单、许可边界与 RRM 最小集成方案。
 
 ## 维护
 

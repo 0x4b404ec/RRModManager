@@ -443,6 +443,10 @@ for i in range(count):
 - 贴图扩展只改目标路径，不修复 mod 内拼写错误的文件名；
 - `*.pak` 只支持游戏根目录单层通配，不支持子目录 PAK。
 
+## 12.1 相关对比文档
+
+- [RRM 与 Slotsloader Manager 对比](sf6-slotsloader-comparison.md)：额外服装槽位 loader、2026-12-17 RSZ 签名迁移清单、许可边界与分阶段集成方案。
+
 ## 13. 术语
 
 | 术语 | 含义 |
