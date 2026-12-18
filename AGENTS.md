@@ -46,6 +46,12 @@ web/           Vue 3 + Tailwind 4 + shadcn-vue 约定
 9. **写命令持锁**：任何会改 `manifest/journal/selection/library` 的命令必须先 `DataRootLock.Acquire`；只读命令不加锁。长操作通过 `IProgress<OperationProgress>` 上报，CLI 写 stderr、GUI 走 JSON-RPC，不另造一套进度类型。
 10. **宿主不写业务**：`App/` 只做窗口、WebView2 生命周期与 JSON-RPC 转发；所有业务经 `RrmSession`。前端只通过 `RpcClient` 访问数据，禁止直接读写文件。UI 改动必须能通过 `RRModManager.exe --self-test`。
 
+## Fluffy 兼容基线
+
+- SF6 的安装/部署兼容行为直接对齐 Fluffy Mod Manager 最新发布版（截至 2026-12 为 v3.084：包含 v3.057 贴图扩展改写、v3.081 CMD RSZ CRC 修复、v3.084 忽略 `.git` 等）。
+- Fluffy 发布新版本后，先读它的 change-log 与实际行为变化，再更新 RRM 规则和内置 RE_RSZ CRC 映射（`Resources/sf6-rsz-crc.gz`）；不要停留在旧版本或自行猜格式。
+- 需要真机/样本验证时，用 `Sf6CmdFixTests`、`Sf6TextureRewriteTests` 和本地真实 SF6 PAK/Mod 做回归。
+
 ## 命令
 
 ```powershell
