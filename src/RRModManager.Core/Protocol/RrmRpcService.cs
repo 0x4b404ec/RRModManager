@@ -104,7 +104,7 @@ public sealed class RrmRpcService
             var mod = session.LibraryFor(gameKey).Get(modId)
                 ?? throw new UsageException($"游戏 '{gameKey}' 的库里没有 mod '{modId}'");
             var target = RpcParams.GetString(parameters, "target") ?? "zh-CN";
-            var title = (mod.VariantName ?? mod.Name).Trim();
+            var title = (string.IsNullOrWhiteSpace(mod.VariantName) ? mod.Name : mod.VariantName).Trim();
             var description = (mod.Description ?? string.Empty).Trim();
 
             return new

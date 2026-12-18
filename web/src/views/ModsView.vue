@@ -65,9 +65,6 @@ const bundleFilter = ref('')
 /** 当前选中的列表行（mod:<id> 或 bundle:<bundleId>）；默认不选中。 */
 const selectedRowKey = ref<string | null>(null)
 
-/** 单个 mod 中间栏文件列表当前高亮的文件路径。 */
-const selectedFilePath = ref<string | null>(null)
-
 /** 按 modId 缓存的详情预览图。 */
 const previews = ref<Record<string, string>>({})
 
@@ -118,7 +115,7 @@ function isMostlyChinese(text: string): boolean {
 
 function sourceTextFor(mod: StagedMod) {
   return {
-    title: (mod.variantName ?? mod.name ?? '').trim(),
+    title: (mod.variantName?.trim() || mod.name || '').trim(),
     description: (mod.description ?? '').trim(),
   }
 }
@@ -443,7 +440,7 @@ const bundleTree = computed(() => {
 })
 
 function variantLabel(mod: StagedMod) {
-  return (mod.variantName ?? mod.name).trim()
+  return (mod.variantName?.trim() || mod.name).trim()
 }
 
 function variantOrder(mod: StagedMod) {
@@ -804,6 +801,10 @@ const selectedRow = computed<ModRow | null>(() => {
 })
 
 const selectedMod = computed(() => (selectedRow.value?.kind === 'mod' ? selectedRow.value.mod : null))
+const selectedModOptionLabel = computed(() => {
+  const mod = selectedMod.value
+  return mod ? (mod.variantName?.trim() || mod.name) : ''
+})
 const detailMod = computed(() => bundlePicker.value?.hovered ?? selectedMod.value)
 const detailPreview = computed(() => {
   const mod = detailMod.value
@@ -818,6 +819,42 @@ const canUninstallSelected = computed(() => {
   const row = selectedRow.value
   return !!row && rowEnabled(row)
 })
+
+/** 安装/卸载互斥：已安装且（合集）当前勾选与已启用集合一致时显示卸载，否则显示安装。 */
+const showUninstallAction = computed(() => {
+  const row = selectedRow.value
+  if (!row) {
+    return false
+  }
+
+  if (row.kind === 'mod') {
+    return row.mod.enabled
+  }
+
+  const picker = bundlePicker.value
+  if (!picker) {
+    return false
+  }
+
+  const enabledIds = new Set(
+    picker.members.filter((member) => member.enabled && !member.isDummy).map((member) => member.id),
+  )
+  if (enabledIds.size === 0) {
+    return false
+  }
+
+  const selectedIds = new Set(picker.selected)
+  if (selectedIds.size === 0) {
+    return true
+  }
+
+  if (enabledIds.size !== selectedIds.size) {
+    return false
+  }
+
+  return [...enabledIds].every((id) => selectedIds.has(id))
+})
+
 const selectionBusy = computed(() => job.value !== null || gameRunning.value)
 
 watch(visibleRows, (rows) => {
@@ -890,7 +927,6 @@ async function commitRenameRow(row: ModRow) {
 
 function resetSelection() {
   selectedRowKey.value = null
-  selectedFilePath.value = null
   bundlePicker.value = null
   translation.value = null
   translateError.value = ''
@@ -931,13 +967,8 @@ function selectRow(row: ModRow) {
   }
 
   bundlePicker.value = null
-  selectedFilePath.value = row.mod.files[0]?.path ?? null
   void loadPreview(row.mod.id)
   void loadCachedTranslation(row.mod)
-}
-
-function selectFile(path: string) {
-  selectedFilePath.value = path
 }
 
 /** 部署/重命名后刷新选中项的成员引用与默认文件；选中项被删或过滤掉时清空。 */
@@ -962,9 +993,6 @@ function syncSelectionAfterLoad() {
     return
   }
 
-  if (!selectedFilePath.value || !row.mod.files.some((file) => file.path === selectedFilePath.value)) {
-    selectedFilePath.value = row.mod.files[0]?.path ?? null
-  }
   void loadPreview(row.mod.id)
 }
 
@@ -1666,38 +1694,51 @@ const progressFraction = computed(() => {
                 v-for="row in visibleRows"
                 :key="row.key"
                 class="cursor-pointer border-t border-border/60 transition-colors"
-                :class="selectedRowKey === row.key ? 'bg-accent/70' : 'hover:bg-accent/40'"
+                :class="
+                  selectedRowKey === row.key
+                    ? 'bg-accent/70'
+                    : rowEnabled(row)
+                      ? 'bg-primary/5 hover:bg-accent/40'
+                      : 'hover:bg-accent/40'
+                "
                 @click="selectRow(row)"
                 @contextmenu.prevent.stop="openMenu($event, row)"
               >
-                <td class="min-w-0 px-3 py-2">
-                  <input
-                    v-if="editingId === rowEditKey(row)"
-                    id="rrm-rename-input"
-                    v-model="editingName"
-                    class="w-full rounded border border-ring bg-background px-2 py-0.5 text-sm font-medium outline-none"
-                    maxlength="120"
-                    @click.stop
-                    @keydown.enter.prevent="commitRenameRow(row)"
-                    @keydown.esc.prevent="cancelRename"
-                    @blur="commitRenameRow(row)"
+                <td class="relative min-w-0 px-3 py-2">
+                  <span
+                    v-if="rowEnabled(row)"
+                    class="absolute inset-y-1 left-0 w-1 rounded-full bg-primary"
+                    aria-hidden="true"
                   />
-                  <div
-                    v-else
-                    class="flex min-w-0 cursor-text items-center gap-1 font-medium"
-                    :title="rowName(row)"
-                    @dblclick.stop="startRenameRow(row)"
-                  >
-                    <span class="min-w-0 truncate">{{ rowName(row) }}</span>
-                    <span
-                      v-if="row.kind === 'bundle'"
-                      class="shrink-0 rounded bg-primary/15 px-1 py-0.5 text-[11px] font-normal text-primary"
+                  <div :class="rowEnabled(row) ? '' : 'opacity-60'">
+                    <input
+                      v-if="editingId === rowEditKey(row)"
+                      id="rrm-rename-input"
+                      v-model="editingName"
+                      class="w-full rounded border border-ring bg-background px-2 py-0.5 text-sm font-medium outline-none"
+                      maxlength="120"
+                      @click.stop
+                      @keydown.enter.prevent="commitRenameRow(row)"
+                      @keydown.esc.prevent="cancelRename"
+                      @blur="commitRenameRow(row)"
+                    />
+                    <div
+                      v-else
+                      class="flex min-w-0 cursor-text items-center gap-1 font-medium"
+                      :title="rowName(row)"
+                      @dblclick.stop="startRenameRow(row)"
                     >
-                      合集
-                    </span>
-                  </div>
-                  <div class="truncate text-[11px] text-muted-foreground" :title="rowSubtitle(row)">
-                    {{ rowSubtitle(row) }}
+                      <span class="min-w-0 truncate">{{ rowName(row) }}</span>
+                      <span
+                        v-if="row.kind === 'bundle'"
+                        class="shrink-0 rounded bg-primary/15 px-1 py-0.5 text-[11px] font-normal text-primary"
+                      >
+                        合集
+                      </span>
+                    </div>
+                    <div class="truncate text-[11px] text-muted-foreground" :title="rowSubtitle(row)">
+                      {{ rowSubtitle(row) }}
+                    </div>
                   </div>
                 </td>
                 <td class="px-2 py-2 text-right">
@@ -1822,24 +1863,23 @@ const progressFraction = computed(() => {
 
         <template v-else-if="selectedRow?.kind === 'mod'">
           <div class="flex shrink-0 items-center gap-2 border-b border-border/50 px-3 py-2">
-            <span class="text-xs font-medium">选项文件</span>
-            <span class="ml-auto text-[11px] text-muted-foreground">{{ selectedRow.mod.files.length }} 个</span>
+            <span class="text-xs font-medium">选项</span>
           </div>
-          <div class="min-h-0 flex-1 overflow-y-auto p-2">
-            <button
-              v-for="file in selectedRow.mod.files"
-              :key="file.path"
-              type="button"
-              class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors"
-              :class="selectedFilePath === file.path ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50'"
-              :title="file.path"
-              @click="selectFile(file.path)"
+          <div class="min-h-0 flex-1 overflow-y-auto p-3">
+            <div
+              class="tree-row flex cursor-default items-center gap-2 rounded-md bg-accent py-1.5 pr-2"
+              :style="{ paddingLeft: '8px' }"
+              :title="selectedModOptionLabel"
             >
-              <span class="min-w-0 flex-1 truncate">{{ file.path }}</span>
-            </button>
-            <p v-if="selectedRow.mod.files.length === 0" class="px-2 py-6 text-xs text-muted-foreground">
-              该 mod 没有可部署文件。
-            </p>
+              <span class="size-4 shrink-0" />
+              <input
+                class="tree-check shrink-0"
+                type="radio"
+                checked
+                @click.prevent
+              />
+              <span class="min-w-0 flex-1 truncate text-sm">{{ selectedModOptionLabel }}</span>
+            </div>
           </div>
         </template>
 
@@ -1916,6 +1956,7 @@ const progressFraction = computed(() => {
           </span>
           <div class="ml-auto flex flex-wrap items-center gap-2">
             <button
+              v-if="showUninstallAction"
               class="toolbar-button"
               :disabled="selectionBusy || !canUninstallSelected"
               @click="uninstallSelected"
@@ -1923,6 +1964,7 @@ const progressFraction = computed(() => {
               卸载
             </button>
             <button
+              v-else
               class="toolbar-button primary"
               :disabled="selectionBusy || !canInstallSelected"
               @click="installSelected"

@@ -167,9 +167,11 @@ class MockRpc implements RpcClient {
     const stages =
       method === 'mods.import'
         ? [['extract', '解包'], ['analyze', '判定根目录'], ['commit', '写入库']]
-        : method === 'purge.run'
-          ? [['remove', '删除'], ['commit', '更新 manifest']]
-          : [['write', '写入'], ['write', '写入'], ['write', '写入'], ['commit', '写入 manifest']]
+        : method === 'mods.recognize'
+          ? [['scan', '扫描'], ['commit', '整理库']]
+          : method === 'purge.run'
+            ? [['remove', '删除'], ['commit', '更新 manifest']]
+            : [['write', '写入'], ['write', '写入'], ['write', '写入'], ['commit', '写入 manifest']]
 
     for (const [stage, label] of stages) {
       await this.delay(350)
@@ -186,9 +188,11 @@ class MockRpc implements RpcClient {
     const result =
       method === 'mods.import'
         ? { id: 'mock-imported-0001', name: 'Mock Imported', files: 3 }
-        : method === 'purge.run'
-          ? { removed: 3, restored: 0, preserved: [] }
-          : { written: 3, removed: 0, restored: 0 }
+        : method === 'mods.recognize'
+          ? { scanned: 0, imported: 0, removed: 0, failed: [] }
+          : method === 'purge.run'
+            ? { removed: 3, restored: 0, preserved: [] }
+            : { written: 3, removed: 0, restored: 0 }
 
     this.emit('job.done', { jobId, result })
   }

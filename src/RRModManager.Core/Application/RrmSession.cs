@@ -550,13 +550,13 @@ public sealed class RrmSession
                     dummy.AddonFor = candidate.AddonFor;
                     dummy.PackagePath = packagePath;
                     dummy.PackageRoot = packagePath is null ? null : packageRoot;
+                    dummy.VariantName = candidate.Name;
 
                     if (isBundle)
                     {
                         dummy.BundleId = bundleId;
                         dummy.BundleName = bundleName;
                         dummy.BundleVersion = bundleVersion;
-                        dummy.VariantName = candidate.Name;
                     }
 
                     if (!string.IsNullOrWhiteSpace(candidate.Description))
@@ -614,6 +614,7 @@ public sealed class RrmSession
                     mod.PackageRoot = packageRoot;
                     mod.IsDummy = false;
                     mod.AddonFor = candidate.AddonFor;
+                    mod.VariantName = candidate.Name;
                     mod.Files = [];
 
                     var source = GetPackage(package);
@@ -632,7 +633,6 @@ public sealed class RrmSession
                         mod.BundleId = bundleId;
                         mod.BundleName = bundleName;
                         mod.BundleVersion = bundleVersion;
-                        mod.VariantName = candidate.Name;
                     }
 
                     // Fluffy/Nexus 下载包名带站点 mod id：补上来源，检查更新和"打开资源页"就能用。
@@ -680,6 +680,12 @@ public sealed class RrmSession
 
                 imported.AddonFor = candidate.AddonFor;
                 imported.IsDummy = false;
+                if (!string.Equals(imported.VariantName, candidate.Name, StringComparison.Ordinal))
+                {
+                    imported.VariantName = candidate.Name;
+                    changed = true;
+                }
+
                 if (!string.IsNullOrWhiteSpace(candidate.Category) &&
                     !string.Equals(imported.Category, candidate.Category, StringComparison.Ordinal))
                 {
@@ -692,7 +698,6 @@ public sealed class RrmSession
                     imported.BundleId = bundleId;
                     imported.BundleName = bundleName;
                     imported.BundleVersion = bundleVersion;
-                    imported.VariantName = candidate.Name;
                     changed = true;
                 }
 

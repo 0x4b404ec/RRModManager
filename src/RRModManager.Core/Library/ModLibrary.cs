@@ -72,7 +72,7 @@ public sealed class StagedMod
     /// <summary>从来源包名/目录名解析出的版本，优先用于合集行显示。</summary>
     public string? BundleVersion { get; set; }
 
-    /// <summary>变体名（Fluffy 候选 mod 的 modinfo name）。</summary>
+    /// <summary>modinfo.ini 的 name（合集选项与单 mod 均保留；空串表示来源没有 modinfo name）。</summary>
     public string? VariantName { get; set; }
 
     /// <summary>modinfo.ini 的说明，启用时的变体选择窗口用。</summary>
@@ -410,7 +410,7 @@ public sealed class ModLibrary
             changed |= NormalizePreview(mod);
             changed |= NormalizeVersion(mod);
             changed |= NormalizeNexus(mod);
-            changed |= NormalizeCategory(mod);
+            changed |= NormalizeModInfo(mod);
         }
 
         mods = list;
@@ -676,15 +676,35 @@ public sealed class ModLibrary
         return true;
     }
 
-    /// <summary>旧 mods.json 没有 Category：从来源包 / files 目录 / 原目录的 modinfo.ini 补读一次并写回（读不到存空串避免每次重试）。</summary>
-    private bool NormalizeCategory(StagedMod mod)
+    /// <summary>
+    /// 旧 mods.json 缺 Category / modinfo name：从来源包 / files 目录 / 原目录的 modinfo.ini 补读一次并写回。
+    /// Category 读不到存空串、VariantName 读不到也存空串，避免每次加载重试。
+    /// </summary>
+    private bool NormalizeModInfo(StagedMod mod)
     {
-        if (mod.Category is not null)
+        var needsCategory = mod.Category is null;
+        var needsName = mod.VariantName is null;
+        if (!needsCategory && !needsName)
         {
             return false;
         }
 
-        string? category = null;
+        var info = ReadModInfoFor(mod);
+        if (needsCategory)
+        {
+            mod.Category = info?.Category ?? string.Empty;
+        }
+
+        if (needsName)
+        {
+            mod.VariantName = string.IsNullOrWhiteSpace(info?.Name) ? string.Empty : info!.Name!.Trim();
+        }
+
+        return true;
+    }
+
+    private ModInfo? ReadModInfoFor(StagedMod mod)
+    {
         try
         {
             if (mod.PackagePath is { Length: > 0 } package && Io.Fs.FileExists(package))
@@ -699,38 +719,32 @@ public sealed class ModLibrary
                     var text = source.ReadText(key);
                     if (!string.IsNullOrWhiteSpace(text))
                     {
-                        category = ModInfoParser.Parse(text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')).Category;
-                        break;
+                        return ModInfoParser.Parse(text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'));
                     }
                 }
+
+                return null;
             }
-            else
+
+            var directories = new List<string> { FilesDirectory(mod.Id) };
+            if (mod.SourcePath is { Length: > 0 } sourcePath && Io.Fs.DirectoryExists(sourcePath))
             {
-                var directories = new List<string> { FilesDirectory(mod.Id) };
-                if (mod.SourcePath is { Length: > 0 } sourcePath && Io.Fs.DirectoryExists(sourcePath))
-                {
-                    directories.Add(sourcePath);
-                }
+                directories.Add(sourcePath);
+            }
 
-                foreach (var directory in directories)
+            foreach (var directory in directories)
+            {
+                if (Io.Fs.FileExists(Path.Combine(directory, ModInfoParser.ModInfoFileName)))
                 {
-                    if (!Io.Fs.FileExists(Path.Combine(directory, ModInfoParser.ModInfoFileName)))
-                    {
-                        continue;
-                    }
-
-                    category = ModInfoParser.ParseFile(directory).Category;
-                    break;
+                    return ModInfoParser.ParseFile(directory);
                 }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or RrmException)
         {
-            category = null;
         }
 
-        mod.Category = category ?? string.Empty;
-        return true;
+        return null;
     }
 
     private bool NormalizePreview(StagedMod mod)

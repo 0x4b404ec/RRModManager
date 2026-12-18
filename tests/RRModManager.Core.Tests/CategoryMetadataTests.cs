@@ -18,6 +18,7 @@ public class CategoryMetadataTests
 
         var imported = env.Session.Import(source, "test").Mod;
         Assert.Equal("!Characters > Mai", imported.Category);
+        Assert.Equal("Mai C2", imported.VariantName);
         Assert.Equal("!Characters > Mai", env.Session.LibraryFor("test").Get(imported.Id)!.Category);
 
         var rpc = new RrmRpcService(env.Session, new AppIdentity("0.5.11", "test"));
@@ -26,6 +27,7 @@ public class CategoryMetadataTests
         using var document = JsonDocument.Parse(reply!);
         var item = document.RootElement.GetProperty("result")[0];
         Assert.Equal("!Characters > Mai", item.GetProperty("category").GetString());
+        Assert.Equal("Mai C2", item.GetProperty("variantName").GetString());
     }
 
     [Fact]
@@ -45,6 +47,7 @@ public class CategoryMetadataTests
 
         var imported = Assert.Single(env.Session.ImportFluffy("test", zip));
         Assert.Equal("!Characters > Mai", imported.Mod.Category);
+        Assert.Equal("Mai C2", imported.Mod.VariantName);
         Assert.True(imported.Mod.PackagePath is not null);
     }
 
@@ -66,7 +69,7 @@ public class CategoryMetadataTests
             {
                 Id = id,
                 GameKey = "sf6",
-                Name = "Mai C2",
+                Name = "Renamed Mai",
                 SourcePath = Path.Combine(root, "Mai C2.zip"),
                 InstalledAt = DateTimeOffset.Now,
                 Files = [new StagedFile { Path = "natives/a.txt", Sha256 = "x", Size = 1 }],
@@ -75,10 +78,14 @@ public class CategoryMetadataTests
             var reloaded = new ModLibrary(gameRoot, previewRoot, "sf6");
             var mod = Assert.Single(reloaded.List());
             Assert.Equal("!Characters > Mai", mod.Category);
+            Assert.Equal("Mai C2", mod.VariantName);
+            Assert.Equal("Renamed Mai", mod.Name);
 
             // 补读结果已落盘：再次加载不会再触发缺失。
             var second = new ModLibrary(gameRoot, previewRoot, "sf6");
-            Assert.Equal("!Characters > Mai", Assert.Single(second.List()).Category);
+            var secondMod = Assert.Single(second.List());
+            Assert.Equal("!Characters > Mai", secondMod.Category);
+            Assert.Equal("Mai C2", secondMod.VariantName);
             var indexText = File.ReadAllText(library.IndexPath);
             Assert.Contains("!Characters > Mai", indexText, StringComparison.Ordinal);
         }
