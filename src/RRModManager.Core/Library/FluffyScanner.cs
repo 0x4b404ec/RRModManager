@@ -26,7 +26,8 @@ public sealed record FluffyCandidate(
     string? PackagePath = null,
     string? PackageRoot = null,
     IReadOnlyList<PackageFile>? PackageFiles = null,
-    string? PreviewEntry = null);
+    string? PreviewEntry = null,
+    string? Category = null);
 
 /// <summary>Fluffy Mods 目录下的一次导入来源：一个压缩包或一个文件夹。</summary>
 public sealed record FluffyLibraryItem(
@@ -312,7 +313,8 @@ public sealed class FluffyScanner
                 IsDummy: info.IsDummy,
                 Directory: directory,
                 FileCount: fileCount,
-                TotalBytes: totalBytes));
+                TotalBytes: totalBytes,
+                Category: info.Category));
         }
 
         return candidates;
@@ -385,7 +387,8 @@ public sealed class FluffyScanner
                 PackagePath: source.Path,
                 PackageRoot: root,
                 PackageFiles: files,
-                PreviewEntry: preview));
+                PreviewEntry: preview,
+                Category: info.Category));
         }
 
         return candidates;

@@ -5,6 +5,7 @@ using RRModManager.Core.Games;
 using RRModManager.Core.Io;
 using RRModManager.Core.Library;
 using RRModManager.Core.Paths;
+using RRModManager.Core.Sf6;
 
 namespace RRModManager.Core.Planning;
 
@@ -35,10 +36,10 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
         string? BundleId);
 
     /// <summary>
-    /// SF6 旧 CMD 的 CRC 修复要在计划阶段就算出修复后的 SHA/大小，否则 manifest 会记录
-    /// 源文件哈希，导致下次部署误判“磁盘被改动”并反复重写。
+    /// SF6 的各类修复（RSZ 签名迁移、CMD 布局/CRC、mip、swatch、mod PAK 内部迁移）要在计划阶段算出
+    /// 修复后的 SHA/大小，否则 manifest 会记录源文件哈希，导致下次部署误判“磁盘被改动”并反复重写。
     /// </summary>
-    private void ApplySf6CmdFixes(
+    private void ApplySf6Fixes(
         Dictionary<string, DesiredFile> desired,
         List<PlanProblem> problems,
         List<string> notes)
@@ -49,7 +50,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
         }
 
         var pending = desired
-            .Where(kv => Sf6CmdFix.IsCandidate(game, kv.Value.SourcePath))
+            .Where(kv => Sf6FixPipeline.IsCandidate(kv.Value.Path))
             .Select(kv => (kv.Key, File: kv.Value))
             .ToList();
         if (pending.Count == 0)
@@ -57,7 +58,8 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
             return;
         }
 
-        var fixedFiles = 0;
+        using var context = Sf6FixPipeline.CreateContext(game);
+        var allNotes = new List<Sf6FixNote>();
         foreach (var group in pending.GroupBy(
                      item => item.File.PackagePath ?? string.Empty,
                      StringComparer.OrdinalIgnoreCase))
@@ -81,18 +83,19 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                                 PlanProblemKind.MissingSource,
                                 file.Path,
                                 file.ModId,
-                                $"来源压缩包缺少 CMD 文件: {entry}"));
+                                $"来源压缩包缺少 SF6 修复候选文件: {entry}"));
                             continue;
                         }
 
-                        if (Sf6CmdFix.TryFixBytes(bytes, out var fixedBytes, out _))
+                        var outcome = Sf6FixPipeline.Apply(file.Path, bytes, context);
+                        allNotes.AddRange(outcome.Notes);
+                        if (outcome.Changed)
                         {
                             desired[key] = file with
                             {
-                                Sha256 = Hashing.Sha256Bytes(fixedBytes),
-                                Size = fixedBytes.Length,
+                                Sha256 = Hashing.Sha256Bytes(outcome.Data),
+                                Size = outcome.Data.Length,
                             };
-                            fixedFiles++;
                         }
                     }
                 }
@@ -101,19 +104,20 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                     foreach (var (key, file) in group)
                     {
                         var bytes = Fs.ReadAllBytes(file.SourceFullPath);
-                        if (Sf6CmdFix.TryFixBytes(bytes, out var fixedBytes, out _))
+                        var outcome = Sf6FixPipeline.Apply(file.Path, bytes, context);
+                        allNotes.AddRange(outcome.Notes);
+                        if (outcome.Changed)
                         {
                             desired[key] = file with
                             {
-                                Sha256 = Hashing.Sha256Bytes(fixedBytes),
-                                Size = fixedBytes.Length,
+                                Sha256 = Hashing.Sha256Bytes(outcome.Data),
+                                Size = outcome.Data.Length,
                             };
-                            fixedFiles++;
                         }
                     }
                 }
             }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or RrmException)
+            catch (Exception ex) when (ex is IOException or InvalidDataException or RrmException or UnauthorizedAccessException)
             {
                 foreach (var (_, file) in group)
                 {
@@ -121,15 +125,12 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                         PlanProblemKind.MissingSource,
                         file.Path,
                         file.ModId,
-                        $"读取 SF6 CMD 文件失败：{ex.Message}"));
+                        $"读取 SF6 修复文件失败：{ex.Message}"));
                 }
             }
         }
 
-        if (fixedFiles > 0)
-        {
-            notes.Add($"SF6 旧 CMD 结构 CRC 已按 Fluffy v3.081 修复（{fixedFiles} 个文件）");
-        }
+        notes.AddRange(Sf6FixPipeline.FormatSummary(allNotes));
     }
 
     public DeployPlan Build(IReadOnlyList<string> enabledModIds, Manifest? manifest, bool allowOverwrite)
@@ -341,7 +342,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
             }
         }
 
-        ApplySf6CmdFixes(desired, problems, notes);
+        ApplySf6Fixes(desired, problems, notes);
 
         var conflicts = superseded
             .Where(kv => kv.Value.Count > 0 && desired.ContainsKey(kv.Key))

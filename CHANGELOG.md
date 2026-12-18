@@ -1,5 +1,17 @@
 # 更新记录
 
+## 0.5.11-test.3
+
+> 测试版（GitHub prerelease），对齐 Slotsloader 的 SF6 修复能力并重做 MOD 库三栏界面；不会成为 `/releases/latest`。
+
+- SF6 修复对齐 Slotsloader：只读基础/DLC PAK 读取参考 CMD、proof 与当前色板；新增 RSZ 类型签名迁移（6 条，proof 确认）、2023 版 CMD 布局转换、allow-list CRC 升级、贴图 mip 表修复、选人界面 swatch 重建，以及部署的 mod patch PAK 内部 RSZ 签名迁移。
+- 不接入额外服装槽位与 Slots Loader 安装；不做 Replace original 与游戏 PAK 写入，游戏 PAK 只读。
+- MOD 库重做：标题改为 `MOD库`；列表删除启用开关、版本/文件/大小列与悬停预览，只保留名称（副标题：`角色名 - 插槽 - 压缩包格式 - 大小`）与更多操作；副标题解析 modinfo `category` 与 `C+数字` 插槽，旧 mod 自动补读。
+- 合集选项改为页面内三栏「列表 | 选项 | 详细信息」：默认不选中；单 mod 显示只读选项文件并默认高亮第一项；合集二级选项可再次点击取消；右侧详情底部提供「安装/卸载」，顶部改为「卸载全部」；≥1024px 三栏等分，<1024px 纵向堆叠，全程无横向滚动。
+- 删除版本展示与 mod 更新检查逻辑（`mods.checkUpdates`、「检查更新」按钮、版本列与更新提示）；游戏页移除二级侧栏「mod 库 / 部署状态」入口。
+- 全局细窄圆角滚动条：默认隐藏，悬停可滚动容器时显示，自动适配明暗主题。
+- 测试：**301/301 通过**。
+
 ## 0.5.11-test.2
 
 > 测试版（GitHub prerelease），补齐 Fluffy v3.084 垃圾目录忽略并整理 SF6 开发文档。

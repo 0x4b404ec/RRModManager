@@ -29,7 +29,6 @@ internal sealed class JobRunner
         "bepinex.install",
         "bepinex.cleanup",
         "bepinex.check",
-        "mods.checkUpdates",
         "deploy.run",
         "purge.run",
         "update.apply",

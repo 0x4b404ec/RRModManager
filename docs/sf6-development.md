@@ -7,7 +7,7 @@
 - 适用范围：RE Engine `pak-mods` 模式、`sf6` / `streetfighter6` 预设
 - 相关规则：仓库根目录 [`AGENTS.md`](../AGENTS.md)
 
-> 总原则：RRM 只负责“文件从哪来、放到哪、怎么撤”，不负责游戏加载。**不读取、不写入游戏 `.pak`**；松散文件加载交给 REFramework LooseFileLoader。
+> 总原则：RRM 只负责“文件从哪来、放到哪、怎么撤”，不负责游戏加载。**不写游戏 `.pak`**；只读打开基础/DLC PAK 仅用于读取参考 CMD、迁移 proof 与当前色板（见 [SF6 修复对齐设计](superpowers/specs/2026-12-18-sf6-fixes-alignment.md)）；松散文件加载交给 REFramework LooseFileLoader。
 
 ## 1. 快速索引
 
@@ -17,7 +17,8 @@
 | 目标路径映射 / 贴图扩展改写 | [`src/RRModManager.Core/Games/GameDefinition.cs`](../src/RRModManager.Core/Games/GameDefinition.cs) `MapTargetPath` |
 | 部署计划（PAK 改名、冲突、CMD 计划哈希） | [`src/RRModManager.Core/Planning/DeployPlanner.cs`](../src/RRModManager.Core/Planning/DeployPlanner.cs) |
 | 部署执行（事务、临时文件、校验） | [`src/RRModManager.Core/Deployment/Deployer.cs`](../src/RRModManager.Core/Deployment/Deployer.cs) |
-| SF6 CMD CRC 修复 | [`src/RRModManager.Core/Deployment/Sf6CmdFix.cs`](../src/RRModManager.Core/Deployment/Sf6CmdFix.cs) |
+| SF6 CMD CRC 修复（Fluffy 兜底） | [`src/RRModManager.Core/Deployment/Sf6CmdFix.cs`](../src/RRModManager.Core/Deployment/Sf6CmdFix.cs) |
+| SF6 修复对齐（只读 PAK、迁移、布局、mip、swatch、mod PAK） | [`src/RRModManager.Core/Sf6/`](../src/RRModManager.Core/Sf6)（`Sf6GameData`、`KpkaArchive`、`Sf6FixPipeline` 等） |
 | 内置 RSZ CRC 映射 | [`src/RRModManager.Core/Resources/sf6-rsz-crc.gz`](../src/RRModManager.Core/Resources/sf6-rsz-crc.gz) |
 | REFramework nightly / LooseFileLoader | [`src/RRModManager.Core/Prerequisites/PrerequisiteService.cs`](../src/RRModManager.Core/Prerequisites/PrerequisiteService.cs) |
 | 游戏运行检测 | [`src/RRModManager.Core/Games/GameProcessGuard.cs`](../src/RRModManager.Core/Games/GameProcessGuard.cs) |
@@ -141,8 +142,8 @@ re_chunk_000.pak.patch_002.pak
 - 已存在的 patch 编号会被跳过；
 - manifest 记录源路径到 patch 名的对应关系，重复部署复用同一编号；
 - 卸载时按 manifest 删除；
-- **RRM 不读写游戏原始 `.pak`，也不做 PAK invalidation**；
-- `.pak` 内部的贴图和 CMD 不会经过下面两项 loose 修复（与 Fluffy 的 loose-only 限制一致）。
+- **RRM 不写游戏原始 `.pak`，也不做 PAK invalidation / Replace original**（只允许只读基础/DLC PAK 获取参考 CMD、proof、当前色板，见 §12.1）；
+- `.pak` 内部只做 RSZ 签名迁移（`Sf6ModPakFix`，仅作用于部署的 patch PAK 副本）；mod PAK 内的贴图/CMD/swatch 修复不做（保持 Fluffy 的 loose-only 限制）。
 
 ## 5. 兼容修复 A：贴图扩展改写（Fluffy v3.057）
 
@@ -256,23 +257,21 @@ src/RRModManager.Core/Resources/sf6-rsz-crc.gz
 
 ### 6.5 计划与部署集成
 
-`DeployPlanner.ApplySf6CmdFixes`：
+> 2026-12-18 起计划/部署统一走 `DeployPlanner.ApplySf6Fixes` + `Sf6FixPipeline`（见 §12.1）；下面描述的是无游戏 PAK 时仍然保留的 Fluffy v3.081 兜底路径。
 
-- 在构建 `desired` 后，对候选 CMD 读取来源内容（压缩包 entry 或目录文件）；
-- 调用 `Sf6CmdFix.TryFixBytes`；
-- 若修复，更新 `DesiredFile.Sha256/Size` 为修复后的值，并增加计划 note：
+`DeployPlanner.ApplySf6Fixes`（旧名 `ApplySf6CmdFixes`）：
 
-```text
-SF6 旧 CMD 结构 CRC 已按 Fluffy v3.081 修复（N 个文件）
-```
+- 在构建 `desired` 后，对候选 SF6 文件读取来源内容（压缩包 entry 或目录文件）；
+- 调用 `Sf6FixPipeline.Apply`（无参考 CMD 时 `_cmd*.user.2` 内部调用 `Sf6CmdFix.TryFixBytes`）；
+- 若修复，更新 `DesiredFile.Sha256/Size` 为修复后的值，并增加计划 note（含 `SF6 修复：...` / `SF6 警告：...`）；具体修复见 §12.1。
 
 这保证 manifest 记录的是**修复后写入内容**的 SHA256，下一次 `plan/deploy` 不会把修复误判成“磁盘被改过”。
 
 `Deployer`：
 
 - 复制来源到临时文件；
-- 若目标是 SF6 CMD，再调用 `Sf6CmdFix.TryFixBytes` 并写回临时文件；
-- 用临时文件哈希校验 `write.Sha256`（即计划中的修复后哈希）；
+- 若目标是 SF6 候选文件（含根目录 `.pak`），用当前游戏上下文再跑一次 `Sf6FixPipeline.Apply` 并写回临时文件；
+- 用临时文件哈希校验 `write.Sha256`（即计划中的修复后哈希）；游戏在计划后更新导致结果不一致时校验失败并提示重新部署；
 - 通过后才移动到目标。
 
 真实样本（`Cammy Ult Freyna C2 Swap ... 2313 ...`）：
@@ -428,22 +427,37 @@ for i in range(count):
 2. 筛选与 SF6、RE Engine loose 安装、PAK、导入过滤相关的行为变化；
 3. 更新：
    - `GamePresets.cs` / `GameDefinition.cs`（路径映射、预设数据）
-   - `DeployPlanner.cs` / `Deployer.cs` / `Sf6CmdFix.cs`（部署行为）
+   - `DeployPlanner.cs` / `Deployer.cs` / `Core/Sf6/`（部署行为与修复管线）
    - `Resources/sf6-rsz-crc.gz`（RE_RSZ 映射）
-   - 文档与测试（`Sf6TextureRewriteTests`、`Sf6CmdFixTests` 等）；
+   - 文档与测试（`Sf6TextureRewriteTests`、`Sf6CmdFixTests`、`Sf6PaksTests`、`Sf6FixesTests`、`Sf6DeployFixTests` 等）；
 4. 运行全量测试、Web / App 构建、`--self-test` 和本地真实 SF6 回归；
 5. 先发测试版验证，再发正式版。
 
 ## 12. 已知限制
 
-- 不读写游戏 `.pak`，不做 PAK invalidation；`.pak` 内的贴图/CMD 不修复；
-- CMD CRC 映射固定在内置资源中，游戏结构更新后必须随 RRM 发版更新，无法自动从游戏读取；
-- CMD 修复只覆盖 `natives/stm/product/model/**/*_cmd*.user.2`，其他 RSZ 文件不处理；
-- 仅做 CRC 字段修复；若 mod 的 CMD 结构与新游戏版本真正不兼容（字段增减/布局变化），仍需作者更新 mod；
+- 不写游戏原版 `.pak`，不做 PAK invalidation / Replace original / 额外服装槽位；mod `.pak` 内仅做 RSZ 签名迁移，颜色/mip/swatch 不做；
+- 依赖游戏事实的修复（RSZ proof 确认、2023 CMD 布局、allow-list CRC、swatch）需要可读的游戏 PAK 与当前参考文件；不可用/未确认/结构不支持时保持原样并告警，其中 `_cmd*.user.2` 的 CRC 仍走内置 Fluffy v3.081 映射兜底；
+- 内置 `sf6-rsz-crc.gz` 仍随 RRM 发版维护（无参考 CMD 时兜底）；有参考 CMD 时以游戏当前文件为准；
+- 2023 布局/CRC 转换只处理已识别的 CMD 颜色字段布局；字段结构真正不兼容的 mod 仍需作者更新；
 - 贴图扩展只改目标路径，不修复 mod 内拼写错误的文件名；
-- `*.pak` 只支持游戏根目录单层通配，不支持子目录 PAK。
+- `*.pak` 只支持游戏根目录单层通配，不支持子目录 PAK；
+- 不安装/管理 Slots Loader，不接入额外服装槽位；修复管线不依赖 loader 运行。
 
-## 12.1 相关对比文档
+## 12.1 2026-12-18 修复对齐
+
+在 Fluffy v3.084 兼容基线之外，按 Slotsloader Manager 对齐的修复已落地（设计见 [2026-12-18 设计](superpowers/specs/2026-12-18-sf6-fixes-alignment.md)）：
+
+- **只读游戏 PAK**：`Core/Sf6/KpkaArchive` 只读解析 KPKA v4（stored/deflate/SharpCompress ZStandard）；`Sf6GameData` 读取 `re_chunk_000.pak` + `dlc/*.pak` 中的参考 CMD、迁移 proof、当前色板；无任何 PAK 写入方法。
+- **统一修复管线** `Sf6FixPipeline`（计划阶段算修复后哈希，部署阶段对临时文件重复执行并校验）：
+  1. RSZ 类型签名迁移（6 条：2026-12-17 的 5 条 + Aokigahara 1 条，仅 proof 确认后应用；`.scn.20`/`.pfb.17`/`.user.2`）；
+  2. CMD 颜色文件：有参考 CMD 时做 2023 版布局转换、allow-list `0x9E32F1F4` CRC 升级并对其他过期类型告警；无参考时保留 `Sf6CmdFix` 内置 Fluffy 映射兜底；
+  3. TEX mip 表 row pitch/offset/size 修复（头部快速判定，不重编码像素）；
+  4. 选人界面 swatch 文件按游戏当前同路径文件重建，只复制 mod 的颜色 ID；
+  5. mod patch PAK 副本内部 RSZ 签名迁移（修复条目 raw deflate 追加到末尾并重指向条目行；不碰游戏原版 PAK 与 staging 源）。
+- **不安装 Slots Loader**：2026-12-18 后续确认不使用额外服装槽位，已移除官方 loader 安装/更新、远端 pin 清单与设置页卡片；修复管线在部署时离线完成，不依赖 loader。
+- 测试入口：`Sf6PaksTests`、`Sf6FixesTests`、`Sf6DeployFixTests`。
+
+## 12.2 相关对比文档
 
 - [RRM 与 Slotsloader Manager 对比](sf6-slotsloader-comparison.md)：额外服装槽位 loader、2026-12-17 RSZ 签名迁移清单、许可边界与分阶段集成方案。
 

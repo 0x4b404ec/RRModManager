@@ -13,7 +13,7 @@
 - [SF6 开发文档](sf6-development.md)
   街霸 6 的预设/受管路径、REFramework nightly 与 LooseFileLoader、贴图扩展与 CMD RSZ CRC 修复算法、PAK 处理、验证与 Fluffy 更新维护流程。
 - [RRM 与 Slotsloader Manager 对比](sf6-slotsloader-comparison.md)
-  SF6 额外服装槽位加载器机制、对方修复能力清单、许可边界与 RRM 最小集成方案。
+  SF6 修复能力清单、只读游戏 PAK/额外服装槽位机制分析、许可边界与已确认的对齐范围。
 
 ## 维护
 
@@ -28,6 +28,8 @@
 
 - [2026-12-09 设计（M1）](superpowers/specs/2026-12-09-rrmodmanager-design.md)
   部署模型（staging + manifest + 事务日志）、路径白名单、顶层目录判定、CLI 契约与验收标准。改行为先改这里。
+- [2026-12-18 SF6 修复对齐设计](superpowers/specs/2026-12-18-sf6-fixes-alignment.md)
+  只读游戏 PAK 拿参考 CMD/proof、RSZ 签名迁移、2023 CMD 布局、mip/swatch 修复与 mod PAK 内部签名迁移设计（不含 Slots Loader 安装/额外槽位）。
 
 ## 其它
 

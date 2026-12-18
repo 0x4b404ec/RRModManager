@@ -3,7 +3,7 @@
 - 日期：2026-12-18
 - 研究对象：[ZZtaii/slotsloader-manager](https://github.com/ZZtaii/slotsloader-manager)
 - 当前上游快照：Slots Loader `1.42.0.1` / SF6 Mod Suite release `v1.73.5`（见其 `dependencies.json`）
-- 本文是**对比与方案文档**，不包含实现改动。
+- 本文是**对比与方案文档**；2026-12-18 的已确认范围已按 [SF6 修复对齐设计](superpowers/specs/2026-12-18-sf6-fixes-alignment.md) 实现（只读游戏 PAK、RSZ/CMD/布局/mip/swatch/mod PAK 修复）。后续确认**不安装 Slots Loader、不做额外服装槽位与远端 pin 清单**，修复管线不依赖 loader。
 
 ## 0. 结论摘要
 
@@ -11,11 +11,13 @@
 
 | 决定 | 选择 |
 |---|---|
-| 目标 | 先对齐 Slotsloader Manager 的 **SF6 修复能力**，并理解其额外槽位机制 |
-| Loader 来源 | 直接使用 Wael3rd 官方 Slots Loader zip，按 SHA-256 固定批准版本 |
-| 部署范围 | **只做额外服装槽位**（`reframework/costume_mods`），不做 Replace original / PAK 替换 / 配方与助手 |
-| 许可 | RRM 按公开发布处理：不复制 `manager/` 代码；Loader 的 MIT 部分可参考/集成但需保留许可 |
-| 第一步 | 先完成本文档，再决定实现顺序 |
+| 目标 | 对齐 Slotsloader Manager 的 **SF6 修复能力**（2026-12-18 更新） |
+| 游戏 PAK | **允许只读**基础/DLC PAK（参考 CMD、迁移 proof、当前色板）；仍禁止写入/失效化游戏 PAK |
+| 修复范围 | RSZ 签名迁移 + CMD CRC + 2023 CMD 布局 + 贴图 mip 表 + swatch，全部排期与 Slotsloader 对齐 |
+| Loader 安装 | **不安装** Slots Loader、不读取远端批准清单（2026-12-18 后续决定）；只对齐其修复行为 |
+| 额外槽位 | **不接入**：不做 `costume_mods` / 槽位 UI / Replace original / PAK 替换 / 配方与助手 |
+| 许可 | RRM 按公开发布处理：不复制 `manager/` 代码；Loader/MIT 部分可参考并保留许可 |
+| 实现设计 | 见 [`docs/superpowers/specs/2026-12-18-sf6-fixes-alignment.md`](superpowers/specs/2026-12-18-sf6-fixes-alignment.md) |
 
 一句话理解：
 
@@ -116,12 +118,12 @@ Slotsloader Manager 的修复比 RRM 当前实现更深，且大量以**游戏�
 | 修复 | Slotsloader Manager 做法 | RRM 当前状态 | 对齐建议 |
 |---|---|---|---|
 | 贴图后缀升级 | 读游戏当前 tex 版本，升级旧 `143230113` 等后缀 | 已做：目标路径 `.tex.143230113` → `.tex.241101895` | 保留，按新游戏版本更新后缀表 |
-| CMD 结构 CRC（`0x9E32F1F4`） | 从游戏 PAK 读取**当前版本的参考 CMD**（`esf001_001_cmd_000.user.2`），取其当前 CRC；对 allow-list 类型更新旧 CRC | 已做：用内置 `rszsf6.json` 映射更新所有不匹配 typeId；覆盖 `_cmd*.user.2` | 需处理“内置映射随游戏更新过期”问题；见 §4 |
-| 2023 版 CMD 布局转换 | 解析旧 CMD 的 `app.CostumeMaterialData.Cloth` 布局，从游戏参考 CMD 复制 `ShellFurColor` 及 5 个值，重写为当前布局并更新 CRC | 未做 | 需先支持从游戏/参考包读取当前 CMD；优先级低于 CRC migration |
-| 贴图 mip 表修复 | 检查并修复 mip 表 row pitch（内嵌在 Manager `ModFixes`，loader 侧也有同类逻辑） | 未做 | 可独立实现，风险低，收益中等 |
-| Swatch CRC | 旧 `0x02CC614B` → 当前 `0x30F82F2F`，且要求游戏里有对应 swatch 且行结构匹配才转换 | 未做 | 需要 swatch 文件解析与游戏校验；后续 |
-| RSZ 类型签名迁移（scene/user/prefab） | `common/crc_migrations.hpp` / `PakModFixes.cs`：6 条迁移（含 2026-12-17 的 5 条 + 更早 stage 1 条），只把 `old` 改成 `current`，且必须由游戏 proof 文件确认当前签名；支持 loose 文件和 mod 内 PAK，未确认的保留并提示 | 未做：只修 `natives/stm/product/model/**/*_cmd*.user.2` 的 CMD，不处理 `.scn` / `.pfb` / 其他 `.user.2` | **最高优先级**：当前游戏更新后旧 scene/prefab/user 可能无法加载 |
-| mod PAK 内部修复 | 只对 KPKA v4、无 features 的 mod `.pak` 解压目标 entry、修改后以 raw deflate 追加并改表 | 未做（RRM 不写 PAK） | 保持不做，除非以后明确允许改 mod PAK |
+| CMD 结构 CRC（`0x9E32F1F4`） | 从游戏 PAK 读取**当前版本的参考 CMD**（`esf001_001_cmd_000.user.2`），取其当前 CRC；对 allow-list 类型更新旧 CRC | 已实现：有参考 CMD 时用 allow-list `0x9E32F1F4` + 游戏当前 CRC（`Sf6ColourFix`）；无参考时保留内置 `rszsf6` 映射的 Fluffy v3.081 兜底 | 已对齐；游戏 PAK 不可用时降级并提示 |
+| 2023 版 CMD 布局转换 | 解析旧 CMD 的 `app.CostumeMaterialData.Cloth` 布局，从游戏参考 CMD 复制 `ShellFurColor` 及 5 个值，重写为当前布局并更新 CRC | 已实现：`Sf6ColourFix.TryUpgradeLayout`（依赖参考 CMD；不可用则跳过并保留旧文件） | 已对齐 |
+| 贴图 mip 表修复 | 检查并修复 mip 表 row pitch（内嵌在 Manager `ModFixes`，loader 侧也有同类逻辑） | 已实现：`Sf6TextureFix`（pitch 头部修复 + 总长度匹配时重排偏移/尺寸；不可修则告警） | 已对齐 |
+| Swatch CRC | 旧 `0x02CC614B` → 当前 `0x30F82F2F`，且要求游戏里有对应 swatch 且行结构匹配才转换 | 已实现：`Sf6SwatchFix` 读游戏当前同路径文件重建，只复制 mod 的颜色 ID | 已对齐 |
+| RSZ 类型签名迁移（scene/user/prefab） | `common/crc_migrations.hpp` / `PakModFixes.cs`：6 条迁移（含 2026-12-17 的 5 条 + 更早 stage 1 条），只把 `old` 改成 `current`，且必须由游戏 proof 文件确认当前签名；支持 loose 文件和 mod 内 PAK，未确认的保留并提示 | 已实现：`Sf6Migrations` + `Sf6GameData`（proof 确认）；覆盖 `.scn.20` / `.pfb.17` / `.user.2` | 已对齐 |
+| mod PAK 内部修复 | 只对 KPKA v4、无 features 的 mod `.pak` 解压目标 entry、修改后以 raw deflate 追加并改表 | 已实现签名迁移部分：`Sf6ModPakFix` 只改 RRM 部署的 mod patch PAK 副本；不做其他 PAK 改写 | 已对齐（不写游戏原版 PAK） |
 | 文件/图片/`.git` 忽略 | 导入与打包时跳过无关文件 | 已做：RootDetector 忽略 `.git`/`.vs`/`.git*`、metadata/图片 | 保持 |
 | 运行中/外部工具保护 | 检查 SF6 运行、外部 manager 运行、外部改动检测 | 已做部分：游戏运行中拒绝写 | 按 RRM 现状继续 |
 
@@ -273,9 +275,11 @@ RRM 应遵守：
   - 卸载后目录清理，不影响其他 outfit；
   - 跨角色/路径越界被拒绝。
 
-## 8. 待确认（下一轮）
+## 8. 已确认（2026-12-18 更新）
 
-1. §4.3：是否允许 RRM **只读** 游戏 `.pak` 以获取参考 CMD/proof？还是先走“内置映射 + 版本更新”保守路线？
-2. 阶段 1 的修复优先级：只做 RSZ 签名迁移/CRC，还是同时排期 2023 CMD 布局、mip、swatch？
-3. 额外槽位 UI/命名与 RRM 现有 Fluffy 选项树如何整合：作为新部署模式，还是单独的“安装为额外服装”动作？
-4. Loader 版本 pin 的更新责任：每次 RRM 发版手工更新，还是启动时读取 RRM 自己的远端批准清单？
+1. 允许 RRM **只读**游戏基础/DLC `.pak` 获取参考 CMD、proof 与当前色板；不写游戏 PAK。
+2. RSZ 签名迁移/CRC 优先，并**同时排期** 2023 CMD 布局、贴图 mip 表、swatch 修复，与 Slotsloader 对齐。
+3. **不接入额外服装槽位**；阶段 3（`costume_mods` / 槽位 UI）取消。
+4. **不安装 Slots Loader**、不做远端 pin 清单（2026-12-18 后续决定）；修复管线独立于 loader，不创建/管理 `costume_mods` 槽位。
+
+详细实现方案、文件划分与测试/验收见 [2026-12-18 SF6 修复对齐设计](superpowers/specs/2026-12-18-sf6-fixes-alignment.md)。

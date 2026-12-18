@@ -145,23 +145,6 @@ public class NexusClientTests
     }
 
     [Fact]
-    public void SelectLatestVersionIgnoresOldVersions()
-    {
-        var versions = new[]
-        {
-            new NexusFileVersion("1", "10", "file", "1.0", "old_version", DateTimeOffset.Now, 1, true, null),
-            new NexusFileVersion("2", "11", "file", "1.1", "main", DateTimeOffset.Now.AddDays(-1), 1, false, null),
-            new NexusFileVersion("3", "12", "file", "1.2", "main", DateTimeOffset.Now, 1, true, null),
-        };
-
-        var latest = NexusClient.SelectLatestVersion(versions);
-
-        Assert.NotNull(latest);
-        Assert.Equal("1.2", latest!.Version);
-        Assert.Equal("12", latest.GameScopedId);
-    }
-
-    [Fact]
     public async Task ResumesPartialDownloadWithRange()
     {
         using var workspace = new TempWorkspace();

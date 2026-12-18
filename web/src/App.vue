@@ -352,8 +352,7 @@ function onDragStrip(event: MouseEvent) {
         @reorder-rail="setRailOrder"
       />
       <Sidebar
-        :games="games"
-        :context="context"
+        v-if="context === 'home'"
         :page="page"
         :download-count="activeDownloads"
         @navigate="onNavigate"

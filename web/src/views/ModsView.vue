@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AlertTriangle,
   ExternalLink,
@@ -13,13 +13,12 @@ import {
   RefreshCw,
   RotateCcw,
   Trash2,
-  X,
   ChevronDown,
 } from '@lucide/vue'
 import { openExternal, rpc } from '../rpc'
 import { runJob, type JobProgress } from '../jobs'
 import { formatBytes as formatSize } from '../format'
-import type { FluffyCandidate, ModUpdateInfo, StagedMod } from '../types'
+import type { FluffyCandidate, StagedMod } from '../types'
 import Progress from '../components/ui/Progress.vue'
 import ConfirmDialog from '../components/ui/ConfirmDialog.vue'
 
@@ -38,17 +37,7 @@ const mods = ref<StagedMod[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
 const filter = ref('')
-
-/** mod 行悬停预览：350ms 延迟、图片按 modId 缓存（null 表示没有预览）。 */
-const hoverPreview = ref<{ src: string; x: number; y: number } | null>(null)
-const previewCache = new Map<string, string | null>()
-let previewHoverTimer: number | null = null
-let previewHoverKey: string | null = null
-let previewHoverX = 0
-let previewHoverY = 0
-const PREVIEW_SIZE = 240
-const PREVIEW_GAP = 18
-const PREVIEW_MARGIN = 12
+const notice = ref<string | null>(null)
 const importMenuOpen = ref(false)
 const job = ref<(JobProgress & { label: string }) | null>(null)
 const gameRunning = ref(false)
@@ -73,12 +62,20 @@ const confirmDialog = ref<{
 /** 合集选项很多时按名称过滤；空字符串表示不过滤。 */
 const bundleFilter = ref('')
 
-/** Fluffy 合集：启用某个变体时弹窗选择选项；Dummymod 用于二级分组。 */
+/** 当前选中的列表行（mod:<id> 或 bundle:<bundleId>）；默认不选中。 */
+const selectedRowKey = ref<string | null>(null)
+
+/** 单个 mod 中间栏文件列表当前高亮的文件路径。 */
+const selectedFilePath = ref<string | null>(null)
+
+/** 按 modId 缓存的详情预览图。 */
+const previews = ref<Record<string, string>>({})
+
+/** Fluffy 合集：选中合集行时在中间栏编辑选项（selected=已勾选，hovered=详情展示项）。 */
 const bundlePicker = ref<{
   bundleName: string
   members: StagedMod[]
   selected: string[]
-  previews: Record<string, string>
   hovered: StagedMod | null
   expanded: Record<string, boolean>
 } | null>(null)
@@ -127,17 +124,17 @@ function sourceTextFor(mod: StagedMod) {
 }
 
 const hoveredSourceText = computed(() => {
-  const mod = bundlePicker.value?.hovered
+  const mod = detailMod.value
   return mod ? sourceTextFor(mod) : { title: '', description: '' }
 })
 
 const hoveredTranslationActive = computed(() => {
-  const mod = bundlePicker.value?.hovered
+  const mod = detailMod.value
   return !!mod && translation.value?.modId === mod.id
 })
 
 const hoveredTitle = computed(() => {
-  const mod = bundlePicker.value?.hovered
+  const mod = detailMod.value
   if (!mod) return ''
   if (hoveredTranslationActive.value && !translation.value?.showOriginal) {
     return translation.value?.title ?? ''
@@ -178,8 +175,8 @@ const batchConfirmMessage = computed(
     '已缓存或主要是中文的备注会直接跳过；翻译期间可以随时停止。',
 )
 
-function hoverBundleRow(mod: StagedMod) {
-  const changed = bundlePicker.value?.hovered?.id !== mod.id
+function setBundleHovered(mod: StagedMod | null) {
+  const changed = bundlePicker.value?.hovered?.id !== mod?.id
   if (bundlePicker.value) {
     bundlePicker.value.hovered = mod
   }
@@ -187,8 +184,14 @@ function hoverBundleRow(mod: StagedMod) {
   translateError.value = ''
   if (changed) {
     translation.value = null
-    void loadCachedTranslation(mod)
+    if (mod) {
+      void loadCachedTranslation(mod)
+    }
   }
+}
+
+function hoverBundleRow(mod: StagedMod) {
+  setBundleHovered(mod)
 }
 
 /** 缓存命中时默认显示译文；只查本地缓存，不触发网络。 */
@@ -207,7 +210,7 @@ async function loadCachedTranslation(mod: StagedMod) {
     }>('text.cachedTranslation', { gameKey, modId: mod.id })
 
     if (seq !== translationLookupSeq ||
-        bundlePicker.value?.hovered?.id !== mod.id ||
+        detailMod.value?.id !== mod.id ||
         translation.value !== null) {
       return
     }
@@ -237,7 +240,7 @@ async function loadCachedTranslation(mod: StagedMod) {
 }
 
 function startTranslation() {
-  const mod = bundlePicker.value?.hovered
+  const mod = detailMod.value
   if (!mod || translating.value || batchTranslating.value) return
   translationLookupSeq++
   translateError.value = ''
@@ -260,7 +263,7 @@ async function confirmTranslation() {
 }
 
 async function runTranslation() {
-  const mod = bundlePicker.value?.hovered
+  const mod = detailMod.value
   if (!mod || translating.value) return
   const source = hoveredSourceText.value
   translating.value = true
@@ -284,8 +287,8 @@ async function runTranslation() {
           })
         : Promise.resolve({ text: '' }),
     ])
-    // 请求期间可能已悬停到别的选项，结果只回填给发起时的 mod。
-    if (bundlePicker.value?.hovered?.id !== mod.id) return
+    // 请求期间可能已切到别的选项/mod，结果只回填给发起时的 mod。
+    if (detailMod.value?.id !== mod.id) return
     translation.value = {
       modId: mod.id,
       title: title.text || source.title,
@@ -294,7 +297,7 @@ async function runTranslation() {
       awaitingConfirm: false,
     }
   } catch (caught) {
-    if (bundlePicker.value?.hovered?.id !== mod.id) return
+    if (detailMod.value?.id !== mod.id) return
     translation.value = null
     translateError.value = caught instanceof Error ? caught.message : String(caught)
   } finally {
@@ -514,6 +517,21 @@ const bundleRows = computed<PickerRow[]>(() => {
   return rows
 })
 
+// 筛选后若当前悬停项被过滤掉，自动切到第一条可见的非 Dummy 选项；没有可见项时显示空态占位。
+watch(bundleFilter, () => {
+  const picker = bundlePicker.value
+  if (!picker) {
+    return
+  }
+
+  const rows = bundleRows.value
+  if (picker.hovered && rows.some((row) => row.mod.id === picker.hovered?.id)) {
+    return
+  }
+
+  setBundleHovered(rows.find((row) => !row.mod.isDummy)?.mod ?? null)
+})
+
 function toggleGroup(modId: string) {
   if (!bundlePicker.value) {
     return
@@ -562,15 +580,6 @@ function toggleAllGroups() {
   const anyExpanded = ids.some((id) => bundlePicker.value?.expanded[id])
   bundlePicker.value.expanded = Object.fromEntries(ids.map((id) => [id, !anyExpanded]))
 }
-
-/** Nexus 更新检查结果（只在用户点「检查更新」后填充）。 */
-const updates = ref<Record<string, ModUpdateInfo>>({})
-const checkingUpdates = ref(false)
-const updateSummary = ref<string | null>(null)
-
-const updateCount = computed(
-  () => Object.values(updates.value).filter((item) => item.hasUpdate).length,
-)
 
 /** 宿主拦截 WebView2 的打开/下载，把真实路径转成这个事件；页面负责导入。 */
 function onFilesDropped(event: Event) {
@@ -624,9 +633,9 @@ async function load(recognize = false) {
       })
 
       if (result.imported > 0) {
-        updateSummary.value = `已识别 ${result.imported} 个包`
+        notice.value = `已识别 ${result.imported} 个包`
       } else if (result.removed > 0) {
-        updateSummary.value = `已清理 ${result.removed} 个失效条目`
+        notice.value = `已清理 ${result.removed} 个失效条目`
       }
 
       if (result.failed.length > 0) {
@@ -635,6 +644,7 @@ async function load(recognize = false) {
     }
 
     mods.value = await rpc.call<StagedMod[]>('mods.list', { gameKey: props.gameKey })
+    syncSelectionAfterLoad()
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
   } finally {
@@ -649,7 +659,7 @@ type ModRow =
   | { kind: 'mod'; key: string; mod: StagedMod }
   | { kind: 'bundle'; key: string; name: string; members: StagedMod[] }
 
-/** 同一 bundleId 的多个变体在库里只显示一行；启用时再弹窗选变体。 */
+/** 同一 bundleId 的多个变体在库里只显示一行；选中后在中间栏编辑选项。 */
 const rows = computed<ModRow[]>(() => {
   const bundles = new Map<string, StagedMod[]>()
   const result: ModRow[] = []
@@ -692,97 +702,6 @@ function rowEnabledMembers(row: ModRow) {
   return rowMembers(row).filter((mod) => mod.enabled)
 }
 
-function previewCandidates(row: ModRow) {
-  if (row.kind === 'mod') {
-    return [row.mod.id]
-  }
-
-  const enabled = rowEnabledMembers(row)
-  const rest = row.members.filter((mod) => !mod.isDummy && !enabled.includes(mod))
-  return [...enabled, ...rest].map((mod) => mod.id)
-}
-
-function clampPreviewPosition(x: number, y: number) {
-  let left = x + PREVIEW_GAP
-  if (left + PREVIEW_SIZE > window.innerWidth - PREVIEW_MARGIN) {
-    left = x - PREVIEW_SIZE - PREVIEW_GAP
-  }
-  left = Math.max(PREVIEW_MARGIN, Math.min(left, window.innerWidth - PREVIEW_SIZE - PREVIEW_MARGIN))
-
-  let top = y + PREVIEW_GAP
-  if (top + PREVIEW_SIZE > window.innerHeight - PREVIEW_MARGIN) {
-    top = window.innerHeight - PREVIEW_SIZE - PREVIEW_MARGIN
-  }
-  top = Math.max(PREVIEW_MARGIN, top)
-  return { x: left, y: top }
-}
-
-function startHoverPreview(event: MouseEvent, row: ModRow) {
-  previewHoverKey = row.key
-  previewHoverX = event.clientX
-  previewHoverY = event.clientY
-  if (previewHoverTimer !== null) {
-    window.clearTimeout(previewHoverTimer)
-  }
-  hoverPreview.value = null
-
-  const key = row.key
-  previewHoverTimer = window.setTimeout(() => {
-    previewHoverTimer = null
-    void showHoverPreview(key, row)
-  }, 350)
-}
-
-function moveHoverPreview(event: MouseEvent) {
-  previewHoverX = event.clientX
-  previewHoverY = event.clientY
-  if (hoverPreview.value) {
-    const position = clampPreviewPosition(previewHoverX, previewHoverY)
-    hoverPreview.value = { ...hoverPreview.value, ...position }
-  }
-}
-
-function clearHoverPreview() {
-  previewHoverKey = null
-  if (previewHoverTimer !== null) {
-    window.clearTimeout(previewHoverTimer)
-    previewHoverTimer = null
-  }
-  hoverPreview.value = null
-}
-
-async function resolvePreview(row: ModRow) {
-  if (!props.gameKey) return null
-
-  for (const modId of previewCandidates(row)) {
-    if (previewCache.has(modId)) {
-      const cached = previewCache.get(modId)
-      if (cached) return cached
-      continue
-    }
-
-    try {
-      const result = await rpc.call<{ preview?: string | null }>('mods.preview', {
-        gameKey: props.gameKey,
-        modId,
-      })
-      const preview = result.preview ?? null
-      previewCache.set(modId, preview)
-      if (preview) return preview
-    } catch {
-      previewCache.set(modId, null)
-    }
-  }
-  return null
-}
-
-async function showHoverPreview(key: string, row: ModRow) {
-  const src = await resolvePreview(row)
-  if (!src || previewHoverKey !== key) return
-  const position = clampPreviewPosition(previewHoverX, previewHoverY)
-  hoverPreview.value = { src, ...position }
-}
-
 function rowName(row: ModRow) {
   return row.kind === 'mod' ? row.mod.name : row.name
 }
@@ -803,46 +722,64 @@ function rowBytes(row: ModRow) {
   return total
 }
 
-function rowFileCount(row: ModRow) {
-  return rowMembers(row).reduce((sum, mod) => sum + mod.files.length, 0)
+const UNKNOWN_CHARACTER = '未知角色'
+const UNKNOWN_SLOT = '未知插槽'
+
+function characterName(category?: string | null) {
+  if (!category) return ''
+  const parts = category.split('>').map((part) => part.trim()).filter(Boolean)
+  const last = parts[parts.length - 1]
+  return last && !last.startsWith('!') ? last : ''
 }
 
-function rowVersion(row: ModRow) {
-  if (row.kind === 'bundle') {
-    const bundleVersion = row.members.find((mod) => mod.bundleVersion)?.bundleVersion
-    if (bundleVersion) return bundleVersion
-  }
-
-  const enabled = rowEnabledMembers(row)
-  if (enabled.length === 1) return displayVersion(enabled[0])
-  if (enabled.length > 1) return `${enabled.length} 个选项`
-  return row.kind === 'mod' ? displayVersion(row.mod) : null
+function slotFromText(text?: string | null) {
+  if (!text) return ''
+  const match = text.match(/(?:^|[^A-Za-z0-9])C(\d+)(?![0-9])/i)
+  return match ? `C${match[1]}` : ''
 }
 
-/** 合集行也显示更新提示：优先看已启用的变体，否则看任意变体。 */
-function rowUpdate(row: ModRow) {
-  if (row.kind === 'mod') {
-    return updates.value[row.mod.id] ?? null
-  }
+function sourceBaseName(path?: string | null) {
+  return (path ?? '').split(/[\\/]/).filter(Boolean).pop() ?? ''
+}
 
-  const enabled = rowEnabledMembers(row)
-  const candidates = enabled.length > 0 ? enabled : row.members
-  return candidates.map((mod) => updates.value[mod.id]).find((update) => update?.hasUpdate) ?? null
+function modSlot(mod: StagedMod) {
+  for (const text of [mod.variantName, mod.name, mod.addonFor]) {
+    const slot = slotFromText(text)
+    if (slot) return slot
+  }
+  return slotFromText(sourceBaseName(mod.packagePath ?? mod.sourcePath))
+}
+
+function archiveFormat(mod: StagedMod) {
+  const packageName = sourceBaseName(mod.packagePath)
+  const sourceName = sourceBaseName(mod.sourcePath)
+  const name = packageName || sourceName
+  if (!mod.packagePath && !/\.(zip|7z|rar|tar|gz|tgz|bz2|xz|lz)$/i.test(name)) {
+    return '文件夹'
+  }
+  const match = name.match(/\.([^.]+)$/)
+  return match ? match[1].toUpperCase() : '文件夹'
+}
+
+function distinctValues(values: string[]) {
+  return [...new Set(values.filter((value) => value.length > 0))]
 }
 
 function rowSubtitle(row: ModRow) {
-  if (row.kind === 'mod') {
-    return row.mod.bundleId
-      ? `合集 ${row.mod.bundleName} · ${resourceName(row.mod)}`
-      : resourceName(row.mod)
-  }
-
-  const enabled = rowEnabledMembers(row)
-  const optionCount = row.members.filter((mod) => !mod.isDummy).length
-  const picked = enabled.length > 0
-    ? `已启用 ${enabled.map((mod) => mod.variantName ?? mod.name).join('、')}`
-    : '未选择选项'
-  return `${optionCount} 个选项 · ${picked}`
+  const members = rowMembers(row)
+  const characters = distinctValues(members.map((mod) => characterName(mod.category)))
+  const slots = distinctValues(members.map(modSlot))
+  const formats = distinctValues(members.map(archiveFormat))
+  const character = characters.length === 0
+    ? UNKNOWN_CHARACTER
+    : characters.length === 1 ? characters[0] : '多角色'
+  const slot = slots.length === 0
+    ? UNKNOWN_SLOT
+    : slots.length === 1 ? slots[0] : '多插槽'
+  const format = formats.length === 0
+    ? '文件夹'
+    : formats.length === 1 ? formats[0] : '多格式'
+  return `${character} - ${slot} - ${format} - ${formatSize(rowBytes(row))}`
 }
 
 function rowMatches(row: ModRow, keyword: string) {
@@ -850,7 +787,8 @@ function rowMatches(row: ModRow, keyword: string) {
     mod.name.toLowerCase().includes(keyword) ||
     resourceName(mod).toLowerCase().includes(keyword) ||
     mod.id.toLowerCase().includes(keyword),
-  ) || rowName(row).toLowerCase().includes(keyword)
+  ) || rowName(row).toLowerCase().includes(keyword) ||
+    rowSubtitle(row).toLowerCase().includes(keyword)
 }
 
 const visibleRows = computed(() => {
@@ -858,6 +796,34 @@ const visibleRows = computed(() => {
   const list = keyword ? rows.value.filter((row) => rowMatches(row, keyword)) : [...rows.value]
 
   return list.sort((a, b) => rowName(a).localeCompare(rowName(b)))
+})
+
+const selectedRow = computed<ModRow | null>(() => {
+  const key = selectedRowKey.value
+  return key ? rows.value.find((row) => row.key === key) ?? null : null
+})
+
+const selectedMod = computed(() => (selectedRow.value?.kind === 'mod' ? selectedRow.value.mod : null))
+const detailMod = computed(() => bundlePicker.value?.hovered ?? selectedMod.value)
+const detailPreview = computed(() => {
+  const mod = detailMod.value
+  return mod ? previews.value[mod.id] ?? null : null
+})
+const canInstallSelected = computed(() => {
+  const row = selectedRow.value
+  if (!row) return false
+  return row.kind === 'mod' || (bundlePicker.value?.selected.length ?? 0) > 0
+})
+const canUninstallSelected = computed(() => {
+  const row = selectedRow.value
+  return !!row && rowEnabled(row)
+})
+const selectionBusy = computed(() => job.value !== null || gameRunning.value)
+
+watch(visibleRows, (rows) => {
+  if (selectedRowKey.value && !rows.some((row) => row.key === selectedRowKey.value)) {
+    resetSelection()
+  }
 })
 
 const entryCount = computed(() => rows.value.length)
@@ -875,11 +841,6 @@ function resourceName(mod: StagedMod) {
   if (mod.nexus?.name) return mod.nexus.name
   const fileName = mod.sourcePath.split(/[\\/]/).filter(Boolean).pop() ?? ''
   return fileName || mod.id
-}
-
-/** 版本以 modinfo/Nexus 文件版本为准；两边都没有才显示 —。 */
-function displayVersion(mod: StagedMod) {
-  return mod.version ?? mod.nexus?.version ?? null
 }
 
 function notifyChanged() {
@@ -927,30 +888,84 @@ async function commitRenameRow(row: ModRow) {
   }
 }
 
-async function toggleRow(row: ModRow) {
-  if (row.kind === 'mod') {
-    await toggle(row.mod)
-    return
+function resetSelection() {
+  selectedRowKey.value = null
+  selectedFilePath.value = null
+  bundlePicker.value = null
+  translation.value = null
+  translateError.value = ''
+  batchNote.value = ''
+  batchConfirmOpen.value = false
+  if (batchTranslating.value) {
+    batchCancelRequested.value = true
   }
-
-  // 合集开关始终打开选项窗口：已启用时也用它调整/全部停用。
-  openBundlePicker(row.members[0])
+  translationLookupSeq++
 }
 
-async function toggle(mod: StagedMod) {
-  if (mod.enabled) {
-    // 停用不弹窗：只关掉当前这个变体。
-    await setEnabled(mod, false)
+function selectRow(row: ModRow) {
+  if (selectedRowKey.value === row.key) {
     return
   }
 
-  const members = bundleMembers(mod)
-  if (members.length > 1) {
-    openBundlePicker(mod)
+  resetSelection()
+  selectedRowKey.value = row.key
+  if (row.kind === 'bundle') {
+    const hovered = row.members.find((member) => !member.isDummy) ?? null
+    bundleFilter.value = ''
+    bundlePicker.value = {
+      bundleName: row.name,
+      members: row.members,
+      selected: row.members
+        .filter((member) => member.enabled && !member.isDummy)
+        .map((member) => member.id),
+      hovered,
+      expanded: {},
+    }
+    if (hovered) {
+      void loadCachedTranslation(hovered)
+    }
+    for (const member of row.members) {
+      void loadPreview(member.id)
+    }
     return
   }
 
-  await setEnabled(mod, true)
+  bundlePicker.value = null
+  selectedFilePath.value = row.mod.files[0]?.path ?? null
+  void loadPreview(row.mod.id)
+  void loadCachedTranslation(row.mod)
+}
+
+function selectFile(path: string) {
+  selectedFilePath.value = path
+}
+
+/** 部署/重命名后刷新选中项的成员引用与默认文件；选中项被删或过滤掉时清空。 */
+function syncSelectionAfterLoad() {
+  const key = selectedRowKey.value
+  if (!key) {
+    return
+  }
+
+  const row = rows.value.find((item) => item.key === key)
+  if (!row) {
+    resetSelection()
+    return
+  }
+
+  if (row.kind === 'bundle') {
+    const picker = bundlePicker.value
+    if (picker) {
+      picker.members = row.members
+      picker.bundleName = row.name
+    }
+    return
+  }
+
+  if (!selectedFilePath.value || !row.mod.files.some((file) => file.path === selectedFilePath.value)) {
+    selectedFilePath.value = row.mod.files[0]?.path ?? null
+  }
+  void loadPreview(row.mod.id)
 }
 
 function bundleMembers(mod: StagedMod) {
@@ -970,8 +985,7 @@ async function setEnabled(mod: StagedMod, enabled: boolean) {
     return
   }
 
-  // 开关本身就是"应用"：不再要求用户额外点一次部署。
-  await applyChanges(enabled ? `启用 ${mod.name}` : `停用 ${mod.name}`)
+  await applyChanges(enabled ? `安装 ${mod.name}` : `卸载 ${mod.name}`)
 }
 
 /** 一次改多个变体的启用状态，再统一部署一次。 */
@@ -995,46 +1009,20 @@ async function setManyEnabled(members: StagedMod[], selectedIds: string[], label
   await applyChanges(label)
 }
 
-function openBundlePicker(mod: StagedMod) {
-  const members = bundleMembers(mod)
-  const hovered = members.find((member) => !member.isDummy) ?? members[0] ?? null
-  bundleFilter.value = ''
-  translation.value = null
-  translateError.value = ''
-  batchNote.value = ''
-  batchConfirmOpen.value = false
-  if (batchTranslating.value) {
-    batchCancelRequested.value = true
-  }
-  translationLookupSeq++
-  bundlePicker.value = {
-    bundleName: mod.bundleName ?? mod.name,
-    members,
-    selected: members
-      .filter((member) => member.enabled && !member.isDummy)
-      .map((member) => member.id),
-    previews: {},
-    hovered,
-    expanded: {},
-  }
-
-  if (hovered) {
-    void loadCachedTranslation(hovered)
-  }
-
-  for (const member of members) {
-    void loadPreview(member.id)
-  }
-}
+const previewAttempted = new Set<string>()
 
 async function loadPreview(modId: string) {
+  if (previews.value[modId] || previewAttempted.has(modId)) {
+    return
+  }
+  previewAttempted.add(modId)
   try {
     const result = await rpc.call<{ preview?: string | null }>('mods.preview', {
       gameKey: props.gameKey,
       modId,
     })
-    if (bundlePicker.value && result.preview) {
-      bundlePicker.value.previews[modId] = result.preview
+    if (result.preview) {
+      previews.value = { ...previews.value, [modId]: result.preview }
     }
   } catch {
     // 预览图缺失不影响选择。
@@ -1052,7 +1040,7 @@ function toggleBundleMember(modId: string) {
     : [...selected, modId]
 }
 
-/** 二级分组里的选项是单选：选中一个，清掉同组其它选项。 */
+/** 二级分组里的选项单选，但再次点击已选项可以取消（允许整组不选）。 */
 function selectBundleChild(mod: StagedMod) {
   if (!bundlePicker.value) {
     return
@@ -1063,31 +1051,50 @@ function selectBundleChild(mod: StagedMod) {
     .filter((member) => !member.isDummy && (member.addonFor ?? '').trim().toLowerCase() === group)
     .map((member) => member.id)
 
+  if (bundlePicker.value.selected.includes(mod.id)) {
+    bundlePicker.value.selected = bundlePicker.value.selected.filter((id) => id !== mod.id)
+    return
+  }
+
   bundlePicker.value.selected = [
     ...bundlePicker.value.selected.filter((id) => !siblings.includes(id)),
     mod.id,
   ]
 }
 
-async function confirmBundleSelection() {
-  if (!bundlePicker.value) {
+/** 详情栏底部「安装」：单 mod 启用整包，合集应用当前勾选集合。 */
+async function installSelected() {
+  const row = selectedRow.value
+  if (!row || selectionBusy.value) {
     return
   }
 
-  const picker = bundlePicker.value
-  bundlePicker.value = null
-  await setManyEnabled(picker.members, picker.selected, `应用 ${picker.bundleName} 的选项`)
+  if (row.kind === 'bundle') {
+    const picker = bundlePicker.value
+    if (!picker || picker.selected.length === 0) {
+      return
+    }
+    await setManyEnabled(picker.members, picker.selected, `安装 ${picker.bundleName} 的选项`)
+    return
+  }
+
+  await setEnabled(row.mod, true)
 }
 
-/** 合集里全部停用（包括已启用的选项）。 */
-async function disableBundle() {
-  if (!bundlePicker.value) {
+/** 详情栏底部「卸载」：单 mod 卸载自身，合集卸载该合集全部已安装变体。 */
+async function uninstallSelected() {
+  const row = selectedRow.value
+  if (!row || selectionBusy.value || !rowEnabled(row)) {
     return
   }
 
-  const picker = bundlePicker.value
-  bundlePicker.value = null
-  await setManyEnabled(picker.members, [], `停用 ${picker.bundleName}`)
+  if (row.kind === 'bundle') {
+    const members = bundlePicker.value?.members ?? row.members
+    await setManyEnabled(members, [], `卸载 ${row.name}`)
+    return
+  }
+
+  await setEnabled(row.mod, false)
 }
 
 async function applyChanges(label: string) {
@@ -1133,7 +1140,7 @@ async function importFromFolder() {
 
 async function importFluffyLibrary(path: string) {
   error.value = null
-  updateSummary.value = null
+  notice.value = null
   try {
     const result = await runWithProgress<{
       imported: number
@@ -1148,7 +1155,7 @@ async function importFluffyLibrary(path: string) {
     if (result.skipped.length > 0) summary.push(`跳过 ${result.skipped.length}`)
     if (result.failed.length > 0) summary.push(`失败 ${result.failed.length}`)
     if (result.warnings.length > 0) summary.push(result.warnings[0])
-    updateSummary.value = summary.join(' · ')
+    notice.value = summary.join(' · ')
 
     if (result.failed.length > 0) {
       error.value = `部分包导入失败：${result.failed.slice(0, 3).join('；')}`
@@ -1193,7 +1200,7 @@ async function enableLooseFileLoader() {
   error.value = null
   try {
     await rpc.call('prereq.enableLoose', { gameKey: props.gameKey })
-    updateSummary.value = '已开启松散文件加载，重启游戏后生效'
+    notice.value = '已开启松散文件加载，重启游戏后生效'
     notifyChanged()
     await load()
   } catch (caught) {
@@ -1214,7 +1221,7 @@ async function launchGame() {
 /**
  * 扫描 Fluffy 的 modinfo.ini：
  * - 0 个：普通 mod，沿用 mods.import；
- * - 有 modinfo：全部导入；多个变体共享 bundleId，启用时才弹窗让用户选。
+ * - 有 modinfo：全部导入；多个变体共享 bundleId，选中后在中间栏选择选项。
  */
 async function importSourcePath(path: string) {
   error.value = null
@@ -1249,45 +1256,13 @@ async function importFluffy(path: string, keys: string[]) {
   )
 }
 
-/** 只比较版本号是否变化，不自动下载；真正更新仍走 Nexus/拖动压缩包。 */
-async function checkUpdates() {
-  checkingUpdates.value = true
-  updateSummary.value = null
-
-  try {
-    const result = await runJob<{
-      hasKey: boolean
-      checkedCount: number
-      updates: ModUpdateInfo[]
-      message?: string | null
-    }>('mods.checkUpdates', { gameKey: props.gameKey })
-
-    updates.value = Object.fromEntries(result.updates.map((item) => [item.modId, item]))
-
-    if (!result.hasKey) {
-      updateSummary.value = result.message ?? '还没有保存 Nexus API key'
-    } else if (result.checkedCount === 0) {
-      updateSummary.value = '没有 Nexus 来源的 mod 可检查'
-    } else {
-      const count = result.updates.filter((item) => item.hasUpdate).length
-      updateSummary.value = count === 0
-        ? `已检查 ${result.checkedCount} 个 mod，全部是最新版本`
-        : `发现 ${count} 个 mod 有新版本（版本列显示 → 新版本）`
-    }
-  } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
-  } finally {
-    checkingUpdates.value = false
-  }
-}
-
 async function purge() {
   askConfirm(
     '卸载全部 mod',
     '确定卸载该游戏的全部受管文件？被覆盖的原始文件会从备份还原。',
-    '卸载',
+    '卸载全部',
     true,
-    () => runWithProgress('卸载', 'purge.run', { gameKey: props.gameKey }),
+    () => runWithProgress('卸载全部', 'purge.run', { gameKey: props.gameKey }),
   )
 }
 
@@ -1418,17 +1393,15 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     if (confirmDialog.value) {
       confirmDialog.value = null
-    } else if (bundlePicker.value) {
-      bundlePicker.value = null
     } else {
       closeMenu()
     }
     return
   }
 
-  if (event.key === 'Enter' && bundlePicker.value && !isTyping(event.target)) {
+  if (event.key === 'Enter' && selectedRow.value && !isTyping(event.target)) {
     event.preventDefault()
-    void confirmBundleSelection()
+    void installSelected()
   }
 }
 
@@ -1461,18 +1434,15 @@ onMounted(() => {
   window.addEventListener('click', closeMenu)
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('scroll', closeMenu, true)
-  window.addEventListener('scroll', clearHoverPreview, true)
   window.addEventListener('rrm:drop', onFilesDropped)
   void refreshGameRunning()
   gameRunningTimer = window.setInterval(refreshGameRunning, 2000)
 })
 
 onBeforeUnmount(() => {
-  clearHoverPreview()
   window.removeEventListener('click', closeMenu)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('scroll', closeMenu, true)
-  window.removeEventListener('scroll', clearHoverPreview, true)
   window.removeEventListener('rrm:drop', onFilesDropped)
   if (gameRunningTimer !== null) {
     window.clearInterval(gameRunningTimer)
@@ -1495,15 +1465,15 @@ const progressFraction = computed(() => {
 
 <template>
   <section class="relative flex h-full flex-col" @contextmenu.prevent="closeMenu">
-    <header class="flex shrink-0 items-center gap-3 border-b border-border/70 px-6 py-3">
+    <header class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/70 px-6 py-3">
       <div class="min-w-0">
-        <h1 class="text-base font-semibold">mod 库</h1>
+        <h1 class="text-base font-semibold">MOD库</h1>
         <p class="truncate text-xs text-muted-foreground">
-          {{ entryCount }} 个 mod · 启用 {{ enabledCount }} · {{ formatSize(totalBytes) }} · 开关即应用，冲突会阻塞
+          {{ entryCount }} 个 mod · 已启用 {{ enabledCount }} · {{ formatSize(totalBytes) }} · 安装即应用，冲突会阻塞
         </p>
       </div>
 
-      <div class="ml-auto flex items-center gap-1.5">
+      <div class="ml-auto flex flex-wrap items-center justify-end gap-1.5">
         <div class="relative">
           <button
             class="toolbar-button"
@@ -1535,12 +1505,8 @@ const progressFraction = computed(() => {
         <button class="toolbar-button" :disabled="!gameKey" @click="openGameFolder">
           <FolderOpen class="size-3.5" /> 游戏目录
         </button>
-        <button class="toolbar-button" :disabled="!gameKey || checkingUpdates" @click="checkUpdates">
-          <RefreshCw class="size-3.5" :class="checkingUpdates ? 'animate-spin' : ''" />
-          {{ checkingUpdates ? '检查中…' : '检查更新' }}
-        </button>
         <button class="toolbar-button" :disabled="!gameKey || gameRunning" @click="purge">
-          <RotateCcw class="size-3.5" /> 卸载
+          <RotateCcw class="size-3.5" /> 卸载全部
         </button>
         <button class="toolbar-button" :disabled="!gameKey" @click="load(true)">
           <RefreshCw class="size-3.5" />
@@ -1652,35 +1618,24 @@ const progressFraction = computed(() => {
       />
     </div>
 
-    <div v-if="error" class="border-b border-destructive/40 bg-destructive/10 px-6 py-2 text-xs text-destructive">
+    <div v-if="error" class="shrink-0 break-words border-b border-destructive/40 bg-destructive/10 px-6 py-2 text-xs text-destructive">
       {{ error }}
     </div>
 
-    <div class="flex items-center gap-2 border-b border-border/70 px-6 py-2">
+    <div class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border/70 px-6 py-2">
       <input
         v-model="filter"
-        placeholder="筛选名称或资源名…"
-        class="w-64 rounded-md border border-border bg-background px-3 py-1.5 text-xs outline-none focus:ring-1 focus:ring-ring"
+        placeholder="筛选名称、角色或资源名…"
+        class="w-full max-w-64 min-w-0 rounded-md border border-border bg-background px-3 py-1.5 text-xs outline-none focus:ring-1 focus:ring-ring sm:w-64"
       />
-      <span class="text-[11px] text-muted-foreground">
-        打开开关即写入游戏
-      </span>
-      <span
-        v-if="updateSummary"
-        class="ml-auto text-[11px]"
-        :class="updateCount > 0 ? 'text-primary' : 'text-muted-foreground'"
-      >
-        {{ updateSummary }}
+      <span v-if="notice" class="ml-auto min-w-0 truncate text-[11px] text-muted-foreground" :title="notice">
+        {{ notice }}
       </span>
     </div>
 
     <div v-if="loading" class="flex-1 px-6 py-4">
       <div v-for="index in 5" :key="index" class="flex animate-pulse items-center gap-4 border-b border-border/40 py-3">
-        <div class="h-5 w-9 rounded-full bg-muted" />
         <div class="h-4 flex-1 rounded bg-muted" />
-        <div class="h-4 w-16 rounded bg-muted" />
-        <div class="h-4 w-10 rounded bg-muted" />
-        <div class="h-4 w-14 rounded bg-muted" />
         <div class="size-6 rounded bg-muted" />
       </div>
     </div>
@@ -1688,150 +1643,85 @@ const progressFraction = computed(() => {
       还没有导入 mod。用「导入压缩包」，或把压缩包/目录拖进窗口。
     </div>
 
-    <div v-else class="flex-1 overflow-auto">
-      <table class="w-full table-fixed border-collapse text-sm">
-        <colgroup>
-          <col class="w-[88px]" />
-          <col />
-          <col class="w-[100px]" />
-          <col class="w-[64px]" />
-          <col class="w-[96px]" />
-          <col class="w-[56px]" />
-        </colgroup>
-        <thead class="sticky top-0 bg-card text-left text-xs text-muted-foreground">
-          <tr>
-            <th class="whitespace-nowrap px-6 py-2 font-medium">启用</th>
-            <th class="px-3 py-2 font-medium">名称</th>
-            <th class="px-3 py-2 font-medium">版本</th>
-            <th class="px-3 py-2 font-medium">文件</th>
-            <th class="px-3 py-2 font-medium">大小</th>
-            <th class="w-12 px-3 py-2 font-medium"></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="row in visibleRows"
-            :key="row.key"
-            class="border-t border-border/60 hover:bg-accent/40"
-            :class="rowEnabled(row) ? '' : 'opacity-70'"
-            @contextmenu.prevent.stop="openMenu($event, row)"
-            @mouseenter="startHoverPreview($event, row)"
-            @mousemove="moveHoverPreview"
-            @mouseleave="clearHoverPreview"
-          >
-            <td class="px-6 py-2">
-              <button
-                type="button"
-                role="switch"
-                :aria-checked="rowEnabled(row) ? 'true' : 'false'"
-                :disabled="job !== null || gameRunning"
-                class="relative inline-flex h-5 w-9 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-                :class="rowEnabled(row) ? 'bg-primary' : 'bg-border'"
-                :title="row.kind === 'bundle'
-                  ? (rowEnabled(row) ? '已启用，关闭会停用全部变体' : '打开后选择要启用的变体')
-                  : (rowEnabled(row) ? '已启用，关闭即从游戏移除' : '未启用，打开即写入游戏')"
-                @click="toggleRow(row)"
-              >
-                <span
-                  class="inline-block size-4 rounded-full bg-white shadow transition-transform"
-                  :class="rowEnabled(row) ? 'translate-x-[18px]' : 'translate-x-0.5'"
-                />
-              </button>
-            </td>
-            <td class="px-3 py-2">
-              <input
-                v-if="editingId === rowEditKey(row)"
-                id="rrm-rename-input"
-                v-model="editingName"
-                class="w-full max-w-56 rounded border border-ring bg-background px-2 py-0.5 text-sm font-medium outline-none"
-                maxlength="120"
-                @keydown.enter.prevent="commitRenameRow(row)"
-                @keydown.esc.prevent="cancelRename"
-                @blur="commitRenameRow(row)"
-              />
-              <div
-                v-else
-                class="flex min-w-0 cursor-text items-center gap-1 font-medium"
-                :title="rowName(row)"
-                @dblclick="startRenameRow(row)"
-              >
-                <span class="min-w-0 truncate">{{ rowName(row) }}</span>
-                <span
-                  v-if="row.kind === 'bundle'"
-                  class="shrink-0 rounded bg-primary/15 px-1 py-0.5 text-[11px] font-normal text-primary"
-                >
-                  合集
-                </span>
-              </div>
-              <div class="truncate text-[11px] text-muted-foreground" :title="rowSubtitle(row)">
-                {{ rowSubtitle(row) }}
-              </div>
-            </td>
-            <td class="truncate px-3 py-2 text-muted-foreground">
-              <span>{{ rowVersion(row) ?? '—' }}</span>
-              <span
-                v-if="rowUpdate(row)"
-                class="ml-1 text-primary"
-                :title="`Nexus 最新版本 ${rowUpdate(row)?.latest}`"
-              >
-                → {{ rowUpdate(row)?.latest }}
-              </span>
-            </td>
-            <td class="px-3 py-2 text-muted-foreground">{{ rowFileCount(row) }}</td>
-            <td class="px-3 py-2 text-muted-foreground">{{ formatSize(rowBytes(row)) }}</td>
-            <td class="px-3 py-2 text-right">
-              <button
-                class="icon-button"
-                title="更多操作"
-                @click.stop="openMenu($event, row)"
-              >
-                <MoreHorizontal class="size-4" />
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <!-- mod 行右键菜单：只提供资源页/重命名/文件夹，不再弹浏览器默认菜单 -->
     <div
-      v-if="menu"
-      class="fixed z-50 w-44 overflow-hidden rounded-md border border-border bg-card py-1 text-xs shadow-2xl"
-      :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
-      @click.stop
+      v-else
+      class="flex min-h-0 flex-1 flex-col overflow-y-auto min-[1024px]:flex-row min-[1024px]:overflow-hidden"
     >
-      <button v-if="menu.row.kind === 'bundle' || menuNexusMod()?.nexus" class="menu-item" @click="menuOpenNexus">
-        <ExternalLink class="size-3.5" /> 打开资源网页
-      </button>
-      <button class="menu-item" @click="menuRename">
-        <Pencil class="size-3.5" /> 重命名
-      </button>
-      <button class="menu-item" @click="menuOpenFolder">
-        <FolderOpen class="size-3.5" /> 打开文件夹
-      </button>
-      <button class="menu-item text-destructive" @click="menuDelete">
-        <Trash2 class="size-3.5" /> {{ menu.row.kind === 'bundle' ? '删除合集' : '删除 mod' }}
-      </button>
-    </div>
-
-    <!-- Fluffy 合集：启用变体时弹窗选择；悬停右侧看预览与说明 -->
-    <div
-      v-if="bundlePicker"
-      class="absolute inset-0 z-40 flex items-center justify-center bg-black/60 p-6"
-      @click.self="bundlePicker = null"
-    >
-      <div class="flex h-[80vh] max-h-[760px] w-full max-w-[760px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
-        <div class="flex items-center gap-2 border-b border-border px-5 py-3">
-          <h2 class="text-sm font-semibold">选择要启用的选项</h2>
-          <span class="truncate text-xs text-muted-foreground">{{ bundleTree.title || bundlePicker.bundleName }}</span>
-          <button class="icon-button ml-auto" @click="bundlePicker = null"><X class="size-4" /></button>
+      <!-- 左栏：mod 列表 -->
+      <div class="flex min-h-0 w-full shrink-0 flex-col border-b border-border/60 min-[1024px]:w-1/3 min-[1024px]:border-b-0 min-[1024px]:border-r">
+        <div class="min-h-0 flex-1 overflow-y-auto">
+          <table class="w-full table-fixed border-collapse text-sm">
+            <colgroup>
+              <col />
+              <col class="w-[44px]" />
+            </colgroup>
+            <thead class="sticky top-0 z-10 bg-card text-left text-xs text-muted-foreground">
+              <tr>
+                <th class="px-3 py-2 font-medium">名称</th>
+                <th class="w-11 px-2 py-2 font-medium"></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="row in visibleRows"
+                :key="row.key"
+                class="cursor-pointer border-t border-border/60 transition-colors"
+                :class="selectedRowKey === row.key ? 'bg-accent/70' : 'hover:bg-accent/40'"
+                @click="selectRow(row)"
+                @contextmenu.prevent.stop="openMenu($event, row)"
+              >
+                <td class="min-w-0 px-3 py-2">
+                  <input
+                    v-if="editingId === rowEditKey(row)"
+                    id="rrm-rename-input"
+                    v-model="editingName"
+                    class="w-full rounded border border-ring bg-background px-2 py-0.5 text-sm font-medium outline-none"
+                    maxlength="120"
+                    @click.stop
+                    @keydown.enter.prevent="commitRenameRow(row)"
+                    @keydown.esc.prevent="cancelRename"
+                    @blur="commitRenameRow(row)"
+                  />
+                  <div
+                    v-else
+                    class="flex min-w-0 cursor-text items-center gap-1 font-medium"
+                    :title="rowName(row)"
+                    @dblclick.stop="startRenameRow(row)"
+                  >
+                    <span class="min-w-0 truncate">{{ rowName(row) }}</span>
+                    <span
+                      v-if="row.kind === 'bundle'"
+                      class="shrink-0 rounded bg-primary/15 px-1 py-0.5 text-[11px] font-normal text-primary"
+                    >
+                      合集
+                    </span>
+                  </div>
+                  <div class="truncate text-[11px] text-muted-foreground" :title="rowSubtitle(row)">
+                    {{ rowSubtitle(row) }}
+                  </div>
+                </td>
+                <td class="px-2 py-2 text-right">
+                  <button
+                    class="icon-button"
+                    title="更多操作"
+                    @click.stop="openMenu($event, row)"
+                  >
+                    <MoreHorizontal class="size-4" />
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
+      </div>
 
-        <div class="flex min-h-0 flex-1">
-          <div class="w-[58%] shrink-0 overflow-auto border-r border-border p-3">
+      <!-- 中栏：选项 / 单个 mod 的选项文件 -->
+      <div class="flex min-h-0 w-full shrink-0 flex-col border-b border-border/60 min-[1024px]:w-1/3 min-[1024px]:border-b-0 min-[1024px]:border-r">
+        <template v-if="selectedRow?.kind === 'bundle' && bundlePicker">
+          <div class="min-h-0 flex-1 overflow-y-auto p-3">
             <div class="mb-2 flex flex-wrap items-center justify-between gap-1.5 px-1">
-              <span class="min-w-0 text-[11px] text-muted-foreground">
-                树形选项；组内单选，组内有已选项时左侧显示 −，悬停看右侧预览与说明。
+              <span class="min-w-0 truncate text-[11px] text-muted-foreground">
+                树形选项；组内单选，悬停看右侧预览与说明。
               </span>
               <div class="ml-auto flex shrink-0 items-center gap-1.5">
                 <button
@@ -1903,10 +1793,9 @@ const progressFraction = computed(() => {
               <input
                 v-else
                 class="tree-check shrink-0"
-                :type="row.depth > 0 ? 'radio' : 'checkbox'"
-                :name="row.depth > 0 ? `bundle-group-${row.mod.addonFor ?? row.depth}` : undefined"
+                type="checkbox"
                 :checked="bundlePicker.selected.includes(row.mod.id)"
-                :disabled="gameRunning"
+                :disabled="selectionBusy"
                 @click.stop
                 @change="row.depth > 0 ? selectBundleChild(row.mod) : toggleBundleMember(row.mod.id)"
               />
@@ -1923,96 +1812,147 @@ const progressFraction = computed(() => {
                 </span>
                 {{ variantLabel(row.mod) }}
               </span>
-              <span v-if="displayVersion(row.mod)" class="shrink-0 text-[11px] text-muted-foreground">
-                v{{ displayVersion(row.mod) }}
-              </span>
             </div>
 
             <div v-if="bundleRows.length === 0" class="px-2 py-6 text-xs text-muted-foreground">
               {{ bundleTree.top.length === 0 ? '这个合集没有可选择的选项。' : '没有匹配的选项。' }}
             </div>
           </div>
+        </template>
 
-          <div class="flex min-w-0 flex-1 flex-col overflow-auto p-4">
-            <template v-if="bundlePicker.hovered">
-              <div
-                class="mb-3 flex h-64 w-full shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/20"
-              >
-                <img
-                  v-if="bundlePicker.previews[bundlePicker.hovered.id]"
-                  :src="bundlePicker.previews[bundlePicker.hovered.id]"
-                  alt=""
-                  class="h-full w-full object-contain"
-                />
-                <span v-else class="text-xs text-muted-foreground">没有预览图</span>
-              </div>
+        <template v-else-if="selectedRow?.kind === 'mod'">
+          <div class="flex shrink-0 items-center gap-2 border-b border-border/50 px-3 py-2">
+            <span class="text-xs font-medium">选项文件</span>
+            <span class="ml-auto text-[11px] text-muted-foreground">{{ selectedRow.mod.files.length }} 个</span>
+          </div>
+          <div class="min-h-0 flex-1 overflow-y-auto p-2">
+            <button
+              v-for="file in selectedRow.mod.files"
+              :key="file.path"
+              type="button"
+              class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors"
+              :class="selectedFilePath === file.path ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50'"
+              :title="file.path"
+              @click="selectFile(file.path)"
+            >
+              <span class="min-w-0 flex-1 truncate">{{ file.path }}</span>
+            </button>
+            <p v-if="selectedRow.mod.files.length === 0" class="px-2 py-6 text-xs text-muted-foreground">
+              该 mod 没有可部署文件。
+            </p>
+          </div>
+        </template>
 
-              <div class="flex items-start gap-2">
-                <div class="line-clamp-2 min-w-0 flex-1 break-words text-sm font-semibold" :title="hoveredTitle">
-                  {{ hoveredTitle }}
-                </div>
-                <button
-                  v-if="hoveredTranslatable && !hoveredTranslationActive"
-                  class="toolbar-button h-6 shrink-0 px-2 text-[11px]"
-                  :disabled="translating || batchTranslating"
-                  @click="startTranslation"
-                >
-                  {{ translating ? '翻译中…' : '翻译' }}
-                </button>
-                <button
-                  v-else-if="hoveredTranslationActive && !translation?.awaitingConfirm"
-                  class="toolbar-button h-6 shrink-0 px-2 text-[11px]"
-                  @click="toggleTranslationOriginal"
-                >
-                  {{ translation?.showOriginal ? '译文' : '原文' }}
-                </button>
+        <div v-else class="flex min-h-40 flex-1 items-center justify-center px-4 text-center text-xs text-muted-foreground">
+          从左侧选择一个 mod 或合集查看选项
+        </div>
+      </div>
+
+      <!-- 右栏：详细信息与安装/卸载 -->
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div class="min-h-0 flex-1 overflow-y-auto p-4">
+          <template v-if="detailMod">
+            <div class="mb-3 flex h-56 w-full shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted/20">
+              <img
+                v-if="detailPreview"
+                :src="detailPreview"
+                alt=""
+                class="h-full w-full object-contain"
+              />
+              <span v-else class="text-xs text-muted-foreground">没有预览图</span>
+            </div>
+
+            <div class="flex items-start gap-2">
+              <div class="line-clamp-2 min-w-0 flex-1 break-words text-sm font-semibold" :title="hoveredTitle">
+                {{ hoveredTitle }}
               </div>
-              <div class="mt-0.5 text-xs text-muted-foreground">
-                <span v-if="displayVersion(bundlePicker.hovered)">v{{ displayVersion(bundlePicker.hovered) }} · </span>
-                {{ bundlePicker.hovered.files.length }} 文件 · {{ formatSize(modBytes(bundlePicker.hovered)) }}
-              </div>
-              <p
-                class="mt-3 line-clamp-[8] whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground"
-                :title="hoveredDescription"
+              <button
+                v-if="hoveredTranslatable && !hoveredTranslationActive"
+                class="toolbar-button h-6 shrink-0 px-2 text-[11px]"
+                :disabled="translating || batchTranslating"
+                @click="startTranslation"
               >
-                {{ hoveredDescription }}
-              </p>
-              <div
-                v-if="translation?.awaitingConfirm && translation.modId === bundlePicker.hovered.id"
-                class="mt-3 rounded-md border border-border bg-muted/30 p-2 text-[11px] text-muted-foreground"
+                {{ translating ? '翻译中…' : '翻译' }}
+              </button>
+              <button
+                v-else-if="hoveredTranslationActive && !translation?.awaitingConfirm"
+                class="toolbar-button h-6 shrink-0 px-2 text-[11px]"
+                @click="toggleTranslationOriginal"
               >
-                <p>标题和描述会通过 MyMemory 发送到在线翻译服务，只发送这两段文本。</p>
-                <div class="mt-2 flex items-center gap-2">
-                  <button class="toolbar-button" @click="translation = null">取消</button>
-                  <button class="toolbar-button primary" :disabled="translating" @click="confirmTranslation">
-                    {{ translating ? '翻译中…' : '继续翻译' }}
-                  </button>
-                </div>
+                {{ translation?.showOriginal ? '译文' : '原文' }}
+              </button>
+            </div>
+            <p
+              class="mt-3 line-clamp-[8] whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground"
+              :title="hoveredDescription"
+            >
+              {{ hoveredDescription }}
+            </p>
+            <div
+              v-if="translation?.awaitingConfirm && translation.modId === detailMod.id"
+              class="mt-3 rounded-md border border-border bg-muted/30 p-2 text-[11px] text-muted-foreground"
+            >
+              <p>标题和描述会通过 MyMemory 发送到在线翻译服务，只发送这两段文本。</p>
+              <div class="mt-2 flex items-center gap-2">
+                <button class="toolbar-button" @click="translation = null">取消</button>
+                <button class="toolbar-button primary" :disabled="translating" @click="confirmTranslation">
+                  {{ translating ? '翻译中…' : '继续翻译' }}
+                </button>
               </div>
-              <p v-if="translateError" class="mt-2 text-[11px] text-destructive">{{ translateError }}</p>
-            </template>
+            </div>
+            <p v-if="translateError" class="mt-2 text-[11px] text-destructive">{{ translateError }}</p>
+          </template>
+          <div v-else class="flex min-h-40 h-full items-center justify-center px-4 text-center text-xs text-muted-foreground">
+            {{ selectedRow?.kind === 'bundle' ? '暂无可预览的选项' : '选择后查看详细信息' }}
           </div>
         </div>
 
-        <div class="flex items-center justify-between border-t border-border px-5 py-3">
-          <span class="text-[11px] text-muted-foreground">已选 {{ bundlePicker.selected.length }} 个</span>
-          <div class="flex items-center gap-2">
-            <button class="toolbar-button" :disabled="gameRunning" @click="disableBundle">全部停用</button>
-            <button class="toolbar-button" @click="bundlePicker = null">取消</button>
-            <button class="toolbar-button primary" :disabled="gameRunning" @click="confirmBundleSelection">
-              应用选择
+        <div
+          v-if="selectedRow"
+          class="flex shrink-0 flex-wrap items-center gap-2 border-t border-border/60 px-3 py-2.5"
+        >
+          <span v-if="selectedRow.kind === 'bundle'" class="text-[11px] text-muted-foreground">
+            已选 {{ bundlePicker?.selected.length ?? 0 }} 个
+          </span>
+          <div class="ml-auto flex flex-wrap items-center gap-2">
+            <button
+              class="toolbar-button"
+              :disabled="selectionBusy || !canUninstallSelected"
+              @click="uninstallSelected"
+            >
+              卸载
+            </button>
+            <button
+              class="toolbar-button primary"
+              :disabled="selectionBusy || !canInstallSelected"
+              @click="installSelected"
+            >
+              安装
             </button>
           </div>
         </div>
       </div>
     </div>
 
+    <!-- mod 行右键菜单：只提供资源页/重命名/文件夹，不再弹浏览器默认菜单 -->
     <div
-      v-if="hoverPreview"
-      class="pointer-events-none fixed z-50 flex size-60 items-center justify-center overflow-hidden rounded-xl border border-border bg-card p-2 shadow-2xl"
-      :style="{ left: `${hoverPreview.x}px`, top: `${hoverPreview.y}px` }"
+      v-if="menu"
+      class="fixed z-50 w-44 overflow-hidden rounded-md border border-border bg-card py-1 text-xs shadow-2xl"
+      :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
+      @click.stop
     >
-      <img :src="hoverPreview.src" alt="" class="h-full w-full object-contain" />
+      <button v-if="menu.row.kind === 'bundle' || menuNexusMod()?.nexus" class="menu-item" @click="menuOpenNexus">
+        <ExternalLink class="size-3.5" /> 打开资源网页
+      </button>
+      <button class="menu-item" @click="menuRename">
+        <Pencil class="size-3.5" /> 重命名
+      </button>
+      <button class="menu-item" @click="menuOpenFolder">
+        <FolderOpen class="size-3.5" /> 打开文件夹
+      </button>
+      <button class="menu-item text-destructive" @click="menuDelete">
+        <Trash2 class="size-3.5" /> {{ menu.row.kind === 'bundle' ? '删除合集' : '删除 mod' }}
+      </button>
     </div>
 
     <ConfirmDialog

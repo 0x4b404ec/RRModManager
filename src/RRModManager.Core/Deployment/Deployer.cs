@@ -3,6 +3,7 @@ using RRModManager.Core.Archives;
 using RRModManager.Core.Games;
 using RRModManager.Core.Io;
 using RRModManager.Core.Planning;
+using RRModManager.Core.Sf6;
 
 namespace RRModManager.Core.Deployment;
 
@@ -56,6 +57,7 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
         var removed = 0;
         var restored = 0;
         var packages = new Dictionary<string, PackageSource>(StringComparer.OrdinalIgnoreCase);
+        Sf6FixContext? sf6Context = null;
 
         try
         {
@@ -112,12 +114,14 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
                     Fs.Copy(write.SourceFullPath, temp, overwrite: true);
                 }
 
-                if (Sf6CmdFix.IsCandidate(game, write.Path))
+                if (game.IsSf6 && Sf6FixPipeline.IsCandidate(write.Path))
                 {
+                    sf6Context ??= Sf6FixPipeline.CreateContext(game);
                     var bytes = Fs.ReadAllBytes(temp);
-                    if (Sf6CmdFix.TryFixBytes(bytes, out var fixedBytes, out _))
+                    var outcome = Sf6FixPipeline.Apply(write.Path, bytes, sf6Context);
+                    if (outcome.Changed)
                     {
-                        Fs.WriteAllBytes(temp, fixedBytes);
+                        Fs.WriteAllBytes(temp, outcome.Data);
                     }
                 }
 
@@ -125,9 +129,12 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
                 if (!actual.Equals(write.Sha256, StringComparison.OrdinalIgnoreCase))
                 {
                     Fs.DeleteFile(temp);
+                    var hint = game.IsSf6 && Sf6FixPipeline.IsCandidate(write.Path)
+                        ? $"{Environment.NewLine}  若游戏文件在计划后更新，请重新部署：SF6 修复结果与计划不一致"
+                        : string.Empty;
                     throw new RrmException(
                         $"复制后校验失败（可能被杀毒软件或同步盘干扰）: {write.Path}{Environment.NewLine}" +
-                        $"  期望 {write.Sha256}{Environment.NewLine}  实际 {actual}");
+                        $"  期望 {write.Sha256}{Environment.NewLine}  实际 {actual}{hint}");
                 }
 
                 Fs.Move(temp, write.TargetFullPath, overwrite: true);
@@ -211,6 +218,7 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
         }
         finally
         {
+            sf6Context?.Dispose();
             foreach (var package in packages.Values)
             {
                 package.Dispose();

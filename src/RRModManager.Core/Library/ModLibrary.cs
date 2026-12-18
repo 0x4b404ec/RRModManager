@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using RRModManager.Core.Archives;
+using RRModManager.Core.Metadata;
 
 namespace RRModManager.Core.Library;
 
@@ -76,6 +77,9 @@ public sealed class StagedMod
 
     /// <summary>modinfo.ini 的说明，启用时的变体选择窗口用。</summary>
     public string? Description { get; set; }
+
+    /// <summary>modinfo.ini 的 category；界面用于提取角色名（如 "!Characters > Mai"），旧数据加载时补读。</summary>
+    public string? Category { get; set; }
 
     /// <summary>预览图文件名（存在 &lt;game&gt;/Mods/&lt;modId&gt;/ 下），没有则为 null。</summary>
     public string? PreviewFile { get; set; }
@@ -406,6 +410,7 @@ public sealed class ModLibrary
             changed |= NormalizePreview(mod);
             changed |= NormalizeVersion(mod);
             changed |= NormalizeNexus(mod);
+            changed |= NormalizeCategory(mod);
         }
 
         mods = list;
@@ -668,6 +673,63 @@ public sealed class ModLibrary
             GameScopedId = nexusModId,
             Version = mod.BundleVersion ?? mod.Version ?? string.Empty,
         };
+        return true;
+    }
+
+    /// <summary>旧 mods.json 没有 Category：从来源包 / files 目录 / 原目录的 modinfo.ini 补读一次并写回（读不到存空串避免每次重试）。</summary>
+    private bool NormalizeCategory(StagedMod mod)
+    {
+        if (mod.Category is not null)
+        {
+            return false;
+        }
+
+        string? category = null;
+        try
+        {
+            if (mod.PackagePath is { Length: > 0 } package && Io.Fs.FileExists(package))
+            {
+                using var source = new PackageSource(package);
+                foreach (var key in new[]
+                         {
+                             PackageSource.CombineEntry(mod.PackageRoot ?? string.Empty, ModInfoParser.ModInfoFileName),
+                             ModInfoParser.ModInfoFileName,
+                         })
+                {
+                    var text = source.ReadText(key);
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        category = ModInfoParser.Parse(text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')).Category;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                var directories = new List<string> { FilesDirectory(mod.Id) };
+                if (mod.SourcePath is { Length: > 0 } sourcePath && Io.Fs.DirectoryExists(sourcePath))
+                {
+                    directories.Add(sourcePath);
+                }
+
+                foreach (var directory in directories)
+                {
+                    if (!Io.Fs.FileExists(Path.Combine(directory, ModInfoParser.ModInfoFileName)))
+                    {
+                        continue;
+                    }
+
+                    category = ModInfoParser.ParseFile(directory).Category;
+                    break;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or RrmException)
+        {
+            category = null;
+        }
+
+        mod.Category = category ?? string.Empty;
         return true;
     }
 

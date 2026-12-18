@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 284 个用例应通过，耗时约 3 秒。
+全部 301 个用例应通过，耗时约 3 秒。
 
 ## 覆盖范围
 
@@ -14,7 +14,7 @@ dotnet test
 |---|---|
 | 路径安全 | `PathNormalizerTests`：`..`、盘符、非法字符、保留设备名、段尾空格/句点、越界解析 |
 | 顶层目录判定 | `RootDetectorTests`：modinfo 在根/在下一层、同名目录、`natives` 唯一顶层目录不被剥、多顶层目录标记歧义、`.git`/`.vs`/git 元文件当垃圾忽略 |
-| 元数据 | `ModInfoParserTests`：大小写、引号、注释、坏行 |
+| 元数据 | `ModInfoParserTests`：大小写、引号、注释、坏行；`CategoryMetadataTests`：modinfo category 目录/压缩包/Fluffy 导入持久化、`mods.list` 返回、旧 mods.json 从 modinfo 补读 |
 | 导入 | `ImportTests`：目录/压缩包、id 幂等、zip-slip 拦截、受管路径外文件被忽略、压缩包直放 `Mods` 且不建 mod 文件夹、共享 `mods.json` 索引、旧 `meta.json` 迁移 |
 | 计划 | `PlannerTests`：冲突裁决、外来文件阻塞/允许覆盖、收编、越界阻塞、缺失游戏目录 |
 | 预设 | `GamePresetsTests`：id/别名唯一、模式与受管路径合法、REFramework 环境提示、SF6 根目录 pak 与 Tekken 8 三件套端到端部署/卸载 |
@@ -28,7 +28,8 @@ dotnet test
 | 进程保护 | `GameProcessGuardTests`：进程路径必须在游戏目录内、旧快照必须重新检查、游戏运行中拒绝 `mods.enable` 与 `deploy` |
 | Unity/BepInEx | `PluginModeTests` / `BepInExTests`：根 DLL、`plugins/`、`BepInEx/` 映射；BepInEx 安装/版本识别/清理保留 plugins；运行中拒绝安装 |
 | SF6 贴图扩展 | `Sf6TextureRewriteTests`：`.tex.143230113` 目标路径改写为 `.tex.241101895`、同 mod 新旧同路径时新扩展优先、部署/卸载 |
-| SF6 CMD 修复 | `Sf6CmdFixTests`：旧 CRC 字段原地更新、幂等、仅限 SF6 model CMD 路径；部署读取源包后写修复后内容，manifest 记录修复后哈希，再次 plan 无需重写，卸载正常 |
+| SF6 CMD 修复（Fluffy 兜底） | `Sf6CmdFixTests`：旧 CRC 字段原地更新、幂等、仅限 SF6 model CMD 路径；部署读取源包后写修复后内容，manifest 记录修复后哈希，再次 plan 无需重写，卸载正常 |
+| SF6 只读 PAK 与修复对齐 | `Sf6PaksTests` / `Sf6FixesTests` / `Sf6DeployFixTests`：KPKA v4 stored/deflate/zstd 读取与越界拒绝、参考 CMD/其他角色 fallback、RSZ 6 条迁移与 proof 确认、2023 CMD 布局转换、allow-list CRC 与 stale 告警、TEX mip 修复、swatch 重建、mod patch PAK 内部迁移（原条目字节不变）、部署后 manifest 哈希/幂等/卸载、游戏 PAK 哈希不变 |
 | 标题/描述翻译 | `TranslationServiceTests` / `ProtocolTests`：中英判定、MyMemory 请求与错误、450 字符分块、按 mod 字段缓存跨实例复用、源文变化失效、删除 mod/合集清理、旧扁平缓存丢弃 |
 | 删除游戏 | `ProtocolTests`：`games.remove` 清空 `state/<game>` 与左栏隐藏状态，保留 mod 库 |
 | 备份清理 | `BackupCleanupTests`：manifest/journal 引用的备份保留，孤儿备份与半包 `.tmp` 删除 |

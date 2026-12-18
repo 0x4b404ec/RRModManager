@@ -64,6 +64,7 @@ export interface StagedMod {
   bundleVersion?: string | null
   variantName?: string | null
   description?: string | null
+  category?: string | null
   previewFile?: string | null
   addonFor?: string | null
   isDummy?: boolean
@@ -174,13 +175,4 @@ export interface FluffyCandidate {
   isDummy?: boolean
   fileCount: number
   totalBytes: number
-}
-
-export interface ModUpdateInfo {
-  modId: string
-  name: string
-  local?: string | null
-  latest?: string | null
-  hasUpdate: boolean
-  error?: string | null
 }

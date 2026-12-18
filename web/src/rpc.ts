@@ -322,13 +322,6 @@ class MockRpc implements RpcClient {
         } as T
       case 'fluffy.import':
         return { imported: [] } as T
-      case 'mods.checkUpdates':
-        return {
-          hasKey: true,
-          checkedCount: 1,
-          updates: [],
-          message: null,
-        } as T
       case 'file.pickArchive':
         return 'C:\\fakepath\\demo-mod.zip' as T
       case 'file.pickFolder':

@@ -542,6 +542,10 @@ public sealed class RrmSession
                     dummy.GameKey = gameKey;
                     dummy.Version = bundleVersion ?? candidate.Version;
                     dummy.Author = candidate.Author;
+                    if (!string.IsNullOrWhiteSpace(candidate.Category))
+                    {
+                        dummy.Category = candidate.Category;
+                    }
                     dummy.IsDummy = true;
                     dummy.AddonFor = candidate.AddonFor;
                     dummy.PackagePath = packagePath;
@@ -601,6 +605,10 @@ public sealed class RrmSession
                     mod.GameKey = gameKey;
                     mod.Version = bundleVersion ?? candidate.Version;
                     mod.Author = candidate.Author;
+                    if (!string.IsNullOrWhiteSpace(candidate.Category))
+                    {
+                        mod.Category = candidate.Category;
+                    }
                     mod.SourcePath = package;
                     mod.PackagePath = package;
                     mod.PackageRoot = packageRoot;
@@ -672,6 +680,12 @@ public sealed class RrmSession
 
                 imported.AddonFor = candidate.AddonFor;
                 imported.IsDummy = false;
+                if (!string.IsNullOrWhiteSpace(candidate.Category) &&
+                    !string.Equals(imported.Category, candidate.Category, StringComparison.Ordinal))
+                {
+                    imported.Category = candidate.Category;
+                    changed = true;
+                }
 
                 if (isBundle)
                 {
