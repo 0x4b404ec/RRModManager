@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace RRModManager.Core.Updates;
 
-public sealed record ReleaseAsset(string Name, string DownloadUrl, long Size);
+public sealed record ReleaseAsset(string Name, string DownloadUrl, long Size, string? Digest = null);
 
 public sealed record UpdateCheckResult(
     SemanticVersion Current,
@@ -22,11 +22,28 @@ public sealed record UpdateCheckResult(
 /// </summary>
 public sealed class UpdateChecker(HttpClient http, string repository, string apiBase = "https://api.github.com")
 {
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
+
     public string Repository { get; } = repository;
 
     public string ApiBase { get; } = apiBase.TrimEnd('/');
 
     public async Task<UpdateCheckResult> CheckAsync(SemanticVersion current, CancellationToken cancellationToken = default)
+    {
+        // 下载客户端的总超时关闭后由各阶段自行控制，这里的 API 请求仍需独立超时，避免网络异常时一直无响应。
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(RequestTimeout);
+        try
+        {
+            return await CheckCoreAsync(current, timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new RrmException("检查更新失败：请求 GitHub 超时，请检查网络后重试");
+        }
+    }
+
+    private async Task<UpdateCheckResult> CheckCoreAsync(SemanticVersion current, CancellationToken cancellationToken)
     {
         // 稳定版只看 /releases/latest（GitHub 会排除 prerelease）；
         // 测试版需要能看到后续测试版，因此拉取 release 列表并取 semver 最大者。
@@ -77,7 +94,7 @@ public sealed class UpdateChecker(HttpClient http, string repository, string api
 
         var assets = release.Assets?
             .Where(a => !string.IsNullOrWhiteSpace(a.Name) && !string.IsNullOrWhiteSpace(a.BrowserDownloadUrl))
-            .Select(a => new ReleaseAsset(a.Name!, a.BrowserDownloadUrl!, a.Size))
+            .Select(a => new ReleaseAsset(a.Name!, a.BrowserDownloadUrl!, a.Size, a.Digest))
             .ToList() ?? [];
 
         return new UpdateCheckResult(
@@ -138,5 +155,8 @@ public sealed class UpdateChecker(HttpClient http, string repository, string api
 
         [JsonPropertyName("size")]
         public long Size { get; set; }
+
+        [JsonPropertyName("digest")]
+        public string? Digest { get; set; }
     }
 }

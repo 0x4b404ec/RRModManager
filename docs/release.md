@@ -12,6 +12,14 @@ git push origin v0.2.0
 Release 工作流只在 **推 `v*` tag** 时触发：`test → 两次 publish → 打包 → 写校验文件 → 建 Release`。
 `main` / PR 不再跑任何 GitHub Actions（2026-12-10 起关闭），提交前请本地执行 `dotnet test` 与 `dotnet build src/RRModManager.App`。
 
+### 更新下载与镜像回退
+
+- 更新先直连 GitHub 资产；连接/等待响应头超过 12 秒，或下载过程中 15 秒没有收到新数据时自动切换镜像（内置 `https://gh-proxy.com/`、`https://ghproxy.net/`，前缀 + 原始 GitHub URL）。
+- 校验文件 `SHA256SUMS.txt` 与安装包各自按“最近一次成功来源优先”回退；任一来源成功后继续做 SHA256 校验。
+- GitHub API 返回资产 `digest`（`sha256:...`）时会与 `SHA256SUMS.txt` 交叉校验，避免镜像同时篡改包与校验文件。
+- 下载使用单次读取无进度超时而不是整包总时长超时，慢速网络不会被 120 秒总超时误杀；API 检查更新单独 30 秒超时。
+- 设置页进度行在下载阶段同时显示当前来源/包名；界面停在「校验文件」时通常是在等待直连超时后切镜像。
+
 tag 带 `-test` / `-rc` 等后缀（如 `v0.5.6-test.1`）会发布为 **GitHub prerelease**，不会进入 `/releases/latest`，适合测试版；正式版仍用 `v0.5.6` 这类 tag。
 
 ### 资产契约（改名字等于改协议）
@@ -62,7 +70,7 @@ rrm update --no-restart → 只替换，下次启动生效
 
 | 情况 | 行为 |
 |---|---|
-| 网络失败 / 404 | 报错，退出 1，不动本地文件 |
+| 网络失败 / 404 / 所有来源超时 | 报错，退出 1，删除未完成包，不动本地文件 |
 | 缺 `SHA256SUMS.txt` 或没有本形态条目 | 拒绝安装（fail-closed），不动本地文件 |
 | 下载哈希不匹配 | 删除临时包，拒绝安装 |
 | 包内不是恰好一个 `rrm.exe` 或路径非法 | 拒绝安装 |

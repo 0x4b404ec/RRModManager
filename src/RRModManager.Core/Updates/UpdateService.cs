@@ -105,7 +105,9 @@ public sealed class UpdateService
 
     private static HttpClient CreateHttpClient()
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(120) };
+        // 不用 HttpClient.Timeout 限制整个请求：70MB+ 更新包在慢网下会被总时长误杀。
+        // API 请求与下载的连接/无进度超时由 UpdateChecker / UpdateDownloader 分别控制。
+        var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("RRModManager");
         return client;
     }

@@ -450,7 +450,8 @@ const updateJobText = computed(() => {
   const job = updateState.job
   if (!job) return ''
   if (job.total && job.current != null) {
-    return `${job.stage} ${formatBytes(job.current)} / ${formatBytes(job.total)} · ${updatePercent.value}%`
+    const source = job.message ? ` · ${job.message}` : ''
+    return `${job.stage} ${formatBytes(job.current)} / ${formatBytes(job.total)} · ${updatePercent.value}%${source}`
   }
   return job.message ? `${job.stage} · ${job.message}` : job.stage
 })

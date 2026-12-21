@@ -729,10 +729,17 @@ function characterName(category?: string | null) {
   return last && !last.startsWith('!') ? last : ''
 }
 
+const SLOT_C_PATTERN = /(?:^|[^A-Za-z0-9])C(\d+)(?![0-9])/i
+// outfit 开头的命名（如 Outfit01、Outfit 02）也视为插槽；前导零去掉后映射为 C+数字。
+const SLOT_OUTFIT_PATTERN = /(?:^|[^A-Za-z0-9])outfit[\s_-]*(\d+)(?![0-9])/i
+
 function slotFromText(text?: string | null) {
   if (!text) return ''
-  const match = text.match(/(?:^|[^A-Za-z0-9])C(\d+)(?![0-9])/i)
-  return match ? `C${match[1]}` : ''
+  const cMatch = text.match(SLOT_C_PATTERN)
+  if (cMatch) return `C${cMatch[1]}`
+  const outfitMatch = text.match(SLOT_OUTFIT_PATTERN)
+  if (!outfitMatch) return ''
+  return `C${outfitMatch[1].replace(/^0+(?=\d)/, '')}`
 }
 
 function sourceBaseName(path?: string | null) {

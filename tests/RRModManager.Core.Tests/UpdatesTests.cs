@@ -122,7 +122,7 @@ public class UpdateCheckerTests
               "body": "修复若干问题",
               "published_at": "2026-12-10T00:00:00Z",
               "assets": [
-                { "name": "RRModManager-0.2.0-win-x64-selfcontained.zip", "browser_download_url": "https://example.invalid/a.zip", "size": 12 },
+                { "name": "RRModManager-0.2.0-win-x64-selfcontained.zip", "browser_download_url": "https://example.invalid/a.zip", "size": 12, "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" },
                 { "name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/s.txt", "size": 3 }
               ]
             }
@@ -135,6 +135,7 @@ public class UpdateCheckerTests
         Assert.Equal("v0.2.0", result.TagName);
         Assert.Equal(new SemanticVersion(0, 2, 0), result.Latest);
         Assert.Equal(2, result.Assets.Count);
+        Assert.Equal("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", result.Assets[0].Digest);
         Assert.Equal("修复若干问题", result.Notes);
     }
 
@@ -293,9 +294,179 @@ public class UpdateDownloaderTests
         Assert.Contains("SHA256SUMS.txt", ex.Message);
     }
 
-    private static UpdateCheckResult Check(string packageName, bool checksums = true)
+    [Fact]
+    public async Task FallsBackToMirrorWhenDirectConnectionHangs()
     {
-        var assets = new List<ReleaseAsset> { new(packageName, "https://example.invalid/a.zip", 1) };
+        using var workspace = new TempWorkspace();
+        var (zipBytes, sha) = BuildPackage("mirror-binary");
+        var packageName = UpdateAssets.PackageName("0.2.0", UpdateAssets.SelfContained);
+        var requested = new List<string>();
+
+        var handler = new AsyncStubHandler(async (request, cancellationToken) =>
+        {
+            var uri = request.RequestUri!;
+            lock (requested)
+            {
+                requested.Add(uri.ToString());
+            }
+
+            if (!uri.Host.Equals("mirror.test", StringComparison.Ordinal))
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+
+            return uri.AbsolutePath.EndsWith("SHA256SUMS.txt", StringComparison.Ordinal)
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"{sha}  {packageName}") }
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) };
+        });
+
+        var downloader = new UpdateDownloader(
+            new HttpClient(handler),
+            ["https://mirror.test/"],
+            headerTimeout: TimeSpan.FromMilliseconds(80),
+            readTimeout: TimeSpan.FromMilliseconds(80));
+
+        var staged = await downloader.StageAsync(Check(packageName), UpdateAssets.SelfContained, workspace.Path);
+
+        Assert.Equal("mirror-binary", File.ReadAllText(staged.ExecutablePath));
+        Assert.Equal(3, requested.Count);
+        Assert.Equal("https://example.invalid/SHA256SUMS.txt", requested[0]);
+        Assert.StartsWith("https://mirror.test/", requested[1]);
+        Assert.EndsWith("SHA256SUMS.txt", requested[1]);
+        Assert.StartsWith("https://mirror.test/", requested[2]);
+        Assert.EndsWith("a.zip", requested[2]);
+    }
+
+    [Fact]
+    public async Task FallsBackToMirrorWhenDirectPackageHangs()
+    {
+        using var workspace = new TempWorkspace();
+        var (zipBytes, sha) = BuildPackage("mirror-package");
+        var packageName = UpdateAssets.PackageName("0.2.0", UpdateAssets.SelfContained);
+        var requested = new List<string>();
+
+        var handler = new AsyncStubHandler(async (request, cancellationToken) =>
+        {
+            var uri = request.RequestUri!;
+            lock (requested)
+            {
+                requested.Add(uri.ToString());
+            }
+
+            if (uri.Host.Equals("example.invalid", StringComparison.Ordinal) &&
+                uri.AbsolutePath.EndsWith("a.zip", StringComparison.Ordinal))
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+
+            return uri.AbsolutePath.EndsWith("SHA256SUMS.txt", StringComparison.Ordinal)
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"{sha}  {packageName}") }
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) };
+        });
+
+        var downloader = new UpdateDownloader(
+            new HttpClient(handler),
+            ["https://mirror.test/"],
+            headerTimeout: TimeSpan.FromMilliseconds(80),
+            readTimeout: TimeSpan.FromMilliseconds(80));
+
+        var staged = await downloader.StageAsync(Check(packageName), UpdateAssets.SelfContained, workspace.Path);
+
+        Assert.Equal("mirror-package", File.ReadAllText(staged.ExecutablePath));
+        Assert.Equal(3, requested.Count);
+        Assert.Equal("https://example.invalid/SHA256SUMS.txt", requested[0]);
+        Assert.Equal("https://example.invalid/a.zip", requested[1]);
+        Assert.StartsWith("https://mirror.test/", requested[2]);
+        Assert.EndsWith("a.zip", requested[2]);
+    }
+
+    [Fact]
+    public async Task FallsBackToMirrorWhenDirectStreamStalls()
+    {
+        using var workspace = new TempWorkspace();
+        var (zipBytes, sha) = BuildPackage("mirror-after-stall");
+        var packageName = UpdateAssets.PackageName("0.2.0", UpdateAssets.SelfContained);
+        var requested = new List<string>();
+
+        var handler = new AsyncStubHandler((request, _) =>
+        {
+            var uri = request.RequestUri!;
+            lock (requested)
+            {
+                requested.Add(uri.ToString());
+            }
+
+            if (uri.AbsolutePath.EndsWith("SHA256SUMS.txt", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($"{sha}  {packageName}"),
+                });
+            }
+
+            return Task.FromResult(uri.Host.Equals("example.invalid", StringComparison.Ordinal)
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StallingHttpContent() }
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) });
+        });
+
+        var downloader = new UpdateDownloader(
+            new HttpClient(handler),
+            ["https://mirror.test/"],
+            headerTimeout: TimeSpan.FromMilliseconds(80),
+            readTimeout: TimeSpan.FromMilliseconds(80));
+
+        var staged = await downloader.StageAsync(Check(packageName), UpdateAssets.SelfContained, workspace.Path);
+
+        Assert.Equal("mirror-after-stall", File.ReadAllText(staged.ExecutablePath));
+        Assert.Contains(requested, url => url.StartsWith("https://mirror.test/", StringComparison.Ordinal) && url.EndsWith("a.zip", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RejectsChecksumFileThatDisagreesWithReleaseDigest()
+    {
+        using var workspace = new TempWorkspace();
+        var (_, sha) = BuildPackage("new-binary");
+        var packageName = UpdateAssets.PackageName("0.2.0", UpdateAssets.SelfContained);
+        var wrongSha = new string('0', 64);
+        var requested = new List<string>();
+
+        var downloader = new UpdateDownloader(new HttpClient(new StubHandler(request =>
+        {
+            requested.Add(request.RequestUri!.AbsolutePath);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"{sha}  {packageName}") };
+        })), mirrorPrefixes: []);
+
+        var ex = await Assert.ThrowsAsync<RrmException>(() =>
+            downloader.StageAsync(
+                Check(packageName, digest: $"sha256:{wrongSha}"),
+                UpdateAssets.SelfContained,
+                workspace.Path));
+
+        Assert.Contains("Release 元数据", ex.Message);
+        Assert.DoesNotContain(requested, path => path.EndsWith("a.zip", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AllSourcesFailingReportsEveryAttempt()
+    {
+        using var workspace = new TempWorkspace();
+        var packageName = UpdateAssets.PackageName("0.2.0", UpdateAssets.SelfContained);
+        var downloader = new UpdateDownloader(
+            new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.BadGateway))),
+            ["https://mirror.test/"]);
+
+        var ex = await Assert.ThrowsAsync<RrmException>(() =>
+            downloader.StageAsync(Check(packageName), UpdateAssets.SelfContained, workspace.Path));
+
+        Assert.Contains("SHA256SUMS.txt", ex.Message);
+        Assert.Contains("GitHub", ex.Message);
+        Assert.Contains("镜像 mirror.test", ex.Message);
+        Assert.Contains("502", ex.Message);
+    }
+
+    private static UpdateCheckResult Check(string packageName, bool checksums = true, string? digest = null)
+    {
+        var assets = new List<ReleaseAsset> { new(packageName, "https://example.invalid/a.zip", 1, digest) };
         if (checksums)
         {
             assets.Add(new ReleaseAsset(UpdateAssets.ChecksumsName, "https://example.invalid/SHA256SUMS.txt", 1));
@@ -367,6 +538,68 @@ internal sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> 
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
         Task.FromResult(responder(request));
+}
+
+internal sealed class AsyncStubHandler(
+    Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        responder(request, cancellationToken);
+}
+
+/// <summary>模拟下载已建立连接但只吐一小段就彻底卡住的响应。</summary>
+internal sealed class StallingHttpContent : HttpContent
+{
+    protected override Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<Stream>(new StallingStream());
+
+    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+        throw new NotSupportedException();
+
+    protected override bool TryComputeLength(out long length)
+    {
+        length = 4096;
+        return true;
+    }
+
+    private sealed class StallingStream : Stream
+    {
+        private bool _sentChunk;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (!_sentChunk)
+            {
+                _sentChunk = true;
+                var count = Math.Min(512, buffer.Length);
+                buffer.Span[..count].Fill(1);
+                return count;
+            }
+
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
 }
 
 internal sealed class TempWorkspace : IDisposable

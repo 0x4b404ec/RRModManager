@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 301 个用例应通过，耗时约 3 秒。
+全部 306 个用例应通过，耗时约 3 秒。
 
 ## 覆盖范围
 
@@ -18,7 +18,7 @@ dotnet test
 | 导入 | `ImportTests`：目录/压缩包、id 幂等、zip-slip 拦截、受管路径外文件被忽略、压缩包直放 `Mods` 且不建 mod 文件夹、共享 `mods.json` 索引、旧 `meta.json` 迁移 |
 | 计划 | `PlannerTests`：冲突裁决、外来文件阻塞/允许覆盖、收编、越界阻塞、缺失游戏目录 |
 | 预设 | `GamePresetsTests`：id/别名唯一、模式与受管路径合法、REFramework 环境提示、SF6 根目录 pak 与 Tekken 8 三件套端到端部署/卸载 |
-| 更新 | `UpdatesTests` / `UiUpdateTests`：semver 比较、CLI/UI 资产名映射、SHA256SUMS 解析、下载哈希校验、单文件替换与回滚、UI 整包解出（跳过 `data/`）、整目录替换与 `.old` 备份/清理、替换失败回滚、下载/解包/替换进度事件 |
+| 更新 | `UpdatesTests` / `UiUpdateTests`：semver 比较、CLI/UI 资产名映射、SHA256SUMS 解析、下载哈希校验、直连超时/建连失败/下载中途卡住时自动切换镜像、Release `digest` 与 SHA256SUMS 交叉校验、全部来源失败报告、单文件替换与回滚、UI 整包解出（跳过 `data/`）、整目录替换与 `.old` 备份/清理、替换失败回滚、下载/解包/替换进度事件 |
 | Nexus | `NexusTests` / `NexusLinkTests`：DPAPI 凭据往返与篡改拒绝、搜索/文件/版本响应解析、**站点号→全局 id 解析**、**nxm file id 与文件版本匹配/未知时回退**、免费下载键透传、401/403/429/404 映射、下载落盘、下载→导入→启用全链路；nxm:// 链接解析（key/expires、无 key、缺 file 段、非法输入） |
 | 桌面桥 | `ProtocolTests`：JSON-RPC 成功/未知方法/应用错误带退出码/通知无响应/坏 JSON/参数透传；`app.info`、`games.list`、`mods.list` 启用标记、`mods.enable`、`mods.import`→`deploy.run`→`purge.run` 全链路（含进度作用域）、阻塞项以错误返回 |
 | 并发与进度 | `ActivityAndLockTests`：同一数据根二次加锁被拒、不同根互不影响、持锁时写命令退出 3 而只读命令仍可用、部署/导入/卸载的进度事件与 stderr 输出 |
@@ -51,11 +51,11 @@ dotnet test
 
 **发布与自更新**：CI 出包已在 `v0.1.0` / `v0.1.1` 上实跑通过（两个 zip + `SHA256SUMS.txt`，`update --check` 跨版本返回 10）；`rrm update` 的完整链路（检查 → 下载 → 校验 → 替换 → 自动重启 → 清理 `.old`）用本地 mock 源验证通过。
 
-**仍需人工确认**：本机到 GitHub Release CDN（`release-assets.githubusercontent.com`）的大文件连接会被网络中继掐断（curl 可下、HTTP 客户端中途 reset），所以真实 30MB 包升级没在真机网络跑通。请在正常网络下验证：
+**更新下载网络与镜像回退**：本机到 GitHub Release CDN（`release-assets.githubusercontent.com`）连接无响应（curl 25 秒 0 字节超时），直连 GitHub 资产表现为下载卡在 0%。已改为直连失败/超时后自动走内置镜像（`gh-proxy.com`、`ghproxy.net`），并由单测覆盖建连超时、下载中途无进度、校验文件与 `digest` 不一致、全部来源失败等路径。真实发布包升级仍需在有界面网络下走一次确认：
 
-1. 用 `v0.1.0` 的 selfcontained 包解压，`rrm update` 升级到 `v0.1.1`；
-2. 确认自动重启后 `rrm version` 已是新版本、目录里没有残留 `.old-*`；
-3. 被墙/企业网环境可用 `RRM_UPDATE_API` 指向镜像，或手动替换 `rrm.exe`。
+1. 从旧正式版设置页点更新，直连等待约 12 秒后自动切镜像并继续下载，进度显示镜像来源；
+2. 校验、解包、替换完成后出现「重启生效」，重启后版本号正确；
+3. 正常网络下应直连成功、不经过镜像；若所有来源都失败，应显示明确错误而不是一直卡在 0%。
 
 **SF6 前置与松散加载**：nightly 下载链路已用 stub HTTP 单测覆盖；本机已用 `curl` 完整下载 `nightly-01467` 的 `REFramework.zip` 并确认包内只有 `dinput8.dll`（22.4MB）与 `reframework_revision.txt`，与应用只取 `dinput8.dll` 的逻辑一致。请在正常网络下用 SF6 实机确认：
 
