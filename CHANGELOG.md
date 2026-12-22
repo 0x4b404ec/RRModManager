@@ -1,5 +1,17 @@
 # 更新记录
 
+## 0.5.12
+
+正式版，新增 SF6 Slots Loader 与额外服装槽位、角色筛选，并优化更新下载与 REFramework 前置。
+
+- SF6 Slots Loader：设置页新增状态卡片，支持官方固定版本 `1.42.0.1` 完整包（镜像回退下载、本地官方 zip 安装）、更新、卸载与冲突文件备份后覆盖；卸载只清理 RRM 写入且未被外部修改的文件，保留服装槽位与配置。
+- SF6 额外服装槽位：MOD库新增「服装槽位」管理弹窗与「安装为服装槽位」；按文件路径 `esfNNN` 识别角色（多角色可选单一分支），按合集选中项顺序合成 `natives` 并运行 SF6 修复管线，写入 `reframework/costume_mods/<Character>/<OutfitName>/`；支持编辑槽位名、同来源多槽位、同名 RRM 槽位确认后更新、外部修改拒绝卸载与只读 `outfits.json` 状态展示。
+- 角色识别与筛选：SF6 优先按文件路径 `esfNNN` 映射角色，无法识别时回退 `modinfo.category`；MOD库新增单选角色下拉（全部角色数量、动态角色及数量、未知角色），与关键词搜索按 AND 组合，合集按任一成员匹配；插槽解析新增 `outfit01 → C1` 等 `outfit` 前缀规则。
+- SF6 REFramework：改为从 `praydog/REFramework` 最新 stable release 下载稳定版专用 `SF6.zip`，不再走 nightly；移除 nightly 渠道提示。
+- 更新下载：直连 GitHub 连接超时或下载无进度时自动切换镜像（`gh-proxy.com`、`ghproxy.net`），使用连接/无进度超时避免卡死，并支持 Release `digest` 与 `SHA256SUMS.txt` 交叉校验。
+- 文档：新增 SF6 Slots Loader 集成设计与实施计划文档，更新 UI、验证、使用文档与 README。
+- 测试：**350/350 通过**。
+
 ## 0.5.11
 
 正式版，对齐 SF6 修复能力并重做 MOD 库三栏界面。
