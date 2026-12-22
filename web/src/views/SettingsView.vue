@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Settings,
   FolderTree,
@@ -30,6 +30,10 @@ import type {
   GameDefinition,
   PresetInfo,
   PrerequisiteStatus,
+  SlotsLoaderInstallResult,
+  SlotsLoaderStatus,
+  SlotsLoaderUninstallResult,
+  SlotsStatusReport,
   ThemeMode,
 } from '../types'
 const props = defineProps<{
@@ -62,6 +66,19 @@ const prereqNote = ref<string | null>(null)
 const cleanupTarget = ref<PrerequisiteStatus | null>(null)
 const cleanupStep = ref<1 | 2>(1)
 let prereqRefreshTimer: number | null = null
+
+// ---- SF6 Slots Loader ----
+const slotsGame = computed(() => props.games.find((game) => game.key === 'sf6' || game.presetId === 'sf6') ?? null)
+const slotsLoader = ref<SlotsLoaderStatus | null>(null)
+const slotsLoaderBusy = ref<'install' | 'uninstall' | null>(null)
+const slotsLoaderProgress = ref<JobProgress | null>(null)
+const slotsLoaderMessage = ref<string | null>(null)
+const slotsLoaderNote = ref<string | null>(null)
+const slotsLoaderConfirm = ref<{
+  kind: 'uninstall' | 'conflict' | 'reframework'
+  packagePath?: string | null
+  conflicts?: string[]
+} | null>(null)
 
 // ---- BepInEx 运行环境 ----
 const bepInExStatuses = ref<BepInExStatus[]>([])
@@ -224,6 +241,197 @@ const prereqText = computed(() => {
   return job.message ? `${stage} · ${job.message}` : stage
 })
 
+const slotsLoaderPercent = computed(() => {
+  const job = slotsLoaderProgress.value
+  if (!job?.total || job.current == null) return null
+  return Math.min(100, Math.round((job.current / job.total) * 100))
+})
+
+const slotsLoaderText = computed(() => {
+  const job = slotsLoaderProgress.value
+  if (!job) return ''
+  const stage = job.stage === 'download' ? '下载' : job.stage === 'extract' ? '解包' : job.stage === 'install' ? '安装' : job.stage
+  if (job.total && job.current != null && job.stage === 'download') {
+    return `${stage} ${formatBytes(job.current)} / ${formatBytes(job.total)} · ${slotsLoaderPercent.value}%${job.message ? ` · ${job.message}` : ''}`
+  }
+  const counter = job.total && job.current != null ? ` ${job.current}/${job.total}` : ''
+  return `${stage}${counter}${job.message ? ` · ${job.message}` : ''}`
+})
+
+const slotsConfirmTitle = computed(() => {
+  switch (slotsLoaderConfirm.value?.kind) {
+    case 'uninstall':
+      return '卸载 SF6 Slots Loader'
+    case 'conflict':
+      return '覆盖已有文件前确认'
+    case 'reframework':
+      return '需要先安装 REFramework'
+    default:
+      return ''
+  }
+})
+
+const slotsConfirmMessage = computed(() => {
+  const action = slotsLoaderConfirm.value
+  if (!action) return ''
+  if (action.kind === 'uninstall') {
+    return '将删除 RRM 安装的 SF6 Slots Loader 文件。\n外部修改过的文件、所有服装槽位以及配置都会保留。'
+  }
+  if (action.kind === 'conflict') {
+    const list = (action.conflicts ?? []).slice(0, 8).map((path) => `· ${path}`).join('\n')
+    const more = (action.conflicts?.length ?? 0) > 8 ? `\n… 共 ${action.conflicts?.length ?? 0} 个文件` : ''
+    return `以下已有文件不是由 RRM 管理或已被修改：\n${list}${more}\n\n确认后会先备份到 data/slots/loader/backups，再覆盖这些文件。`
+  }
+  return '安装 SF6 Slots Loader 需要 REFramework。是否先安装 REFramework，再继续安装 SF6 Slots Loader？'
+})
+
+const slotsConfirmLabel = computed(() => {
+  switch (slotsLoaderConfirm.value?.kind) {
+    case 'uninstall':
+      return '卸载'
+    case 'conflict':
+      return '备份并覆盖'
+    case 'reframework':
+      return '安装并继续'
+    default:
+      return '确定'
+  }
+})
+
+async function loadSlotsLoader() {
+  const game = slotsGame.value
+  if (!game) {
+    slotsLoader.value = null
+    return
+  }
+  try {
+    const status = await rpc.call<SlotsStatusReport>('slots.status', { gameKey: game.key })
+    slotsLoader.value = status.loader
+  } catch (caught) {
+    slotsLoaderMessage.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
+function requestSlotsLoaderInstall(packagePath: string | null = null) {
+  const game = slotsGame.value
+  if (!game || slotsLoaderBusy.value) return
+  slotsLoaderMessage.value = null
+  slotsLoaderNote.value = null
+  if (slotsLoader.value && !slotsLoader.value.reframeworkInstalled) {
+    slotsLoaderConfirm.value = { kind: 'reframework', packagePath }
+    return
+  }
+  void performSlotsLoaderInstall(packagePath, false, false)
+}
+
+async function performSlotsLoaderInstall(
+  packagePath: string | null,
+  allowOverwrite: boolean,
+  installReframeworkFirst: boolean,
+) {
+  const game = slotsGame.value
+  if (!game) return
+  slotsLoaderBusy.value = 'install'
+  slotsLoaderProgress.value = null
+  slotsLoaderMessage.value = null
+  slotsLoaderNote.value = null
+  try {
+    if (installReframeworkFirst) {
+      await runJob<PrerequisiteStatus>('prereq.installReframework', { gameKey: game.key }, (progress) => {
+        slotsLoaderProgress.value = progress
+      })
+      await loadPrerequisites()
+      window.dispatchEvent(new CustomEvent('rrm:changed'))
+    }
+
+    const result = await runJob<SlotsLoaderInstallResult>(
+      'slots.loader.install',
+      { gameKey: game.key, packagePath: packagePath ?? null, allowOverwrite },
+      (progress) => {
+        slotsLoaderProgress.value = progress
+      },
+    )
+    if (result.needsConfirmation && result.conflicts.length > 0 && !result.installed) {
+      slotsLoaderConfirm.value = { kind: 'conflict', packagePath, conflicts: result.conflicts }
+      return
+    }
+
+    slotsLoaderNote.value = result.installed
+      ? `SF6 Slots Loader ${result.version ?? ''} 已安装${result.backupDirectory ? '（冲突文件已备份）' : ''}`
+      : 'SF6 Slots Loader 未发生变化'
+    await Promise.all([loadSlotsLoader(), loadPrerequisites()])
+    window.dispatchEvent(new CustomEvent('rrm:changed'))
+  } catch (caught) {
+    slotsLoaderMessage.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    slotsLoaderBusy.value = null
+    slotsLoaderProgress.value = null
+  }
+}
+
+function requestSlotsLoaderUninstall() {
+  if (!slotsGame.value || slotsLoaderBusy.value) return
+  slotsLoaderMessage.value = null
+  slotsLoaderNote.value = null
+  slotsLoaderConfirm.value = { kind: 'uninstall' }
+}
+
+async function performSlotsLoaderUninstall() {
+  const game = slotsGame.value
+  if (!game) return
+  slotsLoaderBusy.value = 'uninstall'
+  slotsLoaderProgress.value = null
+  slotsLoaderMessage.value = null
+  slotsLoaderNote.value = null
+  try {
+    const result = await rpc.call<SlotsLoaderUninstallResult>('slots.loader.uninstall', { gameKey: game.key })
+    slotsLoaderNote.value = result.preservedFiles.length > 0
+      ? `已卸载 SF6 Slots Loader，保留 ${result.preservedFiles.length} 个被外部修改的文件`
+      : '已卸载 SF6 Slots Loader；服装槽位与配置已保留'
+    await loadSlotsLoader()
+    window.dispatchEvent(new CustomEvent('rrm:changed'))
+  } catch (caught) {
+    slotsLoaderMessage.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    slotsLoaderBusy.value = null
+    slotsLoaderProgress.value = null
+  }
+}
+
+async function pickLocalSlotsZip() {
+  if (!slotsGame.value || slotsLoaderBusy.value) return
+  try {
+    const path = await rpc.call<string | null>('file.pickArchive')
+    if (path) {
+      requestSlotsLoaderInstall(path)
+    }
+  } catch (caught) {
+    slotsLoaderMessage.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
+function confirmSlotsAction() {
+  const action = slotsLoaderConfirm.value
+  slotsLoaderConfirm.value = null
+  if (!action) return
+  if (action.kind === 'uninstall') {
+    void performSlotsLoaderUninstall()
+  } else if (action.kind === 'conflict') {
+    void performSlotsLoaderInstall(action.packagePath ?? null, true, false)
+  } else {
+    void performSlotsLoaderInstall(action.packagePath ?? null, false, true)
+  }
+}
+
+watch(
+  () => slotsGame.value?.key,
+  () => {
+    slotsLoaderMessage.value = null
+    slotsLoaderNote.value = null
+    void loadSlotsLoader()
+  },
+)
+
 onMounted(async () => {
   try {
     const settings = await rpc.call<{ closeToTray: boolean }>('ui.settings.get')
@@ -232,11 +440,12 @@ onMounted(async () => {
     closeToTray.value = false
   }
 
-  await Promise.all([loadPrerequisites(), loadBepInExStatuses(), loadBackupStatus()])
+  await Promise.all([loadPrerequisites(), loadBepInExStatuses(), loadBackupStatus(), loadSlotsLoader()])
   // 游戏可能在使用设置页时启动/退出；定期刷新状态，避免按钮状态过期。
   prereqRefreshTimer = window.setInterval(() => {
     void loadPrerequisites()
     void loadBepInExStatuses()
+    void loadSlotsLoader()
   }, 5000)
 })
 
@@ -410,6 +619,7 @@ const links = [
 
 const thirdParty = [
   'REFramework（praydog，MIT）— 松散文件/pak_mods 加载',
+  'SF6 Slots Loader（Wael3rd/ZZtaii，MIT）— SF6 额外服装槽位加载',
   'BepInEx（BepInEx team，LGPL-2.1）— Unity/BepInEx 插件加载',
   'SharpCompress（MIT）— zip/7z/rar 解包',
   'Vue 3 / Vite / Tailwind CSS / shadcn-vue 约定（MIT）— 界面',
@@ -713,6 +923,92 @@ async function togglePinned(preset: PresetInfo, visible: boolean) {
         </div>
         <div v-if="prereqMessage" class="border-t border-border/60 px-5 py-2 text-[11px] text-destructive">
           {{ prereqMessage }}
+        </div>
+      </div>
+
+      <!-- SF6 Slots Loader -->
+      <div v-if="slotsGame" class="rounded-xl border border-border/70 bg-card/50">
+        <div class="flex items-center gap-2 border-b border-border/60 px-5 py-3">
+          <Download class="size-4 text-muted-foreground" />
+          <span class="text-sm font-medium">SF6 Slots Loader</span>
+          <span class="text-xs text-muted-foreground">
+            官方完整包 · 固定版本 {{ slotsLoader?.pinnedVersion ?? '1.42.0.1' }}
+          </span>
+          <button
+            class="ml-auto rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+            :disabled="slotsLoaderBusy !== null"
+            @click="loadSlotsLoader"
+          >
+            刷新
+          </button>
+        </div>
+
+        <div v-if="!slotsLoader" class="px-5 py-3 text-xs text-muted-foreground">读取状态中…</div>
+        <div v-else class="px-5 py-3">
+          <div class="flex items-center gap-3">
+            <div class="min-w-0">
+              <div class="text-sm font-medium">{{ slotsGame.displayName || 'Street Fighter 6' }}</div>
+              <div class="mt-0.5 text-[11px] text-muted-foreground">
+                Slots Loader {{ slotsLoader.installed ? (slotsLoader.installedVersion ?? '已安装') : '未安装' }}
+                · 固定版本 {{ slotsLoader.pinnedVersion }}
+                <template v-if="slotsLoader.updateAvailable"> · 可更新</template>
+                <template v-if="slotsLoader.modifiedFiles.length > 0">
+                  · {{ slotsLoader.modifiedFiles.length }} 个文件被修改/缺失
+                </template>
+                <template v-if="!slotsLoader.reframeworkInstalled"> · 需要先安装 REFramework</template>
+                <template v-if="slotsLoader.gameRunning">
+                  <span class="mx-1">·</span>
+                  <span class="text-primary">游戏运行中</span>
+                </template>
+              </div>
+              <p class="mt-1 text-[11px] text-muted-foreground">
+                用于 SF6 额外服装槽位；卸载不会删除服装槽位和配置。
+              </p>
+            </div>
+            <div class="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+              <button
+                v-if="slotsLoader.installed"
+                class="rounded border border-destructive/40 px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-40"
+                :disabled="slotsLoaderBusy !== null || slotsLoader.gameRunning"
+                @click="requestSlotsLoaderUninstall"
+              >
+                {{ slotsLoaderBusy === 'uninstall' ? '卸载中…' : '卸载' }}
+              </button>
+              <button
+                class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+                :disabled="slotsLoaderBusy !== null || slotsLoader.gameRunning"
+                @click="requestSlotsLoaderInstall()"
+              >
+                {{
+                  slotsLoaderBusy === 'install'
+                    ? '处理中…'
+                    : slotsLoader.installed
+                      ? slotsLoader.updateAvailable || slotsLoader.modifiedFiles.length > 0
+                        ? '更新'
+                        : '重装'
+                      : '安装'
+                }}
+              </button>
+              <button
+                class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+                :disabled="slotsLoaderBusy !== null || slotsLoader.gameRunning"
+                @click="pickLocalSlotsZip"
+              >
+                本地 zip
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="slotsLoaderProgress" class="border-t border-border/60 px-5 py-2">
+          <Progress :value="slotsLoaderPercent === null ? 35 : slotsLoaderPercent" />
+          <p class="mt-1 text-[11px] text-muted-foreground">{{ slotsLoaderText }}</p>
+        </div>
+        <div v-if="slotsLoaderNote" class="border-t border-border/60 px-5 py-2 text-[11px] text-primary">
+          {{ slotsLoaderNote }}
+        </div>
+        <div v-if="slotsLoaderMessage" class="border-t border-border/60 px-5 py-2 text-[11px] text-destructive">
+          {{ slotsLoaderMessage }}
         </div>
       </div>
 
@@ -1115,6 +1411,16 @@ async function togglePinned(preset: PresetInfo, visible: boolean) {
       :error="backupMessage"
       @cancel="backupConfirm = false"
       @confirm="runBackupCleanup"
+    />
+
+    <ConfirmDialog
+      v-if="slotsLoaderConfirm"
+      :title="slotsConfirmTitle"
+      :message="slotsConfirmMessage"
+      :confirm-label="slotsConfirmLabel"
+      :danger="slotsLoaderConfirm.kind === 'uninstall'"
+      @cancel="slotsLoaderConfirm = null"
+      @confirm="confirmSlotsAction"
     />
 
     <div

@@ -20,7 +20,7 @@
 | SF6 CMD CRC 修复（Fluffy 兜底） | [`src/RRModManager.Core/Deployment/Sf6CmdFix.cs`](../src/RRModManager.Core/Deployment/Sf6CmdFix.cs) |
 | SF6 修复对齐（只读 PAK、迁移、布局、mip、swatch、mod PAK） | [`src/RRModManager.Core/Sf6/`](../src/RRModManager.Core/Sf6)（`Sf6GameData`、`KpkaArchive`、`Sf6FixPipeline` 等） |
 | 内置 RSZ CRC 映射 | [`src/RRModManager.Core/Resources/sf6-rsz-crc.gz`](../src/RRModManager.Core/Resources/sf6-rsz-crc.gz) |
-| REFramework nightly / LooseFileLoader | [`src/RRModManager.Core/Prerequisites/PrerequisiteService.cs`](../src/RRModManager.Core/Prerequisites/PrerequisiteService.cs) |
+| REFramework（SF6 专用 `SF6.zip`）/ LooseFileLoader | [`src/RRModManager.Core/Prerequisites/PrerequisiteService.cs`](../src/RRModManager.Core/Prerequisites/PrerequisiteService.cs) |
 | 游戏运行检测 | [`src/RRModManager.Core/Games/GameProcessGuard.cs`](../src/RRModManager.Core/Games/GameProcessGuard.cs) |
 | 导入过滤（`.git` 等） | [`src/RRModManager.Core/Archives/RootDetector.cs`](../src/RRModManager.Core/Archives/RootDetector.cs) |
 | SF6 兼容测试 | [`tests/RRModManager.Core.Tests/Sf6TextureRewriteTests.cs`](../tests/RRModManager.Core.Tests/Sf6TextureRewriteTests.cs)、[`Sf6CmdFixTests.cs`](../tests/RRModManager.Core.Tests/Sf6CmdFixTests.cs) |
@@ -71,21 +71,19 @@ re_chunk_000.pak.patch_001.pak
 
 ## 3. 加载链路与 REFramework
 
-### 3.1 为什么 SF6 使用 nightly
+### 3.1 SF6 使用稳定版专用资产
 
-- SF6 在 2026-05 Ingrid 更新后，REFramework stable `1.5.9.1` 注入失败/崩溃；
-- 因此 SF6 固定走 `REFramework-nightly` 最新 release 的单体资产 `REFramework.zip`；
-- nightly tag 形如 `nightly-01467-hash`，可读版本记录为 `Nightly 01467`；
-- 其他 RE Engine 游戏继续使用 stable 分游戏资产，不受影响。
+- SF6 从 `praydog/REFramework` 最新 stable release 下载专用资产 `SF6.zip`（当前 `v1.5.9.1`）；
+- 其他 RE Engine 游戏同样走 stable 分游戏资产（如 `RE4.zip`、`RE2.zip`）；
+- 所有资产都只安装 `dinput8.dll`，不提前解压 `openvr_api.dll` / `openxr_loader.dll` 和 `reframework/` 目录。
 
 ### 3.2 安装与 LooseFileLoader
 
 - 识别安装状态看游戏根目录 `dinput8.dll`；
 - 安装后自动把 `re2_fw_config.txt` 中的 `LooseFileLoader_Enabled` 设为 `true`；
-- 未安装 / 松散加载关闭 / 旧非 nightly 安装会通过 `games.list` 字段提示：
+- 未安装 / 松散加载关闭通过 `games.list` 字段提示：
   - `reframeworkMissing`
   - `looseFileLoaderDisabled`
-  - `reframeworkChannelStale`
 - 清理只删除 REFramework 运行时文件与 `data/prerequisites/<game>/` 缓存，不动 mod、存档和游戏本体。
 
 ### 3.3 游戏运行中保护
@@ -345,7 +343,7 @@ rrm recover --game sf6
 |---|---|
 | `games.presets` / `games.list` | 预设与已注册游戏（含 REF/目录/松散加载状态） |
 | `games.register` | 按预设注册（选目录） |
-| `prereq.installReframework` | 下载并安装 SF6 nightly REFramework |
+| `prereq.installReframework` | 下载并安装 SF6 稳定版专用 `SF6.zip` REFramework |
 | `prereq.enableLoose` | 开启 `LooseFileLoader_Enabled` |
 | `prereq.cleanup` | 清理 REFramework 及下载缓存 |
 | `mods.import` / `mods.list` / `mods.enable` | 导入/列表/启用 |
@@ -390,7 +388,7 @@ dotnet test --filter "FullyQualifiedName~PrerequisiteTests"
 
 ### 10.2 本地真实 SF6 验证清单
 
-1. 注册 SF6，安装 REFramework nightly，确认根目录有 `dinput8.dll` 且 `re2_fw_config.txt` 中 `LooseFileLoader_Enabled=true`；
+1. 注册 SF6，安装 REFramework（稳定版专用 `SF6.zip`），确认根目录有 `dinput8.dll` 且 `re2_fw_config.txt` 中 `LooseFileLoader_Enabled=true`；
 2. 导入并启用含旧 `.tex.143230113` 的测试 mod，检查 `deploy` 输出与 `natives` 下 `.tex.241101895` 文件存在、旧扩展不存在；卸载后文件删除；
 3. 导入含旧 CMD 的 mod，执行 `rrm plan --game sf6`，确认出现“SF6 旧 CMD 结构 CRC 已按 Fluffy v3.081 修复（N 个文件）”；部署后检查目标 CMD 的 typeId `0x9e32f1f4` CRC 为当前映射值；
 4. 启动游戏，开启对应角色服装，确认角色/贴图正常加载；再关闭 mod 卸载，确认游戏恢复原样；
@@ -435,13 +433,13 @@ for i in range(count):
 
 ## 12. 已知限制
 
-- 不写游戏原版 `.pak`，不做 PAK invalidation / Replace original / 额外服装槽位；mod `.pak` 内仅做 RSZ 签名迁移，颜色/mip/swatch 不做；
+- RRM 自身不写游戏原版/DLC `.pak`，不做 PAK invalidation / Replace original；已接入官方 SF6 Slots Loader 管理与额外服装槽位（loader 启动时自行生成 patch PAK，槽位写入 `reframework/costume_mods`）；mod `.pak` 内仅做 RSZ 签名迁移，颜色/mip/swatch 不做；
 - 依赖游戏事实的修复（RSZ proof 确认、2023 CMD 布局、allow-list CRC、swatch）需要可读的游戏 PAK 与当前参考文件；不可用/未确认/结构不支持时保持原样并告警，其中 `_cmd*.user.2` 的 CRC 仍走内置 Fluffy v3.081 映射兜底；
 - 内置 `sf6-rsz-crc.gz` 仍随 RRM 发版维护（无参考 CMD 时兜底）；有参考 CMD 时以游戏当前文件为准；
 - 2023 布局/CRC 转换只处理已识别的 CMD 颜色字段布局；字段结构真正不兼容的 mod 仍需作者更新；
 - 贴图扩展只改目标路径，不修复 mod 内拼写错误的文件名；
 - `*.pak` 只支持游戏根目录单层通配，不支持子目录 PAK；
-- 不安装/管理 Slots Loader，不接入额外服装槽位；修复管线不依赖 loader 运行。
+- 额外服装槽位的最小闭环见 [2026-12-22 SF6 Slots Loader 集成设计](superpowers/specs/2026-12-22-sf6-slots-loader-integration.md)；不做 Replace original/PAK invalidation/配方混搭/游戏内选项；修复管线本身不依赖 loader 运行。
 
 ## 12.1 2026-12-18 修复对齐
 
@@ -454,7 +452,7 @@ for i in range(count):
   3. TEX mip 表 row pitch/offset/size 修复（头部快速判定，不重编码像素）；
   4. 选人界面 swatch 文件按游戏当前同路径文件重建，只复制 mod 的颜色 ID；
   5. mod patch PAK 副本内部 RSZ 签名迁移（修复条目 raw deflate 追加到末尾并重指向条目行；不碰游戏原版 PAK 与 staging 源）。
-- **不安装 Slots Loader**：2026-12-18 后续确认不使用额外服装槽位，已移除官方 loader 安装/更新、远端 pin 清单与设置页卡片；修复管线在部署时离线完成，不依赖 loader。
+- **Slots Loader 与槽位**：2026-12-18 一度移除 loader 安装与额外槽位；2026-12-22 重新接入官方 Slots Loader 1.42.0.1 管理、额外服装槽位与只读 `outfits.json` 状态展示（设计见 [2026-12-22 集成设计](superpowers/specs/2026-12-22-sf6-slots-loader-integration.md)）。修复管线仍在部署/写槽位时离线完成，不依赖 loader 运行。
 - 测试入口：`Sf6PaksTests`、`Sf6FixesTests`、`Sf6DeployFixTests`。
 
 ## 12.2 相关对比文档

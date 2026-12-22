@@ -14,12 +14,13 @@
 
 - **不改写游戏 `.pak`**：只部署松散文件和 `pak_mods`，加载交给 REFramework；游戏原版 PAK 仅只读参考。
 - **SF6 兼容**：部署时自动改写旧贴图扩展、修复旧 CMD 的 RSZ CRC，并支持 RSZ 签名迁移、2023 CMD 布局、贴图 mip、swatch 与 mod patch PAK 内部签名迁移。
+- **SF6 额外服装槽位**：安装/更新/卸载官方 Slots Loader（固定版本、镜像回退、冲突备份），把选中的单 mod 或合集选项合成为新服装槽位写入 `costume_mods`，支持查看、更新与安全卸载。
 - **部署可撤销**：覆盖前备份原文件，卸载时按 SHA256 精确还原。
 - **Fluffy 兼容**：支持 Fluffy 压缩包/目录导入，按 `modinfo.ini` 识别合集与二级选项，自动识别 `Games/<game>/Mods` 中的包。
 - **压缩包懒加载**：导入只记录元数据与文件清单，安装部署时才从库内压缩包写入目标，节省磁盘与导入时间。
 - **Nexus 接入**：API key 本地加密保存，支持搜索、安装与 `nxm://` 链接。
 - **选项翻译**：可将英文标题/描述译为简体中文，本地缓存并默认显示，删除 mod 时自动清理。
-- **前置组件**：每个游戏独立安装/更新 REFramework（SF6 使用 nightly）；Unity 游戏可安装 BepInEx 5 并自动映射插件目录。
+- **前置组件**：每个游戏独立安装/更新 REFramework（SF6 使用稳定版专用 `SF6.zip`）；Unity 游戏可安装 BepInEx 5 并自动映射插件目录。
 - **现代界面**：明暗主题、无标题栏、三栏 MOD 库、合集选项树、拖拽导入与左栏排序、应用内确认框。
 
 ## 快速开始
@@ -39,6 +40,7 @@
 ## 第三方
 
 - REFramework（praydog，MIT）— 松散文件 / pak_mods 加载；
+- SF6 Slots Loader（Wael3rd/ZZtaii，MIT）— SF6 额外服装槽位加载；
 - RE_RSZ（alphaZomega，MIT）— SF6 CMD/RSZ 结构 CRC 映射；
 - FirstNatives（nfh994 / FluffyQuack fork）— 可选 natives 优先加载插件；
 - BepInEx（BepInEx team，LGPL-2.1）— Unity/Mono 插件加载器；

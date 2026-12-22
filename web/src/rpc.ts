@@ -1,4 +1,4 @@
-import type { AppInfo, GameDefinition, StagedMod, StatusReport } from './types'
+import type { AppInfo, GameDefinition, OutfitSlotView, StagedMod, StatusReport } from './types'
 
 export interface RpcNotification {
   method: string
@@ -91,6 +91,8 @@ class WebViewRpc implements RpcClient {
 class MockRpc implements RpcClient {
   private readonly listeners = new Set<(notification: RpcNotification) => void>()
   private selection: string[] = ['hd-alice-317de5f0']
+  private slotsLoaderInstalled = true
+  private slots: OutfitSlotView[] = []
 
   private readonly game: GameDefinition = {
     key: 're4',
@@ -103,6 +105,17 @@ class MockRpc implements RpcClient {
     nexusDomain: 'residentevil42023',
   }
 
+  private readonly sf6Game: GameDefinition = {
+    key: 'sf6',
+    displayName: 'Street Fighter 6（示例）',
+    gameDirectory: 'D:\\Steam\\steamapps\\common\\Street Fighter 6',
+    mode: 'pakMods',
+    managedPaths: ['natives', 'reframework', 'pak_mods', '*.pak'],
+    presetId: 'sf6',
+    requiresReframework: false,
+    nexusDomain: 'streetfighter6',
+  }
+
   private readonly mods: StagedMod[] = [
     {
       id: 'hd-alice-317de5f0',
@@ -112,7 +125,7 @@ class MockRpc implements RpcClient {
       sourcePath: 'D:\\Downloads\\HD Alice.zip',
       rootPath: '.',
       installedAt: new Date().toISOString(),
-      files: [{ path: 'natives/STM/alice.pfb.16', sha256: 'x', size: 1024 }],
+      files: [{ path: 'natives/stm/product/model/esf/esf028/001/01/alice.mesh.230110883', sha256: 'x', size: 1024 }],
       totalBytes: 1024,
       warnings: [],
       bundleId: 'fluffy-demo',
@@ -136,8 +149,8 @@ class MockRpc implements RpcClient {
       rootPath: 'Weapon Pack',
       installedAt: new Date().toISOString(),
       files: [
-        { path: 'natives/STM/weapon/a.pfb.16', sha256: 'y', size: 2048 },
-        { path: 'natives/STM/weapon/b.pfb.16', sha256: 'z', size: 4096 },
+        { path: 'natives/stm/product/model/esf/esf009/001/01/weapon_a.mesh.230110883', sha256: 'y', size: 2048 },
+        { path: 'natives/stm/product/model/esf/esf009/001/01/weapon_b.mesh.230110883', sha256: 'z', size: 4096 },
       ],
       totalBytes: 6144,
       warnings: [],
@@ -163,21 +176,25 @@ class MockRpc implements RpcClient {
     return new Promise((resolve) => setTimeout(resolve, ms))
   }
 
-  private async simulateJob(jobId: string, method: string) {
+  private async simulateJob(jobId: string, method: string, params: Record<string, unknown>) {
     const stages =
       method === 'mods.import'
         ? [['extract', '解包'], ['analyze', '判定根目录'], ['commit', '写入库']]
         : method === 'mods.recognize'
           ? [['scan', '扫描'], ['commit', '整理库']]
-          : method === 'purge.run'
-            ? [['remove', '删除'], ['commit', '更新 manifest']]
-            : [['write', '写入'], ['write', '写入'], ['write', '写入'], ['commit', '写入 manifest']]
+          : method === 'slots.install'
+            ? [['compose', '合成选项'], ['write', '写入槽位']]
+            : method === 'slots.loader.install'
+              ? [['download', '下载'], ['extract', '解包'], ['install', '安装']]
+              : method === 'purge.run'
+                ? [['remove', '删除'], ['commit', '更新 manifest']]
+                : [['write', '写入'], ['write', '写入'], ['write', '写入'], ['commit', '写入 manifest']]
 
     for (const [stage, label] of stages) {
       await this.delay(350)
       this.emit('job.progress', {
         jobId,
-        operation: method.startsWith('purge') ? 'purge' : method.startsWith('deploy') ? 'deploy' : 'import',
+        operation: method.startsWith('purge') ? 'purge' : method.startsWith('deploy') ? 'deploy' : method.startsWith('slots') ? 'slots' : 'import',
         stage,
         current: 1,
         total: stages.length,
@@ -185,14 +202,50 @@ class MockRpc implements RpcClient {
       })
     }
 
-    const result =
-      method === 'mods.import'
-        ? { id: 'mock-imported-0001', name: 'Mock Imported', files: 3 }
-        : method === 'mods.recognize'
-          ? { scanned: 0, imported: 0, removed: 0, failed: [] }
-          : method === 'purge.run'
-            ? { removed: 3, restored: 0, preserved: [] }
-            : { written: 3, removed: 0, restored: 0 }
+    let result: unknown
+    if (method === 'mods.import') {
+      result = { id: 'mock-imported-0001', name: 'Mock Imported', files: 3 }
+    } else if (method === 'mods.recognize') {
+      result = { scanned: 0, imported: 0, removed: 0, failed: [] }
+    } else if (method === 'purge.run') {
+      result = { removed: 3, restored: 0, preserved: [] }
+    } else if (method === 'slots.install') {
+      const now = new Date().toISOString()
+      const character = String(params.character ?? 'Mai')
+      const name = String(params.outfitName ?? 'Mock Outfit')
+      const slot: OutfitSlotView = {
+        id: `slot-mock-${Date.now()}`,
+        character,
+        characterCode: 'esf028',
+        name,
+        relativeSource: `${character}/${name}`,
+        sourceKind: String(params.sourceKind ?? 'mod'),
+        sourceId: String(params.sourceId ?? ''),
+        sourceName: name,
+        optionNames: [name],
+        installedAt: now,
+        updatedAt: now,
+        fileCount: 2,
+        totalBytes: 2048,
+        state: 'pendingRestart',
+        loaderLabel: null,
+        warnings: [],
+      }
+      this.slots = [...this.slots.filter((item) => item.relativeSource !== slot.relativeSource), slot]
+      result = { slot, updated: false, warnings: [], filesWritten: 2 }
+    } else if (method === 'slots.loader.install') {
+      this.slotsLoaderInstalled = true
+      result = {
+        installed: true,
+        needsConfirmation: false,
+        conflicts: [],
+        version: '1.42.0.1',
+        filesWritten: 5,
+        backupDirectory: null,
+      }
+    } else {
+      result = { written: 3, removed: 0, restored: 0 }
+    }
 
     this.emit('job.done', { jobId, result })
   }
@@ -212,7 +265,7 @@ class MockRpc implements RpcClient {
           ],
         } satisfies AppInfo as T
       case 'games.list':
-        return [this.game] as T
+        return [this.game, this.sf6Game] as T
       case 'games.icons':
         return {} as T
       case 'games.setDirectory': {
@@ -330,9 +383,46 @@ class MockRpc implements RpcClient {
         return 'C:\\fakepath\\demo-mod.zip' as T
       case 'file.pickFolder':
         return 'C:\\fakepath\\demo-mod' as T
+      case 'slots.status':
+        return {
+          loader: {
+            installed: this.slotsLoaderInstalled,
+            installedVersion: this.slotsLoaderInstalled ? '1.42.0.1' : null,
+            pinnedVersion: '1.42.0.1',
+            packageName: 'SF6_SlotsLoader_v1.42.0.zip',
+            packageSize: 7195748,
+            sha256: '601308a195d738b943482dd9254cf1820fdc01fd6c8b7d582598ef67666c8cb6',
+            updateAvailable: false,
+            gameRunning: false,
+            reframeworkInstalled: true,
+            modifiedFiles: [],
+          },
+          slots: this.slots,
+        } as T
+      case 'slots.inspect': {
+        const ids = Array.isArray(params?.sourceModIds) ? (params.sourceModIds as string[]) : []
+        const mod = this.mods.find((item) => item.id === ids[0]) ?? this.mods[0]
+        return {
+          defaultName: mod?.variantName ?? mod?.name ?? 'Mock Outfit',
+          characters: [{ character: 'Mai', characterCode: 'esf028', fileCount: mod?.files.length ?? 1 }],
+          warnings: [],
+        } as T
+      }
+      case 'slots.uninstall': {
+        const slotId = String(params?.slotId ?? '')
+        this.slots = this.slots.filter((slot) => slot.id !== slotId)
+        return { slotId, removed: true, removedFiles: [] } as T
+      }
+      case 'slots.loader.uninstall':
+        this.slotsLoaderInstalled = false
+        return { removedFiles: [], preservedFiles: [] } as T
       case 'jobs.run': {
         const jobId = `mock-${Date.now()}`
-        void this.simulateJob(jobId, String(params?.method))
+        void this.simulateJob(
+          jobId,
+          String(params?.method),
+          (params?.params ?? {}) as Record<string, unknown>,
+        )
         return { jobId } as T
       }
       case 'plan.get':
@@ -420,6 +510,10 @@ class MockRpc implements RpcClient {
         return null as T
       case 'steam.detect':
         return { found: false, appId: null, name: null, hasIcon: false } as T
+      case 'prereq.list':
+        return [] as T
+      case 'bepinex.list':
+        return [] as T
       default:
         throw new Error(`Mock 未实现方法: ${method}`)
     }

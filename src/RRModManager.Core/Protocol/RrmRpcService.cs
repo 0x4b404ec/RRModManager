@@ -5,6 +5,7 @@ using RRModManager.Core.Library;
 using RRModManager.Core.Nexus;
 using RRModManager.Core.Prerequisites;
 using RRModManager.Core.Protocol;
+using RRModManager.Core.Slots;
 using RRModManager.Core.Translation;
 using RRModManager.Core.Updates;
 
@@ -25,6 +26,8 @@ public sealed class RrmRpcService
     private readonly PrerequisiteService prerequisites;
     private readonly BepInExService bepInEx;
     private readonly TranslationService translation;
+    private readonly SlotsLoaderService slotsLoader;
+    private readonly OutfitSlotService slotsOutfits;
 
     public RrmRpcService(RrmSession session, AppIdentity identity)
     {
@@ -34,6 +37,10 @@ public sealed class RrmRpcService
         prerequisites = new PrerequisiteService(http, session.DataRoot, identity.Version);
         bepInEx = new BepInExService(http, session.DataRoot, identity.Version);
         translation = new TranslationService(http, session.DataRoot);
+        var slotsHttp = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        slotsHttp.DefaultRequestHeaders.UserAgent.ParseAdd($"RRModManager/{identity.Version}");
+        slotsLoader = new SlotsLoaderService(session.DataRoot, slotsHttp, identity.Version);
+        slotsOutfits = new OutfitSlotService(session, slotsLoader);
         Dispatcher = Build();
     }
 
@@ -142,12 +149,6 @@ public sealed class RrmRpcService
                     // 已装 REF 但松散加载关闭：natives 类 mod 会"看起来启用了但不生效"。
                     LooseFileLoaderDisabled = supported && installed &&
                                               !PrerequisiteService.IsLooseFileLoaderEnabled(game.GameDirectory),
-                    // SF6 需要 nightly；旧版 stable 或手动安装（无 state）都提示更新一次。
-                    ReframeworkChannelStale = supported &&
-                                              installed &&
-                                              PrerequisiteService.UsesNightlyChannel(game) &&
-                                              !PrerequisiteService.IsNightlyVersion(
-                                                  prerequisites.InstalledVersionLabel(game.Key)),
                 };
             });
         });
@@ -650,6 +651,60 @@ public sealed class RrmRpcService
         {
             new NexusCredentialStore(session.DataRoot).Delete();
             return new { hasKey = false, valid = (bool?)null, message = (string?)null };
+        });
+
+        dispatcher.On("slots.status", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            return slotsOutfits.Status(game);
+        });
+
+        dispatcher.On("slots.inspect", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            return slotsOutfits.Inspect(
+                game,
+                RpcParams.RequireString(parameters, "sourceKind"),
+                RpcParams.RequireString(parameters, "sourceId"),
+                RpcParams.GetStringArray(parameters, "sourceModIds"));
+        });
+
+        dispatcher.On("slots.install", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            return slotsOutfits.Install(
+                game,
+                RpcParams.RequireString(parameters, "sourceKind"),
+                RpcParams.RequireString(parameters, "sourceId"),
+                RpcParams.GetStringArray(parameters, "sourceModIds"),
+                RpcParams.RequireString(parameters, "character"),
+                RpcParams.GetString(parameters, "outfitName") ?? string.Empty,
+                RpcParams.GetBool(parameters, "replaceExisting") ?? false,
+                Progress);
+        });
+
+        dispatcher.On("slots.uninstall", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            return slotsOutfits.Uninstall(game, RpcParams.RequireString(parameters, "slotId"));
+        });
+
+        dispatcher.On("slots.loader.install", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            return slotsLoader.InstallAsync(
+                    game,
+                    RpcParams.GetString(parameters, "packagePath"),
+                    RpcParams.GetBool(parameters, "allowOverwrite") ?? false,
+                    Progress)
+                .GetAwaiter()
+                .GetResult();
+        });
+
+        dispatcher.On("slots.loader.uninstall", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            return slotsLoader.Uninstall(game);
         });
 
         dispatcher.On("update.check", _parameters =>

@@ -3,7 +3,8 @@
 - 日期：2026-12-18
 - 研究对象：[ZZtaii/slotsloader-manager](https://github.com/ZZtaii/slotsloader-manager)
 - 当前上游快照：Slots Loader `1.42.0.1` / SF6 Mod Suite release `v1.73.5`（见其 `dependencies.json`）
-- 本文是**对比与方案文档**；2026-12-18 的已确认范围已按 [SF6 修复对齐设计](superpowers/specs/2026-12-18-sf6-fixes-alignment.md) 实现（只读游戏 PAK、RSZ/CMD/布局/mip/swatch/mod PAK 修复）。后续确认**不安装 Slots Loader、不做额外服装槽位与远端 pin 清单**，修复管线不依赖 loader。
+- 本文是**对比与方案文档**；2026-12-18 的已确认范围已按 [SF6 修复对齐设计](superpowers/specs/2026-12-18-sf6-fixes-alignment.md) 实现（只读游戏 PAK、RSZ/CMD/布局/mip/swatch/mod PAK 修复）。
+- 2026-12-22 更新：已重新确认接入**官方 SF6 Slots Loader 管理与额外服装槽位最小闭环**（不安装远端动态 pin、不做 Replace original/PAK invalidation/配方混搭/游戏内选项），实现设计见 [2026-12-22 SF6 Slots Loader 集成设计](superpowers/specs/2026-12-22-sf6-slots-loader-integration.md)。
 
 ## 0. 结论摘要
 
@@ -152,7 +153,7 @@ Slotsloader Manager 的修复比 RRM 当前实现更深，且大量以**游戏�
 ### 4.1 RRM 已有
 
 - SF6 预设、受管路径、PAK patch 重命名；
-- REFramework nightly + LooseFileLoader 自动配置/清理；
+- REFramework（SF6 专用 `SF6.zip`）+ LooseFileLoader 自动配置/清理；
 - 贴图扩展改写；
 - CMD `*_cmd*.user.2` 的 RSZ CRC 修复（内置 RE_RSZ 映射，`Sf6CmdFix`）；
 - 导入垃圾文件忽略、预览、事务/恢复/运行保护。

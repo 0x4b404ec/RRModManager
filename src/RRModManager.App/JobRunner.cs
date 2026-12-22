@@ -31,6 +31,8 @@ internal sealed class JobRunner
         "bepinex.check",
         "deploy.run",
         "purge.run",
+        "slots.install",
+        "slots.loader.install",
         "update.apply",
     };
 

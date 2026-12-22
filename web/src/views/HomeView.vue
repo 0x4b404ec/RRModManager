@@ -114,7 +114,6 @@ function gameStatuses(game: GameDefinition): GameStatus[] {
   if (game.directoryMissing) statuses.push({ label: '目录缺失', danger: true })
   if (game.reframeworkMissing) statuses.push({ label: 'REFramework 缺失', danger: false })
   if (game.looseFileLoaderDisabled) statuses.push({ label: '松散加载未开启', danger: false })
-  if (game.reframeworkChannelStale) statuses.push({ label: 'REFramework 需更新', danger: false })
   if (game.bepInExMissing) statuses.push({ label: 'BepInEx 缺失', danger: false })
   return statuses
 }

@@ -46,8 +46,6 @@ public sealed class PrerequisiteState
 public sealed class PrerequisiteService
 {
     private const string ReframeworkApi = "https://api.github.com/repos/praydog/REFramework/releases/latest";
-    private const string ReframeworkNightlyApi = "https://api.github.com/repos/praydog/REFramework-nightly/releases/latest";
-    private const string ReframeworkNightlyAsset = "REFramework.zip";
     private const string FirstNativesUrl = "https://fluffyquack.com/tools/FirstNatives.rar";
 
     /// <summary>REFramework 对所有 RE Engine 游戏都沿用这个历史文件名，位置在游戏根目录。</summary>
@@ -521,10 +519,7 @@ public sealed class PrerequisiteService
         }
     }
 
-    /// <summary>
-    /// stable 渠道的分游戏资产名。仅用于"是否有可用资产"的判断与旧测试；
-    /// 真正安装时看 <see cref="SourceFor"/>，SF6 会改走 nightly。
-    /// </summary>
+    /// <summary>REFramework stable release 的分游戏资产名（SF6 使用专用 SF6.zip）。</summary>
     public static string? AssetFor(GameDefinition game)
     {
         var key = (game.PresetId ?? game.Key).Trim().ToLowerInvariant();
@@ -544,28 +539,12 @@ public sealed class PrerequisiteService
         };
     }
 
-    /// <summary>
-    /// SF6 从 2026-05 的 Ingrid 更新起，stable 1.5.9.1 已注入失败/崩溃，必须用 nightly；
-    /// nightly 现在是单体 REFramework.zip（同一 dinput8.dll 识别所有游戏）。
-    /// 其它游戏维持 stable 分游戏包，避免改变既有行为。
-    /// </summary>
+    /// <summary>所有游戏统一从 praydog/REFramework 的 stable release 下载各自的专用资产（SF6 → SF6.zip）。</summary>
     private static ReframeworkSource? SourceFor(GameDefinition game)
     {
         var stableAsset = AssetFor(game);
-        if (stableAsset is null)
-        {
-            return null;
-        }
-
-        var key = (game.PresetId ?? game.Key).Trim().ToLowerInvariant();
-        return key is "sf6" or "streetfighter6"
-            ? new ReframeworkSource(ReframeworkNightlyApi, ReframeworkNightlyAsset, Nightly: true)
-            : new ReframeworkSource(ReframeworkApi, stableAsset, Nightly: false);
+        return stableAsset is null ? null : new ReframeworkSource(ReframeworkApi, stableAsset);
     }
-
-    /// <summary>该游戏是否走 nightly 渠道（当前只有 SF6）。</summary>
-    public static bool UsesNightlyChannel(GameDefinition game) =>
-        SourceFor(game) is { Nightly: true };
 
     /// <summary>
     /// 读取 state.json 记录的版本；状态文件损坏时按"未知"处理，
@@ -583,23 +562,7 @@ public sealed class PrerequisiteService
         }
     }
 
-    /// <summary>state.json 里记录的版本是否来自 nightly；手动安装没有 state 时返回 false。</summary>
-    public static bool IsNightlyVersion(string? version) =>
-        version?.StartsWith("Nightly ", StringComparison.OrdinalIgnoreCase) == true;
-
-    /// <summary>nightly tag 形如 nightly-01467-hash，取 01467 作为可读版本号。</summary>
-    private static string VersionLabel(ReleaseInfo release)
-    {
-        if (!release.Nightly)
-        {
-            return release.Tag;
-        }
-
-        var parts = release.Tag.Split('-');
-        return parts.Length >= 2 && parts[1].Length > 0
-            ? $"Nightly {parts[1]}"
-            : release.Tag;
-    }
+    private static string VersionLabel(ReleaseInfo release) => release.Tag;
 
     private string StoreFor(string gameKey) =>
         Path.Combine(dataRoot, "prerequisites", gameKey);
@@ -747,7 +710,7 @@ public sealed class PrerequisiteService
             }
         }
 
-        var release = new ReleaseInfo(tag, assets, source.Nightly);
+        var release = new ReleaseInfo(tag, assets);
         releaseCache[source.ApiUrl] = (release, DateTimeOffset.Now);
         return release;
     }
@@ -783,7 +746,7 @@ public sealed class PrerequisiteService
         }
     }
 
-    private sealed record ReframeworkSource(string ApiUrl, string AssetName, bool Nightly);
-    private sealed record ReleaseInfo(string Tag, IReadOnlyList<ReleaseAsset> Assets, bool Nightly);
+    private sealed record ReframeworkSource(string ApiUrl, string AssetName);
+    private sealed record ReleaseInfo(string Tag, IReadOnlyList<ReleaseAsset> Assets);
     private sealed record ReleaseAsset(string Name, string Url);
 }

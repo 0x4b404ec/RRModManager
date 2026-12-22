@@ -216,7 +216,7 @@ public class RrmRpcServiceTests
     }
 
     [Fact]
-    public void GamesListFlagsSf6StaleChannelAndLooseLoaderOff()
+    public void GamesListFlagsLooseLoaderOffForInstalledSf6()
     {
         using var env = new TestEnv();
         env.Session.RegisterGame(
@@ -233,20 +233,18 @@ public class RrmRpcServiceTests
 
         Assert.False(game.GetProperty("reframeworkMissing").GetBoolean());
         Assert.True(game.GetProperty("looseFileLoaderDisabled").GetBoolean());
-        Assert.True(game.GetProperty("reframeworkChannelStale").GetBoolean());
 
         PrerequisiteService.SetLooseFileLoaderEnabled(env.GameDirectory, enabled: true);
         var stateDirectory = Path.Combine(env.DataRoot, "prerequisites", "sf6");
         Directory.CreateDirectory(stateDirectory);
         File.WriteAllText(
             Path.Combine(stateDirectory, "state.json"),
-            """{"reframeworkVersion":"Nightly 01467"}""");
+            """{"reframeworkVersion":"v1.5.9.1"}""");
 
         using var updated = Call(Create(env), "games.list");
         var updatedGame = updated.RootElement.GetProperty("result")[0];
 
         Assert.False(updatedGame.GetProperty("looseFileLoaderDisabled").GetBoolean());
-        Assert.False(updatedGame.GetProperty("reframeworkChannelStale").GetBoolean());
     }
 
     [Fact]

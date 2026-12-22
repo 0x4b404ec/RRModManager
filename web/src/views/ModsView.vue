@@ -12,20 +12,31 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Shirt,
   Trash2,
   ChevronDown,
 } from '@lucide/vue'
 import { openExternal, rpc } from '../rpc'
 import { runJob, type JobProgress } from '../jobs'
+import { charactersFromPaths } from '../characters'
 import { formatBytes as formatSize } from '../format'
-import type { FluffyCandidate, StagedMod } from '../types'
+import type {
+  FluffyCandidate,
+  OutfitSlotView,
+  SlotInspectionResult,
+  SlotInstallResult,
+  SlotUninstallResult,
+  SlotsLoaderInstallResult,
+  SlotsStatusReport,
+  StagedMod,
+} from '../types'
 import Progress from '../components/ui/Progress.vue'
 import ConfirmDialog from '../components/ui/ConfirmDialog.vue'
 
 const props = defineProps<{
   gameKey: string | null
+  presetId?: string | null
   reframeworkMissing?: boolean
-  reframeworkChannelStale?: boolean
   looseFileLoaderDisabled?: boolean
   bepinexMissing?: boolean
   gameDirectory?: string
@@ -37,6 +48,8 @@ const mods = ref<StagedMod[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
 const filter = ref('')
+const characterFilter = ref('')
+const characterMenuOpen = ref(false)
 const notice = ref<string | null>(null)
 const importMenuOpen = ref(false)
 const job = ref<(JobProgress & { label: string }) | null>(null)
@@ -64,6 +77,23 @@ const bundleFilter = ref('')
 
 /** 当前选中的列表行（mod:<id> 或 bundle:<bundleId>）；默认不选中。 */
 const selectedRowKey = ref<string | null>(null)
+
+const isSf6 = computed(() => props.presetId === 'sf6' || props.gameKey === 'sf6')
+
+/** SF6 Slots Loader 状态与 RRM 管理的额外服装槽位。 */
+const slotsReport = ref<SlotsStatusReport | null>(null)
+const slotsModalOpen = ref(false)
+const slotDialog = ref<{
+  sourceKind: 'mod' | 'bundle'
+  sourceId: string
+  sourceModIds: string[]
+  sourceName: string
+  inspection: SlotInspectionResult
+  outfitName: string
+  character: string
+  busy: boolean
+  error: string | null
+} | null>(null)
 
 /** 按 modId 缓存的详情预览图。 */
 const previews = ref<Record<string, string>>({})
@@ -642,6 +672,9 @@ async function load(recognize = false) {
 
     mods.value = await rpc.call<StagedMod[]>('mods.list', { gameKey: props.gameKey })
     syncSelectionAfterLoad()
+    if (isSf6.value) {
+      await loadSlotsStatus()
+    }
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
   } finally {
@@ -720,6 +753,7 @@ function rowBytes(row: ModRow) {
 }
 
 const UNKNOWN_CHARACTER = '未知角色'
+const UNKNOWN_CHARACTER_KEY = '__unknown__'
 const UNKNOWN_SLOT = '未知插槽'
 
 function characterName(category?: string | null) {
@@ -727,6 +761,27 @@ function characterName(category?: string | null) {
   const parts = category.split('>').map((part) => part.trim()).filter(Boolean)
   const last = parts[parts.length - 1]
   return last && !last.startsWith('!') ? last : ''
+}
+
+/** SF6 优先按文件路径 esfNNN 推断角色（Slotsloader 语义），无法识别时才回退 modinfo.category。 */
+function modCharacterNames(mod: StagedMod): string[] {
+  if (isSf6.value) {
+    const fromPaths = charactersFromPaths(mod.files.map((file) => file.path))
+    if (fromPaths.length > 0) return fromPaths
+  }
+  const fallback = characterName(mod.category)
+  return fallback ? [fallback] : []
+}
+
+function rowCharacterNames(row: ModRow): string[] {
+  const names = new Map<string, string>()
+  for (const mod of rowMembers(row)) {
+    for (const name of modCharacterNames(mod)) {
+      const key = name.toLowerCase()
+      if (!names.has(key)) names.set(key, name)
+    }
+  }
+  return [...names.values()]
 }
 
 const SLOT_C_PATTERN = /(?:^|[^A-Za-z0-9])C(\d+)(?![0-9])/i
@@ -771,7 +826,7 @@ function distinctValues(values: string[]) {
 
 function rowSubtitle(row: ModRow) {
   const members = rowMembers(row)
-  const characters = distinctValues(members.map((mod) => characterName(mod.category)))
+  const characters = rowCharacterNames(row)
   const slots = distinctValues(members.map(modSlot))
   const formats = distinctValues(members.map(archiveFormat))
   const character = characters.length === 0
@@ -795,11 +850,81 @@ function rowMatches(row: ModRow, keyword: string) {
     rowSubtitle(row).toLowerCase().includes(keyword)
 }
 
+const characterOptions = computed(() => {
+  const roles = new Map<string, { label: string; count: number }>()
+  let unknown = 0
+  for (const row of rows.value) {
+    const names = rowCharacterNames(row)
+    if (names.length === 0) {
+      unknown++
+      continue
+    }
+
+    const seen = new Set<string>()
+    for (const name of names) {
+      const key = name.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      const existing = roles.get(key)
+      if (existing) {
+        existing.count++
+      } else {
+        roles.set(key, { label: name, count: 1 })
+      }
+    }
+  }
+
+  return {
+    all: rows.value.length,
+    unknown,
+    roles: [...roles.entries()]
+      .map(([value, info]) => ({ value, label: info.label, count: info.count }))
+      .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' })),
+  }
+})
+
+const characterFilterLabel = computed(() => {
+  const value = characterFilter.value
+  if (!value) return `角色：全部 (${characterOptions.value.all})`
+  if (value === UNKNOWN_CHARACTER_KEY) {
+    return `角色：${UNKNOWN_CHARACTER} (${characterOptions.value.unknown})`
+  }
+  const option = characterOptions.value.roles.find((item) => item.value === value)
+  return option ? `角色：${option.label} (${option.count})` : '角色：全部'
+})
+
+function rowMatchesCharacter(row: ModRow, selected: string) {
+  if (!selected) return true
+  const names = rowCharacterNames(row)
+  if (selected === UNKNOWN_CHARACTER_KEY) return names.length === 0
+  return names.some((name) => name.toLowerCase() === selected)
+}
+
+function selectCharacter(value: string) {
+  characterFilter.value = value
+  characterMenuOpen.value = false
+}
+
 const visibleRows = computed(() => {
   const keyword = filter.value.trim().toLowerCase()
-  const list = keyword ? rows.value.filter((row) => rowMatches(row, keyword)) : [...rows.value]
+  const character = characterFilter.value
+  const list = rows.value.filter(
+    (row) => (!keyword || rowMatches(row, keyword)) && rowMatchesCharacter(row, character),
+  )
 
   return list.sort((a, b) => rowName(a).localeCompare(rowName(b)))
+})
+
+watch(characterOptions, (options) => {
+  const value = characterFilter.value
+  if (!value) return
+  if (value === UNKNOWN_CHARACTER_KEY) {
+    if (options.unknown === 0) characterFilter.value = ''
+    return
+  }
+  if (!options.roles.some((option) => option.value === value)) {
+    characterFilter.value = ''
+  }
 })
 
 const selectedRow = computed<ModRow | null>(() => {
@@ -863,6 +988,317 @@ const showUninstallAction = computed(() => {
 })
 
 const selectionBusy = computed(() => job.value !== null || gameRunning.value)
+
+interface SlotSource {
+  sourceKind: 'mod' | 'bundle'
+  sourceId: string
+  sourceModIds: string[]
+  sourceName: string
+}
+
+async function loadSlotsStatus() {
+  if (!isSf6.value || !props.gameKey) {
+    slotsReport.value = null
+    return
+  }
+
+  try {
+    slotsReport.value = await rpc.call<SlotsStatusReport>('slots.status', { gameKey: props.gameKey })
+  } catch {
+    slotsReport.value = null
+  }
+}
+
+function orderedSelectedModIds() {
+  const picker = bundlePicker.value
+  if (!picker) return []
+  const selected = new Set(picker.selected)
+  const ids: string[] = []
+  const visit = (nodes: PickerNode[]) => {
+    for (const node of nodes) {
+      if (!node.mod.isDummy && selected.has(node.mod.id)) {
+        ids.push(node.mod.id)
+      }
+      visit(node.children)
+    }
+  }
+  visit(bundleTree.value.top)
+  return ids
+}
+
+function currentSlotSource(): SlotSource | null {
+  const row = selectedRow.value
+  if (!row || !isSf6.value) return null
+  if (row.kind === 'mod') {
+    return {
+      sourceKind: 'mod',
+      sourceId: row.mod.id,
+      sourceModIds: [row.mod.id],
+      sourceName: variantLabel(row.mod),
+    }
+  }
+
+  const ids = orderedSelectedModIds()
+  if (ids.length === 0) return null
+  return {
+    sourceKind: 'bundle',
+    sourceId: row.key,
+    sourceModIds: ids,
+    sourceName: row.name,
+  }
+}
+
+const selectedSlots = computed(() => {
+  const row = selectedRow.value
+  const all = slotsReport.value?.slots ?? []
+  if (!row) return []
+  const sourceId = row.kind === 'mod' ? row.mod.id : row.key
+  return all.filter((slot) => slot.sourceId.toLowerCase() === sourceId.toLowerCase())
+})
+
+const canInstallSlotSource = computed(() => currentSlotSource() !== null)
+
+const slotDialogExisting = computed(() => {
+  const dialog = slotDialog.value
+  if (!dialog) return null
+  const option = dialog.inspection.characters.find((item) => item.character === dialog.character)
+  if (!option) return null
+  const name = dialog.outfitName.trim().toLowerCase()
+  if (!name) return null
+  return slotsReport.value?.slots.find(
+    (slot) =>
+      slot.characterCode.toLowerCase() === option.characterCode.toLowerCase() &&
+      slot.name.toLowerCase() === name,
+  ) ?? null
+})
+
+function slotStateLabel(state: OutfitSlotView['state']) {
+  switch (state) {
+    case 'loaded':
+      return '已加载'
+    case 'pendingRestart':
+      return '待重启生效'
+    case 'notInLastResult':
+      return '不在上次 loader 结果中'
+    default:
+      return '文件已修改/缺失'
+  }
+}
+
+function slotStateClass(state: OutfitSlotView['state']) {
+  switch (state) {
+    case 'loaded':
+      return 'text-primary'
+    case 'pendingRestart':
+      return 'text-warning'
+    case 'notInLastResult':
+      return 'text-muted-foreground'
+    default:
+      return 'text-destructive'
+  }
+}
+
+async function openSlotDialog(source: SlotSource) {
+  if (!props.gameKey) return
+  error.value = null
+  try {
+    const inspection = await rpc.call<SlotInspectionResult>('slots.inspect', {
+      gameKey: props.gameKey,
+      sourceKind: source.sourceKind,
+      sourceId: source.sourceId,
+      sourceModIds: source.sourceModIds,
+    })
+    slotDialog.value = {
+      ...source,
+      inspection,
+      outfitName: inspection.defaultName,
+      character: inspection.characters.length === 1 ? inspection.characters[0].character : '',
+      busy: false,
+      error: null,
+    }
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  }
+}
+
+async function installLoaderForSlots(
+  source: SlotSource,
+  packagePath: string | null,
+  allowOverwrite: boolean,
+  installReframeworkFirst: boolean,
+) {
+  if (!props.gameKey || job.value) return
+  error.value = null
+  job.value = { label: '安装 SF6 Slots Loader', operation: 'slots.loader.install', stage: '准备', current: null, total: null }
+  try {
+    if (installReframeworkFirst) {
+      await runJob<unknown>('prereq.installReframework', { gameKey: props.gameKey }, (progress) => {
+        job.value = { ...progress, label: '安装 REFramework' }
+      })
+      notifyChanged()
+      await loadSlotsStatus()
+    }
+
+    const result = await runJob<SlotsLoaderInstallResult>(
+      'slots.loader.install',
+      { gameKey: props.gameKey, packagePath: packagePath ?? null, allowOverwrite },
+      (progress) => {
+        job.value = { ...progress, label: '安装 SF6 Slots Loader' }
+      },
+    )
+    if (result.needsConfirmation && result.conflicts.length > 0 && !result.installed) {
+      job.value = null
+      const list = result.conflicts.slice(0, 8).map((path) => `· ${path}`).join('\n')
+      const more = result.conflicts.length > 8 ? `\n… 共 ${result.conflicts.length} 个文件` : ''
+      askConfirm(
+        '覆盖已有文件前确认',
+        `以下已有文件不是由 RRM 管理或已被修改：\n${list}${more}\n\n确认后会先备份到 data/slots/loader/backups，再覆盖这些文件。`,
+        '备份并覆盖',
+        false,
+        async () => {
+          await installLoaderForSlots(source, packagePath, true, false)
+        },
+      )
+      return
+    }
+
+    notice.value = `SF6 Slots Loader ${result.version ?? ''} 已安装`
+    notifyChanged()
+    await loadSlotsStatus()
+    job.value = null
+    await openSlotDialog(source)
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+  } finally {
+    if (job.value?.operation === 'slots.loader.install') {
+      job.value = null
+    }
+  }
+}
+
+function promptLoaderForSlots(source: SlotSource) {
+  const loader = slotsReport.value?.loader
+  const needsReframework = !loader || !loader.reframeworkInstalled
+  const message = needsReframework
+    ? 'SF6 额外服装槽位需要 Slots Loader，而它需要先安装 REFramework。\n是否先安装 REFramework，再安装 SF6 Slots Loader？'
+    : '安装 SF6 额外服装槽位需要先安装 SF6 Slots Loader。\n是否立即安装？'
+  askConfirm('需要 SF6 Slots Loader', message, '安装并继续', false, async () => {
+    await installLoaderForSlots(source, null, false, needsReframework)
+  })
+}
+
+async function requestInstallSlot() {
+  const source = currentSlotSource()
+  if (!source || selectionBusy.value) return
+  error.value = null
+  await loadSlotsStatus()
+  if (!slotsReport.value) {
+    error.value = '无法读取 SF6 Slots Loader 状态，请稍后重试'
+    return
+  }
+  if (!slotsReport.value.loader.installed) {
+    promptLoaderForSlots(source)
+    return
+  }
+  await openSlotDialog(source)
+}
+
+async function confirmSlotDialog() {
+  const dialog = slotDialog.value
+  if (!dialog || dialog.busy) return
+  const outfitName = dialog.outfitName.trim()
+  if (!dialog.character) {
+    dialog.error = '请选择目标角色'
+    return
+  }
+  if (!outfitName) {
+    dialog.error = '槽位名称不能为空'
+    return
+  }
+  dialog.error = null
+  const existing = slotDialogExisting.value
+  if (existing) {
+    askConfirm(
+      '更新已有槽位',
+      `将用当前选项覆盖 RRM 管理的槽位「${dialog.character} / ${existing.name}」内的文件。`,
+      '更新槽位',
+      false,
+      async () => {
+        await performSlotInstall(true)
+      },
+    )
+    return
+  }
+  await performSlotInstall(false)
+}
+
+async function performSlotInstall(replaceExisting: boolean) {
+  const dialog = slotDialog.value
+  if (!dialog || dialog.busy || !props.gameKey) return
+  dialog.busy = true
+  dialog.error = null
+  error.value = null
+  job.value = { label: '安装服装槽位', operation: 'slots.install', stage: '准备', current: null, total: null }
+  try {
+    const result = await runJob<SlotInstallResult>(
+      'slots.install',
+      {
+        gameKey: props.gameKey,
+        sourceKind: dialog.sourceKind,
+        sourceId: dialog.sourceId,
+        sourceModIds: dialog.sourceModIds,
+        character: dialog.character,
+        outfitName: dialog.outfitName.trim(),
+        replaceExisting,
+      },
+      (progress) => {
+        job.value = { ...progress, label: '安装服装槽位' }
+      },
+    )
+    slotDialog.value = null
+    notice.value = `已${result.updated ? '更新' : '安装'}槽位「${result.slot.name}」，重启游戏生效`
+    notifyChanged()
+    await load()
+  } catch (caught) {
+    const message = caught instanceof Error ? caught.message : String(caught)
+    if (slotDialog.value) {
+      slotDialog.value.error = message
+      slotDialog.value.busy = false
+    } else {
+      error.value = message
+    }
+  } finally {
+    if (slotDialog.value) slotDialog.value.busy = false
+    if (job.value?.operation === 'slots.install') job.value = null
+  }
+}
+
+async function openSlotsManager() {
+  await loadSlotsStatus()
+  slotsModalOpen.value = true
+}
+
+function uninstallSlot(slot: OutfitSlotView) {
+  askConfirm(
+    '卸载服装槽位',
+    `将删除槽位目录 reframework/costume_mods/${slot.relativeSource}。\n不会影响普通 mod 或其它槽位；如目录内文件被外部修改，会拒绝删除。`,
+    '卸载槽位',
+    true,
+    async () => {
+      if (!props.gameKey) return
+      try {
+        error.value = null
+        await rpc.call<SlotUninstallResult>('slots.uninstall', { gameKey: props.gameKey, slotId: slot.id })
+        notice.value = `已卸载槽位「${slot.name}」，重启游戏生效`
+        notifyChanged()
+        await load()
+      } catch (caught) {
+        error.value = caught instanceof Error ? caught.message : String(caught)
+        await loadSlotsStatus()
+      }
+    },
+  )
+}
 
 watch(visibleRows, (rows) => {
   if (selectedRowKey.value && !rows.some((row) => row.key === selectedRowKey.value)) {
@@ -1337,6 +1773,7 @@ function openMenu(event: MouseEvent, row: ModRow) {
 function closeMenu() {
   menu.value = null
   importMenuOpen.value = false
+  characterMenuOpen.value = false
 }
 
 function menuNexusMod() {
@@ -1540,6 +1977,12 @@ const progressFraction = computed(() => {
         <button class="toolbar-button" :disabled="!gameKey" @click="openGameFolder">
           <FolderOpen class="size-3.5" /> 游戏目录
         </button>
+        <button v-if="isSf6" class="toolbar-button" :disabled="!gameKey" @click="openSlotsManager">
+          <Shirt class="size-3.5" /> 服装槽位
+          <span v-if="(slotsReport?.slots.length ?? 0) > 0" class="rounded bg-primary/15 px-1 text-[10px] text-primary">
+            {{ slotsReport?.slots.length }}
+          </span>
+        </button>
         <button class="toolbar-button" :disabled="!gameKey || gameRunning" @click="purge">
           <RotateCcw class="size-3.5" /> 卸载全部
         </button>
@@ -1607,24 +2050,6 @@ const progressFraction = computed(() => {
     </div>
 
     <div
-      v-else-if="reframeworkChannelStale"
-      class="flex shrink-0 items-start gap-2 border-b border-warning/40 bg-warning/10 px-6 py-2 text-xs text-warning"
-    >
-      <AlertTriangle class="mt-0.5 size-4 shrink-0" />
-      <div class="min-w-0 flex-1">
-        <span class="font-medium">REFramework 版本不适用于当前游戏</span>
-        —— SF6 需要 nightly 构建；stable 1.5.9.1 已无法注入当前版本。
-        <button
-          class="ml-1 font-medium underline underline-offset-2 hover:no-underline disabled:opacity-40"
-          :disabled="!!job || gameRunning"
-          @click="installReframework"
-        >
-          更新到 nightly
-        </button>
-      </div>
-    </div>
-
-    <div
       v-else-if="looseFileLoaderDisabled"
       class="flex shrink-0 items-start gap-2 border-b border-warning/40 bg-warning/10 px-6 py-2 text-xs text-warning"
     >
@@ -1663,6 +2088,49 @@ const progressFraction = computed(() => {
         placeholder="筛选名称、角色或资源名…"
         class="w-full max-w-64 min-w-0 rounded-md border border-border bg-background px-3 py-1.5 text-xs outline-none focus:ring-1 focus:ring-ring sm:w-64"
       />
+      <div class="relative min-w-0">
+        <button
+          class="flex w-full max-w-56 items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs hover:bg-accent sm:w-56"
+          :title="characterFilterLabel"
+          @click.stop="characterMenuOpen = !characterMenuOpen"
+        >
+          <span class="min-w-0 flex-1 truncate text-left">{{ characterFilterLabel }}</span>
+          <ChevronDown class="size-3 shrink-0 text-muted-foreground" />
+        </button>
+        <div
+          v-if="characterMenuOpen"
+          class="absolute left-0 top-full z-30 mt-1 max-h-72 w-56 overflow-y-auto rounded-md border border-border bg-card py-1 text-xs shadow-2xl"
+          @click.stop
+        >
+          <button
+            class="menu-item flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-accent"
+            :class="characterFilter === '' ? 'bg-accent/60' : ''"
+            @click="selectCharacter('')"
+          >
+            <span class="min-w-0 flex-1 truncate">全部角色</span>
+            <span class="shrink-0 text-[11px] text-muted-foreground">{{ characterOptions.all }}</span>
+          </button>
+          <button
+            v-for="option in characterOptions.roles"
+            :key="option.value"
+            class="menu-item flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-accent"
+            :class="characterFilter === option.value ? 'bg-accent/60' : ''"
+            @click="selectCharacter(option.value)"
+          >
+            <span class="min-w-0 flex-1 truncate" :title="option.label">{{ option.label }}</span>
+            <span class="shrink-0 text-[11px] text-muted-foreground">{{ option.count }}</span>
+          </button>
+          <button
+            v-if="characterOptions.unknown > 0"
+            class="menu-item flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-accent"
+            :class="characterFilter === UNKNOWN_CHARACTER_KEY ? 'bg-accent/60' : ''"
+            @click="selectCharacter(UNKNOWN_CHARACTER_KEY)"
+          >
+            <span class="min-w-0 flex-1 truncate">{{ UNKNOWN_CHARACTER }}</span>
+            <span class="shrink-0 text-[11px] text-muted-foreground">{{ characterOptions.unknown }}</span>
+          </button>
+        </div>
+      </div>
       <span v-if="notice" class="ml-auto min-w-0 truncate text-[11px] text-muted-foreground" :title="notice">
         {{ notice }}
       </span>
@@ -1949,7 +2417,30 @@ const progressFraction = computed(() => {
             </div>
             <p v-if="translateError" class="mt-2 text-[11px] text-destructive">{{ translateError }}</p>
           </template>
-          <div v-else class="flex min-h-40 h-full items-center justify-center px-4 text-center text-xs text-muted-foreground">
+          <div v-if="isSf6 && selectedSlots.length > 0" class="mt-4 rounded-md border border-border/70 bg-muted/20 p-2">
+            <div class="mb-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
+              <span>已安装槽位 {{ selectedSlots.length }} 个</span>
+              <button class="text-primary hover:underline" @click="openSlotsManager">管理</button>
+            </div>
+            <div class="space-y-1">
+              <div
+                v-for="slot in selectedSlots"
+                :key="slot.id"
+                class="flex items-center gap-2 rounded bg-card/70 px-2 py-1 text-[11px]"
+              >
+                <span class="min-w-0 flex-1 truncate" :title="slot.relativeSource">{{ slot.character }} · {{ slot.name }}</span>
+                <span class="shrink-0" :class="slotStateClass(slot.state)">{{ slotStateLabel(slot.state) }}</span>
+                <button
+                  class="shrink-0 rounded border border-border px-1.5 py-0.5 hover:bg-accent disabled:opacity-40"
+                  :disabled="selectionBusy"
+                  @click="uninstallSlot(slot)"
+                >
+                  卸载
+                </button>
+              </div>
+            </div>
+          </div>
+          <div v-if="!detailMod" class="flex min-h-40 h-full items-center justify-center px-4 text-center text-xs text-muted-foreground">
             {{ selectedRow?.kind === 'bundle' ? '暂无可预览的选项' : '选择后查看详细信息' }}
           </div>
         </div>
@@ -1962,6 +2453,14 @@ const progressFraction = computed(() => {
             已选 {{ bundlePicker?.selected.length ?? 0 }} 个
           </span>
           <div class="ml-auto flex flex-wrap items-center gap-2">
+            <button
+              v-if="isSf6"
+              class="toolbar-button"
+              :disabled="selectionBusy || !canInstallSlotSource"
+              @click="requestInstallSlot"
+            >
+              安装为服装槽位
+            </button>
             <button
               v-if="showUninstallAction"
               class="toolbar-button"
@@ -2023,6 +2522,132 @@ const progressFraction = computed(() => {
       @confirm="runConfirmed"
     />
 
+    <div
+      v-if="slotsModalOpen"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6"
+      @click.self="slotsModalOpen = false"
+    >
+      <div class="flex max-h-[82vh] w-full max-w-2xl flex-col rounded-xl border border-border bg-card shadow-2xl">
+        <div class="flex shrink-0 items-center gap-2 border-b border-border/60 px-4 py-3">
+          <Shirt class="size-4 text-muted-foreground" />
+          <h2 class="text-sm font-semibold">SF6 服装槽位</h2>
+          <span class="text-xs text-muted-foreground">{{ slotsReport?.slots.length ?? 0 }} 个</span>
+          <button
+            class="ml-auto rounded border border-border px-2 py-0.5 text-[11px] hover:bg-accent"
+            @click="slotsModalOpen = false"
+          >
+            关闭
+          </button>
+        </div>
+        <div class="min-h-0 flex-1 overflow-y-auto p-3">
+          <p
+            v-if="!(slotsReport?.slots.length ?? 0)"
+            class="px-1 py-6 text-center text-xs text-muted-foreground"
+          >
+            还没有通过 RRM 安装的服装槽位。
+          </p>
+          <div v-else class="space-y-1.5">
+            <div
+              v-for="slot in slotsReport?.slots ?? []"
+              :key="slot.id"
+              class="flex flex-wrap items-center gap-2 rounded-md border border-border/60 bg-background/40 px-3 py-2 text-xs"
+            >
+              <div class="min-w-0 flex-1">
+                <div class="truncate font-medium">{{ slot.character }} · {{ slot.name }}</div>
+                <div class="truncate text-[11px] text-muted-foreground" :title="slot.relativeSource">
+                  来源：{{ slot.sourceName }}
+                  <template v-if="slot.optionNames.length > 1">
+                    · 选项：{{ slot.optionNames.join(' / ') }}
+                  </template>
+                </div>
+                <div class="mt-0.5 truncate text-[11px]" :class="slotStateClass(slot.state)">
+                  {{ slotStateLabel(slot.state) }}
+                  <template v-if="slot.loaderLabel"> · {{ slot.loaderLabel }}</template>
+                  <template v-if="slot.warnings.length > 0"> · {{ slot.warnings[0] }}</template>
+                </div>
+              </div>
+              <button
+                class="shrink-0 rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+                :disabled="selectionBusy"
+                @click="uninstallSlot(slot)"
+              >
+                卸载
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="slotDialog"
+      class="fixed inset-0 z-[55] flex items-center justify-center bg-black/60 p-6"
+      @click.self="!slotDialog.busy && (slotDialog = null)"
+    >
+      <div class="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl">
+        <h2 class="text-sm font-semibold">安装为服装槽位</h2>
+        <p class="mt-1 text-xs text-muted-foreground">来源：{{ slotDialog.sourceName }}</p>
+
+        <div class="mt-3">
+          <div class="mb-1 text-[11px] font-medium text-muted-foreground">目标角色</div>
+          <div
+            v-if="slotDialog.inspection.characters.length === 1"
+            class="rounded border border-border bg-muted/20 px-2.5 py-1.5 text-xs"
+          >
+            {{ slotDialog.inspection.characters[0].character }}
+            <span class="text-muted-foreground">（{{ slotDialog.inspection.characters[0].fileCount }} 个文件）</span>
+          </div>
+          <div v-else class="space-y-1">
+            <label
+              v-for="character in slotDialog.inspection.characters"
+              :key="character.characterCode"
+              class="flex cursor-pointer items-center gap-2 rounded border border-border px-2.5 py-1.5 text-xs"
+              :class="slotDialog.character === character.character ? 'border-primary bg-primary/10' : 'hover:bg-accent/40'"
+            >
+              <input
+                v-model="slotDialog.character"
+                class="tree-check shrink-0"
+                type="radio"
+                name="slot-character"
+                :value="character.character"
+                :disabled="slotDialog.busy"
+              />
+              <span class="min-w-0 flex-1 truncate">{{ character.character }}</span>
+              <span class="text-[11px] text-muted-foreground">{{ character.fileCount }} 个文件</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="mt-3">
+          <label class="mb-1 block text-[11px] font-medium text-muted-foreground">槽位名称</label>
+          <input
+            v-model="slotDialog.outfitName"
+            class="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs outline-none focus:ring-1 focus:ring-ring"
+            maxlength="120"
+            :disabled="slotDialog.busy"
+            placeholder="输入槽位名称"
+          />
+          <p v-if="slotDialogExisting" class="mt-1 text-[11px] text-warning">
+            已存在 RRM 管理的同名槽位「{{ slotDialogExisting.character }} / {{ slotDialogExisting.name }}」，确认后会更新原槽位。
+          </p>
+        </div>
+
+        <ul
+          v-if="slotDialog.inspection.warnings.length > 0"
+          class="mt-2 list-disc space-y-0.5 pl-4 text-[11px] text-muted-foreground"
+        >
+          <li v-for="warning in slotDialog.inspection.warnings" :key="warning">{{ warning }}</li>
+        </ul>
+        <p v-if="slotDialog.error" class="mt-2 text-[11px] text-destructive">{{ slotDialog.error }}</p>
+
+        <div class="mt-4 flex justify-end gap-2">
+          <button class="toolbar-button" :disabled="slotDialog.busy" @click="slotDialog = null">取消</button>
+          <button class="toolbar-button primary" :disabled="slotDialog.busy" @click="confirmSlotDialog">
+            {{ slotDialog.busy ? '安装中…' : '确认安装' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </section>
 </template>
 

@@ -73,7 +73,7 @@ public class PrerequisiteTests
     }
 
     [Fact]
-    public async Task Sf6InstallsNightlyDllAndEnablesLooseFileLoader()
+    public async Task Sf6InstallsDedicatedStableSf6AssetAndEnablesLooseFileLoader()
     {
         using var env = new TestEnv();
         env.Session.RegisterGame(
@@ -93,16 +93,19 @@ public class PrerequisiteTests
                 ("reframework/autorun/test.lua", "lua"),
             ]);
         var zip = File.ReadAllBytes(fixture);
+        var requested = new List<string>();
 
         using var http = new HttpClient(new StubHandler(request =>
         {
-            if (request.RequestUri!.AbsolutePath.Contains("REFramework-nightly", StringComparison.OrdinalIgnoreCase))
+            var url = request.RequestUri!.ToString();
+            lock (requested)
             {
-                return new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = new StringContent(
-                        """{"tag_name":"nightly-01467-abc","assets":[{"name":"REFramework.zip","browser_download_url":"https://api.test/ref.zip"}]}"""),
-                };
+                requested.Add(url);
+            }
+
+            if (url.Contains("/repos/praydog/REFramework/releases/latest", StringComparison.OrdinalIgnoreCase))
+            {
+                return Json(StableReleaseJson("v1.5.9.1", "SF6.zip"));
             }
 
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zip) };
@@ -119,7 +122,11 @@ public class PrerequisiteTests
 
         Assert.True(status.Installed);
         Assert.True(status.LooseFileLoaderEnabled);
-        Assert.Equal("Nightly 01467", status.InstalledVersion);
+        Assert.Equal("SF6.zip", status.AssetName);
+        Assert.Equal("v1.5.9.1", status.InstalledVersion);
+        Assert.Contains(requested, url => url.Contains("/repos/praydog/REFramework/releases/latest", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(requested, url => url.Contains("REFramework-nightly", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(requested, url => url.EndsWith("/SF6.zip", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(
             "LooseFileLoader_Enabled=true",
             File.ReadAllLines(Path.Combine(env.GameDirectory, PrerequisiteService.ReframeworkConfigFile)));
@@ -138,7 +145,7 @@ public class PrerequisiteTests
             presetId: "sf6");
         var game = env.Session.Games.GetRequired("sf6");
 
-        const string tag = "nightly-01470-abc";
+        const string tag = "v1.5.9.1";
         var fixture = TestEnv.CreateZip(
             Path.Combine(env.DataRoot, "fixture.zip"),
             [("dinput8.dll", "dll")]);
@@ -146,11 +153,11 @@ public class PrerequisiteTests
         var store = Path.Combine(env.DataRoot, "prerequisites", "sf6");
         Directory.CreateDirectory(store);
         // 模拟上次下载中断留下的半包。
-        File.WriteAllText(Path.Combine(store, $"{tag}-REFramework.zip"), "not-a-zip");
+        File.WriteAllText(Path.Combine(store, $"{tag}-SF6.zip"), "not-a-zip");
 
         using var http = new HttpClient(new StubHandler(request =>
-            request.RequestUri!.AbsolutePath.Contains("REFramework-nightly", StringComparison.OrdinalIgnoreCase)
-                ? Json(NightlyReleaseJson(tag))
+            request.RequestUri!.AbsolutePath.Contains("/repos/praydog/REFramework/releases/latest", StringComparison.OrdinalIgnoreCase)
+                ? Json(StableReleaseJson(tag, "SF6.zip"))
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zip) }));
         var service = new PrerequisiteService(http, env.DataRoot, "test");
 
@@ -158,7 +165,7 @@ public class PrerequisiteTests
 
         Assert.True(status.Installed);
         Assert.True(File.Exists(Path.Combine(env.GameDirectory, "dinput8.dll")));
-        Assert.True(new FileInfo(Path.Combine(store, $"{tag}-REFramework.zip")).Length > 20);
+        Assert.True(new FileInfo(Path.Combine(store, $"{tag}-SF6.zip")).Length > 20);
     }
 
     [Fact]
@@ -183,7 +190,7 @@ public class PrerequisiteTests
             FileShare.None);
 
         using var http = new HttpClient(new StubHandler(_ =>
-            Json(NightlyReleaseJson("nightly-01470-abc"))));
+            Json(StableReleaseJson("v1.5.9.1", "SF6.zip"))));
         var service = new PrerequisiteService(http, env.DataRoot, "test");
 
         var ex = await Assert.ThrowsAsync<RrmException>(() => service.InstallReframeworkAsync(game));
@@ -217,7 +224,7 @@ public class PrerequisiteTests
 
         var store = Path.Combine(env.DataRoot, "prerequisites", "sf6");
         Directory.CreateDirectory(store);
-        File.WriteAllText(Path.Combine(store, "nightly.zip"), "zip");
+        File.WriteAllText(Path.Combine(store, "cached.zip"), "zip");
         File.WriteAllText(Path.Combine(store, "state.json"), "{}");
         File.WriteAllText(Path.Combine(store, "dinput8-backup-20260101-000000.dll"), "old");
 
@@ -307,6 +314,6 @@ public class PrerequisiteTests
     private static HttpResponseMessage Json(string json) =>
         new(HttpStatusCode.OK) { Content = new StringContent(json) };
 
-    private static string NightlyReleaseJson(string tag) =>
-        $$"""{"tag_name":"{{tag}}","assets":[{"name":"REFramework.zip","browser_download_url":"https://api.test/ref.zip"}]}""";
+    private static string StableReleaseJson(string tag, string assetName) =>
+        $$"""{"tag_name":"{{tag}}","assets":[{"name":"{{assetName}}","browser_download_url":"https://api.test/{{assetName.ToLowerInvariant()}}"}]}""";
 }

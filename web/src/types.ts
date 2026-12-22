@@ -15,7 +15,6 @@ export interface GameDefinition {
   hiddenInRail?: boolean
   reframeworkMissing?: boolean
   looseFileLoaderDisabled?: boolean
-  reframeworkChannelStale?: boolean
   requiresBepInEx?: boolean
   bepInExInstalled?: boolean
   bepInExMissing?: boolean
@@ -131,6 +130,84 @@ export interface PrerequisiteStatus {
   looseFileLoaderEnabled: boolean
   gameRunning: boolean
   canCleanup: boolean
+}
+
+export type OutfitSlotState = 'loaded' | 'pendingRestart' | 'notInLastResult' | 'modified'
+
+export interface SlotsLoaderStatus {
+  installed: boolean
+  installedVersion?: string | null
+  pinnedVersion: string
+  packageName: string
+  packageSize: number
+  sha256: string
+  updateAvailable: boolean
+  gameRunning: boolean
+  reframeworkInstalled: boolean
+  modifiedFiles: string[]
+}
+
+export interface OutfitSlotView {
+  id: string
+  character: string
+  characterCode: string
+  name: string
+  relativeSource: string
+  sourceKind: 'mod' | 'bundle' | string
+  sourceId: string
+  sourceName: string
+  optionNames: string[]
+  installedAt: string
+  updatedAt: string
+  fileCount: number
+  totalBytes: number
+  state: OutfitSlotState
+  loaderLabel?: string | null
+  warnings: string[]
+}
+
+export interface SlotsStatusReport {
+  loader: SlotsLoaderStatus
+  slots: OutfitSlotView[]
+}
+
+export interface SlotCharacterOption {
+  character: string
+  characterCode: string
+  fileCount: number
+}
+
+export interface SlotInspectionResult {
+  defaultName: string
+  characters: SlotCharacterOption[]
+  warnings: string[]
+}
+
+export interface SlotInstallResult {
+  slot: OutfitSlotView
+  updated: boolean
+  warnings: string[]
+  filesWritten: number
+}
+
+export interface SlotUninstallResult {
+  slotId: string
+  removed: boolean
+  removedFiles: string[]
+}
+
+export interface SlotsLoaderInstallResult {
+  installed: boolean
+  needsConfirmation: boolean
+  conflicts: string[]
+  version?: string | null
+  filesWritten: number
+  backupDirectory?: string | null
+}
+
+export interface SlotsLoaderUninstallResult {
+  removedFiles: string[]
+  preservedFiles: string[]
 }
 
 export interface AppInfo {

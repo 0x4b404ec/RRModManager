@@ -49,7 +49,7 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 | `fluffy.importLibrary` `{gameKey, path}` | 扫描并导入 Fluffy 游戏目录/Mods 下的每个压缩包与文件夹 |
 | `fluffy.scanLibrary` `{path}` | 只读探测是否为 Fluffy 游戏目录/Mods（拖拽前识别） |
 | `prereq.list` / `prereq.check` | 读取各游戏前置状态 / 手动检查最新版 |
-| `prereq.installReframework` `{gameKey}` | 下载并安装当前游戏的 REFramework；SF6 用 nightly 单体包，其它游戏用 stable 分游戏包 |
+| `prereq.installReframework` `{gameKey}` | 下载并安装当前游戏的 REFramework；所有游戏使用 `praydog/REFramework` stable 的分游戏资产（SF6 使用专用 `SF6.zip`） |
 | `prereq.enableLoose` `{gameKey}` | 已装 REFramework 时，把 `re2_fw_config.txt` 的 `LooseFileLoader_Enabled` 设为 true |
 | `prereq.cleanup` `{gameKey}` | 删除该游戏的 REFramework/FirstNatives、配置、运行时目录、日志/VR DLL 与下载缓存；不动 mod |
 | `bepinex.list` / `bepinex.check` | 读取 BepInEx 状态 / 检查 GitHub 最新 5.x |
@@ -66,6 +66,12 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 | `mods.delete` `{gameKey, modId}` | 从该游戏 mod 库删除（仍启用时拒绝） |
 | `mods.preview` `{gameKey, modId}` | 取 mod 预览图（data URL） |
 | `deploy.run` / `purge.run` `{gameKey}` | 安装/部署 / 卸载全部 |
+| `slots.status` `{gameKey}` | 只读返回 SF6 `{ loader, slots }`（loader 状态 + RRM 槽位与 `outfits.json` 只读匹配状态） |
+| `slots.inspect` `{gameKey, sourceKind, sourceId, sourceModIds}` | 只读检查选中 mod/合集选项：默认槽位名、角色候选与警告 |
+| `slots.install` `{gameKey, sourceKind, sourceId, sourceModIds, character, outfitName, replaceExisting?}` | 后台任务：合成并写入 `costume_mods/<Character>/<OutfitName>/`；同名 RRM 槽位需 `replaceExisting` |
+| `slots.uninstall` `{gameKey, slotId}` | 只删除文件与记录一致且无额外文件的 RRM 槽位目录 |
+| `slots.loader.install` `{gameKey, packagePath?, allowOverwrite?}` | 后台任务：安装/更新官方 Slots Loader；有冲突先返回 `needsConfirmation/conflicts`，确认后备份并覆盖 |
+| `slots.loader.uninstall` `{gameKey}` | 卸载 RRM 管理的 loader 文件，保留外部修改文件、槽位与配置 |
 | `jobs.run` `{method, params}` | 把白名单里的写方法丢到后台执行，返回 `{jobId}` |
 | `file.pickArchive` / `file.pickFolder` | 宿主弹系统对话框（WebView2 拿不到本地路径） |
 | `window.*` | 窗口控制 |
@@ -130,6 +136,7 @@ RRModManager.exe --self-test-update --root <目录>
 
 - 入口固定在**最左侧栏底部**（齿轮图标，下载图标在其上方，下面是版本号）。
 - 关闭按钮：最小化到托盘 / 直接退出（写 `ui.json` 的 `closeToTray`，单击托盘图标恢复）。
+- **SF6 Slots Loader**（有 SF6 游戏时显示）：显示已安装版本、固定版本 `1.42.0.1`、是否可更新、被修改/缺失文件数、是否需要 REFramework、游戏是否运行中；支持安装/更新/重装、卸载（保留槽位与配置）、从本地官方 zip 安装。缺 REFramework 时确认后先安装 REFramework 再安装 loader；目标已有非 RRM 管理或已漂移文件时先列出冲突，确认后备份到 `data/slots/loader/backups` 再覆盖；下载失败按自更新同样的镜像顺序回退。
 - 支持的游戏：默认收起，展开后可「选择目录」注册、或用开关控制是否预置到左栏。
 - Nexus 账号：粘贴 API key 保存并校验（本地 DPAPI 加密，只存本机），也可清除。
 - Nexus 链接：nxm:// 开关与当前注册命令。
@@ -139,10 +146,17 @@ RRModManager.exe --self-test-update --root <目录>
 
 - 页面标题为 `MOD库`；主体为常驻三栏「列表 | 选项 | 详细信息」，宽度三等分。CSS 视口 ≥1024px 时三栏并排、各栏内部纵向滚动；<1024px 时按「列表 → 选项 → 详细信息」纵向堆叠并由内容区整体滚动。全程不出现横向滚动，单行文本用 `…` 省略，详情描述最多 8 行省略。
 - mod 列表默认不选中任何行；单击行只选中、不启停。列表只保留「名称（含副标题）」和行尾「更多操作」菜单，不再显示启用开关、版本、文件数、大小列，也不再有行悬停预览浮窗。
-- 副标题固定为 `角色名 - 插槽 - 压缩包格式 - 大小`：角色取 `modinfo.ini` 的 `category` 按 `>` 拆分后的最后一段（如 `!Characters > Mai` → `Mai`），插槽从 modinfo 的 `name`/`variantName`/`AddonFor` 或来源/压缩包文件名匹配 `C+数字`（如 `C2`），或匹配按词边界的 `outfit` + 可选空格/`_`/`-` + 数字（忽略大小写、去前导零，如 `outfit01`、`Outfit 02` → `C1`/`C2`），同段文本中 `C+数字` 优先；压缩包格式取来源扩展名大写、目录为「文件夹」，大小按压缩包去重统计；缺失显示 `未知角色` / `未知插槽`，合集汇总多值显示 `多角色` / `多插槽`，多个格式显示 `多格式`。
+- 副标题固定为 `角色名 - 插槽 - 压缩包格式 - 大小`：SF6 角色优先按所选文件路径中的 `esfNNN` 映射推断（与 Slotsloader/`SlotsCharacterMap` 一致，同一 mod 多角色显示 `多角色`），文件里没有可识别角色时才回退 `modinfo.ini` 的 `category` 按 `>` 拆分后的最后一段（如 `!Characters > Mai` → `Mai`）；非 SF6 游戏只使用 `category` 规则；插槽从 modinfo 的 `name`/`variantName`/`AddonFor` 或来源/压缩包文件名匹配 `C+数字`（如 `C2`），或匹配按词边界的 `outfit` + 可选空格/`_`/`-` + 数字（忽略大小写、去前导零，如 `outfit01`、`Outfit 02` → `C1`/`C2`），同段文本中 `C+数字` 优先；压缩包格式取来源扩展名大写、目录为「文件夹」，大小按压缩包去重统计；缺失显示 `未知角色` / `未知插槽`，合集汇总多值显示 `多角色` / `多插槽`，多个格式显示 `多格式`。
+- 筛选区：搜索框旁提供单选角色下拉（「全部角色 (N)」+ 当前 mod 库实际出现的角色，按名称排序并显示数量；存在未知角色 mod 时追加「未知角色」选项）；角色筛选与关键词搜索按 AND 组合，合集只要任一成员匹配所选角色即显示；选项随导入/删除/刷新动态更新，刷新保留筛选，选中角色不存在时自动回到全部角色；切换游戏时重置。
 - 选中单个 mod 时中间栏按合集选项行同样式只显示一条选项，文本取 `modinfo.ini` 的 `name`（缺失回退当前显示名），默认选中；安装仍安装整个 mod；右侧详情显示预览、标题、描述与翻译；选中合集时中间栏显示树形选项列表（按 `AddonFor` / `Dummymod` 组织，二级选项组内单选且再次点击已选项可取消，支持筛选、`翻译全部备注`、`全部展开/收起`），右侧详情跟随悬停选项显示预览、说明与翻译；没有可选项时显示「暂无可预览的选项」占位。未选中时两栏分别显示占位提示。
 - 右侧详情栏底部为操作区，安装/卸载互斥只显示一个：单 mod 未启用显示 `安装`、已启用显示 `卸载`；合集未安装或当前勾选与已启用集合不一致时显示 `安装`（可直接应用新勾选），已安装且勾选一致（或已安装但清空勾选）时显示 `卸载`。`安装` 对单 mod 启用并部署整包（保留其他已启用 mod），对合集应用当前勾选集合；`卸载` 对单 mod 仅卸载当前 mod，对合集卸载该合集全部已安装变体；合集显示当前已选数量。顶部工具栏保留「卸载全部」，用于卸载当前游戏全部受管文件。
 - 列表行启用标识：已启用行（合集任一成员已启用）左侧显示 4px 圆角主题色竖条（`--primary`）并叠加轻微主题色背景；未启用行无竖条且标题/副标题降低对比度；选中高亮与悬停效果保留。
+- **SF6 额外服装槽位**（独立于普通安装/启用状态）：
+  - 工具栏「服装槽位」打开管理弹窗，列出所有 RRM 管理的槽位（角色、槽位名、来源 mod/合集与选项、状态、卸载）；详情区显示当前选中来源的已安装槽位数量与快捷卸载。
+  - 详情栏底部在普通「安装/卸载」之外提供「安装为服装槽位」；复用中栏选项树当前勾选，按主文件先铺、选项树顺序后覆盖（Fluffy 语义）合成 `reframework/costume_mods/<Character>/<OutfitName>/`（`modinfo.ini` + `natives/...`），写入前运行 SF6 修复管线；仅处理 `natives/`，按文件路径 `esfNNN` 识别角色，多角色时在弹窗选择单一分支，纯 `.pak`/无可用 natives 阻止安装。
+  - 槽位名称默认取 `modinfo` name 或合集名，可编辑；同一来源可创建多个不同名称/选项的槽位；同名 RRM 槽位确认后原地更新，非 RRM 同名目录拒绝覆盖。
+  - 缺少 SF6 Slots Loader 时提示一键安装（必要时先安装 REFramework，冲突按 loader 规则确认）；游戏运行中或后台任务中禁止安装/卸载。
+  - 安装/卸载后提示重启游戏生效；只读解析 `reframework/data/SF6_Costumes_Data/outfits.json` 显示「已加载 / 待重启生效 / 不在上次 loader 结果中 / 文件已修改/缺失」，绝不改写 loader 数据文件；卸载只删除全部文件与记录一致且无额外文件的 RRM 槽位目录，外部修改时拒绝并保留。
 - 白色标题是显示名，**双击可重命名**（写 `mods.rename`，只改 `mods.json`，不重新部署）。
 - 表格仅名称列自适应 + 操作列固定；标题和副标题单行省略，悬停可看完整文本。窗口变窄时名称列变窄但不出现横向滚动。
 - 预览图仅在右侧详情栏展示（`object-contain`）；优先级：`modinfo.ini` 的 screenshot/preview 字段 → 根目录 `screenshot/preview/thumbnail` → 根目录 `Images/` 第一张图片（大小写不敏感、自然排序、支持 jpg/jpeg/png/webp/gif）。旧 mod 缺图时查看预览会按需从来源压缩包或 `Mods/<id>/files` 补提取并缓存。
@@ -158,7 +172,7 @@ RRModManager.exe --self-test-update --root <目录>
 - **启动页**：深色光晕 + 小怪兽（弹跳、眨眼、眼睛跟随鼠标）+ `RR MOD MANAGER` 矢量字标 + 圆角滑片进度；显示“准备运行环境 / 整理 mod 库 / 加载界面 / 读取游戏库 / 完成”，等前端 `__rrmReady` 后淡出。启动失败时在页内显示错误与「重试 / 退出」。
 - **主题**：设置页顶部「外观」支持跟随系统 / 浅色 / 深色，新配置默认深色；浅色为 zinc 白内容 + 灰侧栏。主题存 `data/config/ui.json`，启动首帧前注入避免闪烁；左栏太阳/月亮按钮左键切换明暗、右键恢复跟随系统；启动页同步明暗。
 - **滚动条**：全局 8px 细窄圆角滑块、透明轨道、无上下箭头；默认隐藏，鼠标悬停可滚动容器时显示；颜色取主题次要前景色半透明，悬停变亮、按下加深，自动跟随明暗主题。
-- **REFramework / FirstNatives**：设置页「前置组件」按游戏显示状态与下载进度条；SF6 用 nightly 单体 `REFramework.zip`，其它游戏用 stable 分游戏资产，均只安装 `dinput8.dll` 并缓存到 `data/prerequisites/<game>/`；安装后自动把 `re2_fw_config.txt` 的 `LooseFileLoader_Enabled` 设为 `true`。
+- **REFramework / FirstNatives**：设置页「前置组件」按游戏显示状态与下载进度条；从 `praydog/REFramework` 最新 stable release 下载各游戏分游戏资产（SF6 使用专用 `SF6.zip`），均只安装 `dinput8.dll` 并缓存到 `data/prerequisites/<game>/`；安装后自动把 `re2_fw_config.txt` 的 `LooseFileLoader_Enabled` 设为 `true`。
 - 前置安装用 `data/prerequisites/<game>/install.lock` 做跨进程互斥，双击或两个窗口同时安装会直接提示“正在下载或安装”；下载先写唯一 `.part` 文件再原子替换，上次中断留下的半包会自动删除重下。FirstNatives 可选安装到 `reframework/plugins`，手动检查更新。
 - **清理 REFramework**：设置页每个游戏行有「清理」按钮，只要有任意 REF 残留就显示。确认后删除 `dinput8.dll`、`re2_fw_config.txt`、`reframework/`、REF 日志/revision、两个 VR DLL 和整个下载缓存；mod、存档和游戏本体不动。没有安装记录（手动/未知）会再弹一次确认，游戏运行中禁用。
 - **BepInEx 运行环境**：设置页单独区块列出标记了 `RequiresBepInEx` 的游戏。从 BepInEx GitHub 最新 5.x 安装 `winhttp.dll`、`doorstop_config.ini`、`.doorstop_version`、`BepInEx/core/`；更新只覆盖加载器，保留 `plugins/config/patchers`。清理同样只删加载器；手动安装会被识别版本。插件部署时根 DLL、`plugins/` 与已有 `BepInEx/` 路径统一映射到 `BepInEx/plugins`，跳过 `modinfo.ini`、截图和 README。

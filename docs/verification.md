@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 306 个用例应通过，耗时约 3 秒。
+全部 350 个用例应通过，耗时约 12 秒。
 
 ## 覆盖范围
 
@@ -24,7 +24,7 @@ dotnet test
 | 并发与进度 | `ActivityAndLockTests`：同一数据根二次加锁被拒、不同根互不影响、持锁时写命令退出 3 而只读命令仍可用、部署/导入/卸载的进度事件与 stderr 输出 |
 | 执行 | `DeployTests`：**部署→卸载后目录树哈希逐字节复原**、覆盖后还原、幂等部署、第三方改动保护、崩溃回滚、哈希单调性 |
 | CLI | `CliTests`：端到端流程、预设注册与覆盖、`--all` 跳过不适配的 mod、`version` 输出、`--post-update-cleanup` 无需命令即可执行、阻塞返回 3、未知命令返回 2、`--dry-run` 不落盘 |
-| 前置组件 | `PrerequisiteTests`：stable 资产映射、SF6 走 nightly 且只解压 `dinput8.dll`、`re2_fw_config.txt` 合并开启 `LooseFileLoader_Enabled` 且保留其它键、半包自动重下、安装锁占用时快速失败、清理全部 REF 痕迹且保留 mod、清理幂等、只有残留时可清理、游戏运行中拒绝清理 |
+| 前置组件 | `PrerequisiteTests`：stable 分游戏资产映射、SF6 使用稳定版专用 `SF6.zip` 且只解压 `dinput8.dll`、`re2_fw_config.txt` 合并开启 `LooseFileLoader_Enabled` 且保留其它键、半包自动重下、安装锁占用时快速失败、清理全部 REF 痕迹且保留 mod、清理幂等、只有残留时可清理、游戏运行中拒绝清理 |
 | 进程保护 | `GameProcessGuardTests`：进程路径必须在游戏目录内、旧快照必须重新检查、游戏运行中拒绝 `mods.enable` 与 `deploy` |
 | Unity/BepInEx | `PluginModeTests` / `BepInExTests`：根 DLL、`plugins/`、`BepInEx/` 映射；BepInEx 安装/版本识别/清理保留 plugins；运行中拒绝安装 |
 | SF6 贴图扩展 | `Sf6TextureRewriteTests`：`.tex.143230113` 目标路径改写为 `.tex.241101895`、同 mod 新旧同路径时新扩展优先、部署/卸载 |
@@ -35,6 +35,8 @@ dotnet test
 | 备份清理 | `BackupCleanupTests`：manifest/journal 引用的备份保留，孤儿备份与半包 `.tmp` 删除 |
 | 预览图清理 | `FluffyScannerTests`：删除 mod 时清理 `data/cache/previews` 下不再被索引引用的预览图 |
 | MOD 预览图 | `FluffyScannerTests`：`Images/` 首图自然排序兜底、压缩包预览提取、旧目录 mod 按需补提取 |
+| SF6 Slots Loader | `SlotsLoaderTests`：官方 pinned zip 安装与清单、哈希不符/路径越界/缺 REFramework 拒绝、直连挂起走镜像下载、冲突不落盘且确认后备份覆盖、卸载只删未修改文件并保留用户数据、外部修改/版本更新检测、游戏运行中拒绝 |
+| SF6 额外服装槽位 | `SlotsCharacterMapTests` / `OutfitSlotTests` / `SlotsRpcTests`：32 角色映射与路径 esf 提取、单/多角色分支、纯 pak 拒绝、旧贴图扩展改写、合集选项覆盖顺序、SF6 修复管线调用、同名 RRM 更新/非 RRM 拒绝、非法名称拒绝、外部修改拒绝卸载、`outfits.json` 状态（loaded/pending/modified/notInLast）、普通启用状态独立、loader 未装/运行中拒绝、RPC 结构 |
 
 ## 性能基线（本机测量）
 
@@ -57,7 +59,7 @@ dotnet test
 2. 校验、解包、替换完成后出现「重启生效」，重启后版本号正确；
 3. 正常网络下应直连成功、不经过镜像；若所有来源都失败，应显示明确错误而不是一直卡在 0%。
 
-**SF6 前置与松散加载**：nightly 下载链路已用 stub HTTP 单测覆盖；本机已用 `curl` 完整下载 `nightly-01467` 的 `REFramework.zip` 并确认包内只有 `dinput8.dll`（22.4MB）与 `reframework_revision.txt`，与应用只取 `dinput8.dll` 的逻辑一致。请在正常网络下用 SF6 实机确认：
+**SF6 前置与松散加载**：稳定版专用 `SF6.zip` 下载链路已用 stub HTTP 单测覆盖（从 `praydog/REFramework` latest release 选择 `SF6.zip`，只安装 `dinput8.dll`）。请在正常网络下用 SF6 实机确认：
 
 1. mod 库点「为本游戏安装」成功后，游戏根目录出现 `dinput8.dll`；
 2. `re2_fw_config.txt` 里 `LooseFileLoader_Enabled=true`；
@@ -98,6 +100,12 @@ dotnet test
 2. 更新中切到 mod 库再回设置页，进度仍在且按钮保持禁用；
 3. 替换完成后出现「重启生效」，重启后版本号正确；
 4. 打开两个窗口同时点 REFramework 安装，第二个应立即提示“正在下载或安装”，不再出现 `file is being used by another process`。
+
+**SF6 Slots Loader 与额外服装槽位**：Loader 安装/冲突备份/卸载安全与槽位合成/状态读取均由单测覆盖；真实官方 zip 下载已验证镜像回退可达，仍需在真机网络与游戏里确认：
+
+1. 设置页安装 SF6 Slots Loader（已有 REFramework），重启游戏后选人界面/竞技场设置出现槽位；
+2. MOD库选择单 mod 与合集选项「安装为服装槽位」，确认 `reframework/costume_mods/<Character>/<OutfitName>/` 写入、`outfits.json` 重启后匹配显示「已加载」；
+3. 同名 RRM 槽位更新、卸载、外部改文件时拒绝卸载均符合预期；`costume_mods` 中手工放置的其他服装与 `SF6_Costumes_Data` 配置保留。
 
 **Nexus 下载**：真实下载需要你的 API key（且 Premium/免费行为不同），本机只用匿名搜索验证了接口形状，下载/导入/启用链路是 stub 单测覆盖。请用真实 key 跑一次 `rrm nexus install <game> <modId>`，确认：
 
