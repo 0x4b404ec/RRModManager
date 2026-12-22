@@ -94,6 +94,25 @@ class MockRpc implements RpcClient {
   private slotsLoaderInstalled = true
   private slots: OutfitSlotView[] = []
 
+  private prerequisiteStatuses() {
+    return [this.game, this.sf6Game].map((game) => ({
+      gameKey: game.key,
+      supported: true,
+      required: game.requiresReframework,
+      assetName: game.key === 'sf6' ? 'SF6.zip' : 'RE4.zip',
+      installedVersion: 'v1.5.9.1',
+      installed: true,
+      latestVersion: 'v1.5.9.1',
+      updateAvailable: false,
+      firstNativesInstalled: false,
+      firstNativesDownloadedAt: null,
+      error: null,
+      looseFileLoaderEnabled: true,
+      gameRunning: false,
+      canCleanup: true,
+    }))
+  }
+
   private readonly game: GameDefinition = {
     key: 're4',
     displayName: 'Resident Evil 4 Remake（示例）',
@@ -119,6 +138,7 @@ class MockRpc implements RpcClient {
   private readonly mods: StagedMod[] = [
     {
       id: 'hd-alice-317de5f0',
+      gameKey: 'sf6',
       name: 'HD Alice',
       version: '1.2',
       author: 'alice',
@@ -142,6 +162,7 @@ class MockRpc implements RpcClient {
     },
     {
       id: 'weapon-pack-77aa11bb',
+      gameKey: 'sf6',
       name: 'Weapon Pack',
       version: '2.0',
       author: 'bob',
@@ -158,6 +179,21 @@ class MockRpc implements RpcClient {
       bundleName: 'Outfit Pack',
       variantName: 'Weapon Pack',
       description: '示例说明：武器外观替换。',
+    },
+    {
+      id: 'mai-alt-88cc99dd',
+      gameKey: 'sf6',
+      name: 'Mai Alternate',
+      version: '1.4',
+      author: 'carol',
+      sourcePath: 'D:\\Downloads\\Mai Alternate.zip',
+      rootPath: '.',
+      installedAt: new Date(Date.now() - 86_400_000).toISOString(),
+      files: [{ path: 'natives/stm/product/model/esf/esf028/001/01/alice.mesh.230110883', sha256: 'w', size: 1024 }],
+      totalBytes: 1024,
+      warnings: [],
+      variantName: 'Mai Alternate',
+      description: '示例说明：与 HD Alice 共享同一资源路径。',
     },
   ]
 
@@ -243,6 +279,11 @@ class MockRpc implements RpcClient {
         filesWritten: 5,
         backupDirectory: null,
       }
+    } else if (method === 'prereq.check') {
+      const gameKey = typeof params.gameKey === 'string' ? params.gameKey : null
+      result = this.prerequisiteStatuses().filter((item) => !gameKey || item.gameKey === gameKey)
+    } else if (method === 'bepinex.check') {
+      result = []
     } else {
       result = { written: 3, removed: 0, restored: 0 }
     }
@@ -383,6 +424,13 @@ class MockRpc implements RpcClient {
         return 'C:\\fakepath\\demo-mod.zip' as T
       case 'file.pickFolder':
         return 'C:\\fakepath\\demo-mod' as T
+      case 'mods.conflicts':
+        return [
+          {
+            path: 'natives/stm/product/model/esf/esf028/001/01/alice.mesh.230110883',
+            modIds: ['hd-alice-317de5f0', 'mai-alt-88cc99dd'],
+          },
+        ] as T
       case 'slots.status':
         return {
           loader: {
@@ -511,7 +559,7 @@ class MockRpc implements RpcClient {
       case 'steam.detect':
         return { found: false, appId: null, name: null, hasIcon: false } as T
       case 'prereq.list':
-        return [] as T
+        return this.prerequisiteStatuses() as T
       case 'bepinex.list':
         return [] as T
       default:

@@ -164,10 +164,16 @@ public sealed class RrmRpcService
                 .Select(game => prerequisites.GetStatusAsync(game).GetAwaiter().GetResult())
                 .ToList());
 
-        dispatcher.On("prereq.check", _ =>
-            session.Games.List()
+        dispatcher.On("prereq.check", parameters =>
+        {
+            var gameKey = RpcParams.GetString(parameters, "gameKey");
+            var games = string.IsNullOrWhiteSpace(gameKey)
+                ? session.Games.List()
+                : [session.Games.GetRequired(gameKey)];
+            return games
                 .Select(game => prerequisites.GetStatusAsync(game, checkLatest: true).GetAwaiter().GetResult())
-                .ToList());
+                .ToList();
+        });
 
         dispatcher.On("prereq.installReframework", parameters =>
         {
@@ -199,11 +205,17 @@ public sealed class RrmRpcService
                 .Select(game => bepInEx.GetStatusAsync(game).GetAwaiter().GetResult())
                 .ToList());
 
-        dispatcher.On("bepinex.check", _ =>
-            session.Games.List()
+        dispatcher.On("bepinex.check", parameters =>
+        {
+            var gameKey = RpcParams.GetString(parameters, "gameKey");
+            var games = string.IsNullOrWhiteSpace(gameKey)
+                ? session.Games.List()
+                : [session.Games.GetRequired(gameKey)];
+            return games
                 .Where(game => game.RequiresBepInEx)
                 .Select(game => bepInEx.GetStatusAsync(game, checkLatest: true).GetAwaiter().GetResult())
-                .ToList());
+                .ToList();
+        });
 
         dispatcher.On("bepinex.install", parameters =>
         {
@@ -376,10 +388,19 @@ public sealed class RrmRpcService
         });
 
         dispatcher.On("mods.list", parameters =>
-        {            var gameKey = RpcParams.GetString(parameters, "gameKey");
-            var enabled = string.IsNullOrWhiteSpace(gameKey)
-                ? []
-                : session.Selections.Get(gameKey).ModIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        {
+            var gameKey = RpcParams.GetString(parameters, "gameKey");
+            var enabledByGame = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> EnabledFor(string key)
+            {
+                if (!enabledByGame.TryGetValue(key, out var set))
+                {
+                    set = session.Selections.Get(key).ModIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    enabledByGame[key] = set;
+                }
+
+                return set;
+            }
 
             // 概览页不带 gameKey 时汇总各游戏的库；mod 库页始终按当前游戏查。
             var mods = string.IsNullOrWhiteSpace(gameKey)
@@ -389,6 +410,7 @@ public sealed class RrmRpcService
             return mods.Select(mod => new
             {
                 mod.Id,
+                GameKey = mod.GameKey,
                 mod.Name,
                 mod.Version,
                 mod.Author,
@@ -413,8 +435,58 @@ public sealed class RrmRpcService
                 PreviewFile = mod.PreviewFile,
                 AddonFor = mod.AddonFor,
                 IsDummy = mod.IsDummy,
-                Enabled = enabled.Contains(mod.Id),
+                Enabled = EnabledFor(mod.GameKey).Contains(mod.Id),
             });
+        });
+
+        dispatcher.On("mods.conflicts", parameters =>
+        {
+            var game = session.Games.GetRequired(RpcParams.RequireString(parameters, "gameKey"));
+            var byPath = new Dictionary<string, (string Display, Dictionary<string, List<string>> Rows)>(
+                StringComparer.OrdinalIgnoreCase);
+            foreach (var mod in session.LibraryFor(game.Key).List())
+            {
+                if (mod.IsDummy)
+                {
+                    continue;
+                }
+
+                var rowKey = mod.BundleId is { Length: > 0 } bundleId ? bundleId : mod.Id;
+                foreach (var file in mod.Files)
+                {
+                    var target = game.MapTargetPath(file.Path).Replace('\\', '/').TrimStart('/');
+                    var pathKey = target.ToLowerInvariant();
+                    if (!byPath.TryGetValue(pathKey, out var entry))
+                    {
+                        entry = (target, new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase));
+                        byPath[pathKey] = entry;
+                    }
+
+                    if (!entry.Rows.TryGetValue(rowKey, out var ids))
+                    {
+                        ids = [];
+                        entry.Rows[rowKey] = ids;
+                    }
+
+                    if (!ids.Contains(mod.Id, StringComparer.OrdinalIgnoreCase))
+                    {
+                        ids.Add(mod.Id);
+                    }
+                }
+            }
+
+            return byPath.Values
+                .Where(entry => entry.Rows.Count > 1)
+                .OrderBy(entry => entry.Display, StringComparer.OrdinalIgnoreCase)
+                .Select(entry => new
+                {
+                    Path = entry.Display,
+                    ModIds = entry.Rows.Values
+                        .SelectMany(ids => ids)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList(),
+                })
+                .ToList();
         });
 
         dispatcher.On("selection.get", parameters => new

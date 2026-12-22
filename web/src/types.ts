@@ -40,6 +40,7 @@ export interface StagedFile {
 
 export interface StagedMod {
   id: string
+  gameKey?: string
   name: string
   version?: string | null
   author?: string | null

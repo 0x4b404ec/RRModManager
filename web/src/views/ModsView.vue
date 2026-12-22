@@ -5,6 +5,7 @@ import {
   ExternalLink,
   FileArchive,
   FolderOpen,
+  Image as ImageIcon,
   Minus,
   MoreHorizontal,
   Pencil,
@@ -79,6 +80,19 @@ const bundleFilter = ref('')
 const selectedRowKey = ref<string | null>(null)
 
 const isSf6 = computed(() => props.presetId === 'sf6' || props.gameKey === 'sf6')
+
+interface ModConflictGroup {
+  path: string
+  modIds: string[]
+}
+
+interface RowConflict {
+  path: string
+  others: Array<{ rowKey: string; name: string; enabled: boolean }>
+}
+
+/** 全库同目标路径重叠（由后端按目标映射计算；同合集内部不算冲突）。 */
+const conflictGroups = ref<ModConflictGroup[]>([])
 
 /** SF6 Slots Loader 状态与 RRM 管理的额外服装槽位。 */
 const slotsReport = ref<SlotsStatusReport | null>(null)
@@ -672,6 +686,7 @@ async function load(recognize = false) {
 
     mods.value = await rpc.call<StagedMod[]>('mods.list', { gameKey: props.gameKey })
     syncSelectionAfterLoad()
+    await loadConflicts()
     if (isSf6.value) {
       await loadSlotsStatus()
     }
@@ -824,21 +839,46 @@ function distinctValues(values: string[]) {
   return [...new Set(values.filter((value) => value.length > 0))]
 }
 
-function rowSubtitle(row: ModRow) {
-  const members = rowMembers(row)
+function rowSlotLabel(row: ModRow) {
+  const slots = distinctValues(rowMembers(row).map(modSlot))
+  return slots.length === 0 ? UNKNOWN_SLOT : slots.length === 1 ? slots[0] : '多插槽'
+}
+
+function rowFormatLabel(row: ModRow) {
+  const formats = distinctValues(rowMembers(row).map(archiveFormat))
+  return formats.length === 0 ? '文件夹' : formats.length === 1 ? formats[0] : '多格式'
+}
+
+function rowCharacterLabel(row: ModRow) {
   const characters = rowCharacterNames(row)
-  const slots = distinctValues(members.map(modSlot))
-  const formats = distinctValues(members.map(archiveFormat))
-  const character = characters.length === 0
+  return characters.length === 0
     ? UNKNOWN_CHARACTER
     : characters.length === 1 ? characters[0] : '多角色'
-  const slot = slots.length === 0
-    ? UNKNOWN_SLOT
-    : slots.length === 1 ? slots[0] : '多插槽'
-  const format = formats.length === 0
-    ? '文件夹'
-    : formats.length === 1 ? formats[0] : '多格式'
-  return `${character} - ${slot} - ${format} - ${formatSize(rowBytes(row))}`
+}
+
+function rowVersionLabel(row: ModRow) {
+  const members = rowMembers(row).filter((mod) => !mod.isDummy)
+  const version = row.kind === 'bundle'
+    ? members.find((mod) => (mod.bundleVersion ?? '').trim())?.bundleVersion
+      ?? members.find((mod) => (mod.version ?? '').trim())?.version
+    : row.mod.version
+  const trimmed = (version ?? '').trim()
+  if (!trimmed) return '版本未知'
+  return /^v/i.test(trimmed) ? trimmed : `v${trimmed}`
+}
+
+function rowImportedLabel(row: ModRow) {
+  const times = rowMembers(row)
+    .map((mod) => Date.parse(mod.installedAt))
+    .filter((value) => Number.isFinite(value))
+  if (times.length === 0) return '时间未知'
+  const date = new Date(Math.max(...times))
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function rowSubtitle(row: ModRow) {
+  return `${rowCharacterLabel(row)} - ${rowSlotLabel(row)} - ${rowFormatLabel(row)} - ${formatSize(rowBytes(row))}`
 }
 
 function rowMatches(row: ModRow, keyword: string) {
@@ -994,6 +1034,62 @@ interface SlotSource {
   sourceId: string
   sourceModIds: string[]
   sourceName: string
+}
+
+async function loadConflicts() {
+  if (!props.gameKey) {
+    conflictGroups.value = []
+    return
+  }
+  try {
+    conflictGroups.value = await rpc.call<ModConflictGroup[]>('mods.conflicts', { gameKey: props.gameKey })
+  } catch {
+    conflictGroups.value = []
+  }
+}
+
+const rowConflictMap = computed(() => {
+  const map = new Map<string, RowConflict[]>()
+  const modLookup = new Map<string, { rowKey: string; name: string; enabled: boolean }>()
+  for (const row of rows.value) {
+    const info = { rowKey: row.key, name: rowName(row), enabled: rowEnabled(row) }
+    for (const mod of rowMembers(row)) {
+      modLookup.set(mod.id, info)
+    }
+  }
+
+  for (const group of conflictGroups.value) {
+    const rowsInGroup = new Map<string, { rowKey: string; name: string; enabled: boolean }>()
+    for (const modId of group.modIds) {
+      const info = modLookup.get(modId)
+      if (info && !rowsInGroup.has(info.rowKey)) {
+        rowsInGroup.set(info.rowKey, info)
+      }
+    }
+    if (rowsInGroup.size < 2) continue
+
+    for (const info of rowsInGroup.values()) {
+      const others = [...rowsInGroup.values()]
+        .filter((other) => other.rowKey !== info.rowKey)
+        .sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name))
+      const list = map.get(info.rowKey) ?? []
+      list.push({ path: group.path, others })
+      map.set(info.rowKey, list)
+    }
+  }
+
+  for (const list of map.values()) {
+    list.sort((a, b) => {
+      const aEnabled = a.others.some((other) => other.enabled) ? 1 : 0
+      const bEnabled = b.others.some((other) => other.enabled) ? 1 : 0
+      return bEnabled - aEnabled || a.path.localeCompare(b.path)
+    })
+  }
+  return map
+})
+
+function rowConflicts(row: ModRow) {
+  return rowConflictMap.value.get(row.key) ?? []
 }
 
 async function loadSlotsStatus() {
@@ -2197,22 +2293,61 @@ const progressFraction = computed(() => {
                       @keydown.esc.prevent="cancelRename"
                       @blur="commitRenameRow(row)"
                     />
-                    <div
-                      v-else
-                      class="flex min-w-0 cursor-text items-center gap-1 font-medium"
-                      :title="rowName(row)"
-                      @dblclick.stop="startRenameRow(row)"
-                    >
-                      <span class="min-w-0 truncate">{{ rowName(row) }}</span>
+                    <div v-else class="flex min-w-0 items-center gap-1.5">
+                      <span
+                        class="min-w-0 flex-1 cursor-text truncate font-medium"
+                        :title="rowName(row)"
+                        @dblclick.stop="startRenameRow(row)"
+                      >
+                        {{ rowName(row) }}
+                      </span>
                       <span
                         v-if="row.kind === 'bundle'"
-                        class="shrink-0 rounded bg-primary/15 px-1 py-0.5 text-[11px] font-normal text-primary"
+                        class="shrink-0 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary-foreground"
                       >
                         合集
                       </span>
+                      <span
+                        class="shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium leading-none"
+                        :class="rowEnabled(row)
+                          ? 'border-success/40 bg-success/15 text-success'
+                          : 'border-border bg-muted/60 text-muted-foreground'"
+                      >
+                        {{ rowEnabled(row) ? '已启用' : '未启用' }}
+                      </span>
                     </div>
-                    <div class="truncate text-[11px] text-muted-foreground" :title="rowSubtitle(row)">
-                      {{ rowSubtitle(row) }}
+
+                    <div class="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-muted-foreground">
+                      <template v-if="rowCharacterNames(row).length > 0">
+                        <span
+                          v-for="character in rowCharacterNames(row)"
+                          :key="character"
+                          class="rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] leading-none text-foreground/80"
+                        >
+                          {{ character }}
+                        </span>
+                      </template>
+                      <span
+                        v-else
+                        class="rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground"
+                      >
+                        {{ UNKNOWN_CHARACTER }}
+                      </span>
+                      <span class="min-w-0 truncate" :title="rowSubtitle(row)">
+                        {{ rowSlotLabel(row) }} · {{ rowFormatLabel(row) }} · {{ formatSize(rowBytes(row)) }}
+                      </span>
+                    </div>
+
+                    <div class="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
+                      <span class="truncate">{{ rowVersionLabel(row) }}</span>
+                      <span class="truncate">· 导入 {{ rowImportedLabel(row) }}</span>
+                      <span
+                        v-if="rowConflicts(row).length > 0"
+                        class="shrink-0 rounded-full border border-destructive/40 bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-destructive"
+                        :title="`与 ${rowConflicts(row).length} 个资源冲突`"
+                      >
+                        冲突
+                      </span>
                     </div>
                   </div>
                 </td>
@@ -2417,6 +2552,41 @@ const progressFraction = computed(() => {
             </div>
             <p v-if="translateError" class="mt-2 text-[11px] text-destructive">{{ translateError }}</p>
           </template>
+
+          <div
+            v-if="selectedRow && rowConflicts(selectedRow).length > 0"
+            class="mt-4 rounded-md border border-destructive/40 bg-destructive/5 p-3"
+          >
+            <div class="flex items-center gap-1.5 text-xs font-medium text-destructive">
+              <AlertTriangle class="size-3.5 shrink-0" />
+              冲突资源（{{ rowConflicts(selectedRow).length }}）
+            </div>
+            <div class="mt-2 space-y-2">
+              <div
+                v-for="conflict in rowConflicts(selectedRow)"
+                :key="conflict.path"
+                class="rounded border border-destructive/25 bg-background/60 px-2 py-1.5"
+              >
+                <div class="break-all font-mono text-[11px] text-destructive" :title="conflict.path">
+                  {{ conflict.path }}
+                </div>
+                <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <span>冲突 mod：</span>
+                  <span
+                    v-for="other in conflict.others"
+                    :key="other.rowKey"
+                    class="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 leading-none"
+                    :class="other.enabled
+                      ? 'border-success/40 bg-success/15 text-success'
+                      : 'border-border bg-muted/40 text-muted-foreground'"
+                  >
+                    {{ other.name }} · {{ other.enabled ? '已启用' : '未启用' }}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div v-if="isSf6 && selectedSlots.length > 0" class="mt-4 rounded-md border border-border/70 bg-muted/20 p-2">
             <div class="mb-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
               <span>已安装槽位 {{ selectedSlots.length }} 个</span>
@@ -2440,8 +2610,29 @@ const progressFraction = computed(() => {
               </div>
             </div>
           </div>
-          <div v-if="!detailMod" class="flex min-h-40 h-full items-center justify-center px-4 text-center text-xs text-muted-foreground">
-            {{ selectedRow?.kind === 'bundle' ? '暂无可预览的选项' : '选择后查看详细信息' }}
+          <div
+            v-if="!detailMod"
+            class="flex min-h-[320px] h-full flex-col items-center justify-center px-4 py-8 text-center"
+          >
+            <div v-if="!selectedRow" class="w-full max-w-xs">
+              <div class="flex h-40 w-full items-center justify-center rounded-md border border-dashed border-border bg-muted/20 text-muted-foreground">
+                <ImageIcon class="size-8 opacity-60" />
+              </div>
+              <h3 class="mt-3 text-sm font-medium">选择后查看详细信息</h3>
+              <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
+                选中后查看预览、选项、角色/插槽、版本、导入时间、冲突与安装/卸载。
+              </p>
+              <div class="mt-3 flex flex-wrap justify-center gap-1.5 text-[10px] text-muted-foreground">
+                <span
+                  v-for="hint in ['预览', '选项', '角色/插槽', '版本', '导入时间', '冲突', '安装/卸载']"
+                  :key="hint"
+                  class="rounded-full border border-border bg-muted/40 px-2 py-0.5"
+                >
+                  {{ hint }}
+                </span>
+              </div>
+            </div>
+            <div v-else class="text-xs text-muted-foreground">暂无可预览的选项</div>
           </div>
         </div>
 

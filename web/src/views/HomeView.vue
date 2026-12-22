@@ -79,30 +79,47 @@ const heroSummary = computed(() => {
 
 const stats = computed(() => [
   {
-    label: '已注册游戏',
+    label: '游戏',
     value: String(props.games.length),
-    hint: '受管路径按游戏独立配置',
+    hint: '已注册游戏；受管路径按游戏独立配置',
     icon: Gamepad2,
   },
   {
-    label: '库里的 mod',
+    label: 'Mod',
     value: modsLoading.value ? '—' : String(modCount.value),
-    hint: '合集按一个条目计算',
+    hint: '库里的 mod；合集按一个条目计算',
     icon: Layers,
   },
   {
     label: '已启用',
     value: modsLoading.value ? '—' : String(enabledCount.value),
-    hint: '启用后即写入游戏目录',
+    hint: '已启用 mod 数量；启用后即写入游戏目录',
     icon: CheckCircle2,
   },
   {
     label: '库体积',
     value: modsLoading.value ? '—' : formatBytes(libraryBytes.value),
-    hint: '合集共享包只算一次',
+    hint: '库内压缩包与目录总大小；合集共享包只算一次',
     icon: HardDrive,
   },
 ])
+
+function enabledCountFor(gameKey: string) {
+  return mods.value.filter((mod) => mod.gameKey === gameKey && mod.enabled && !mod.isDummy).length
+}
+
+function modeBadgeClass(mode: string) {
+  switch (mode) {
+    case 'pakMods':
+      return 'border-primary/40 bg-primary/15 text-primary'
+    case 'loose':
+      return 'border-info/40 bg-info/15 text-info'
+    case 'plugins':
+      return 'border-violet/40 bg-violet/15 text-violet'
+    default:
+      return 'border-border bg-muted/60 text-muted-foreground'
+  }
+}
 
 interface GameStatus {
   label: string
@@ -178,14 +195,15 @@ onMounted(async () => {
           <div
             v-for="stat in stats"
             :key="stat.label"
-            class="rounded-xl border border-border/70 bg-card/60 p-4"
+            class="cursor-help rounded-xl border border-border/70 bg-card/60 p-4"
+            :title="stat.hint"
+            :aria-label="`${stat.label}：${stat.value}（${stat.hint}）`"
           >
             <div class="flex items-center gap-2 text-xs text-muted-foreground">
               <component :is="stat.icon" class="size-4" />
               {{ stat.label }}
             </div>
             <div class="mt-2 truncate text-2xl font-semibold">{{ stat.value }}</div>
-            <div class="mt-1 truncate text-[11px] text-muted-foreground">{{ stat.hint }}</div>
           </div>
         </div>
 
@@ -244,9 +262,6 @@ onMounted(async () => {
                 <div class="min-w-0 flex-1">
                   <div class="flex min-w-0 items-center gap-2">
                     <span class="truncate text-sm font-semibold">{{ game.displayName }}</span>
-                    <span class="shrink-0 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                      {{ modeLabel(game.mode) }}
-                    </span>
                   </div>
                   <p class="mt-1 truncate font-mono text-[11px] text-muted-foreground" :title="game.gameDirectory">
                     {{ game.gameDirectory }}
@@ -258,22 +273,35 @@ onMounted(async () => {
 
               <div class="mt-3 flex flex-wrap items-center gap-1.5">
                 <span
+                  class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none"
+                  :class="modeBadgeClass(game.mode)"
+                >
+                  {{ modeLabel(game.mode) }}
+                </span>
+                <span
                   v-for="status in gameStatuses(game)"
                   :key="status.label"
-                  class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px]"
+                  class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none"
                   :class="status.danger
-                    ? 'border-destructive/40 bg-destructive/10 text-destructive'
-                    : 'border-warning/40 bg-warning/10 text-warning'"
+                    ? 'border-destructive/40 bg-destructive/15 text-destructive'
+                    : 'border-warning/40 bg-warning/15 text-warning'"
                 >
                   <AlertTriangle class="size-3" />
                   {{ status.label }}
                 </span>
                 <span
                   v-if="gameStatuses(game).length === 0"
-                  class="inline-flex items-center gap-1 rounded-full border border-border/80 bg-muted/40 px-2 py-0.5 text-[10px] text-muted-foreground"
+                  class="inline-flex items-center gap-1 rounded-full border border-success/40 bg-success/15 px-2 py-0.5 text-[11px] font-medium leading-none text-success"
                 >
                   <CheckCircle2 class="size-3" />
                   就绪
+                </span>
+                <span
+                  v-if="enabledCountFor(game.key) > 0"
+                  class="inline-flex items-center gap-1 rounded-full border border-success/40 bg-success/15 px-2 py-0.5 text-[11px] font-medium leading-none text-success"
+                >
+                  <Layers class="size-3" />
+                  已启用 {{ enabledCountFor(game.key) }} 个 Mod
                 </span>
               </div>
             </button>

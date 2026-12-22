@@ -54,11 +54,41 @@ const themeOptions: Array<{ mode: ThemeMode; label: string; icon: typeof Sun }> 
   { mode: 'dark', label: '深色', icon: Moon },
 ]
 
-const pinnedCount = computed(() => props.presets.filter((preset) => preset.pinned && !preset.registered).length)
+const enabledPresetCount = computed(() => props.presets.filter((preset) => railVisible(preset)).length)
 const supportedExpanded = ref(false)
 
-const closeToTray = ref(false)
+const componentGameKey = ref('')
+const componentGameMenuOpen = ref(false)
+const componentGames = computed(() => props.games)
+const componentGame = computed(
+  () => props.games.find((game) => game.key === componentGameKey.value) ?? props.games[0] ?? null,
+)
 const prerequisites = ref<PrerequisiteStatus[]>([])
+const selectedPrerequisite = computed(() =>
+  componentGame.value
+    ? prerequisites.value.find((item) => item.gameKey === componentGame.value?.key) ?? null
+    : null,
+)
+const selectedBepInEx = computed(() =>
+  componentGame.value
+    ? bepInExStatuses.value.find((item) => item.gameKey === componentGame.value?.key) ?? null
+    : null,
+)
+const isSelectedSf6 = computed(() => {
+  const game = componentGame.value
+  return !!game && (game.key === 'sf6' || game.presetId === 'sf6')
+})
+
+function selectComponentGame(gameKey: string) {
+  componentGameKey.value = gameKey
+  componentGameMenuOpen.value = false
+}
+
+function closeComponentGameMenu() {
+  componentGameMenuOpen.value = false
+}
+
+const closeToTray = ref(false)
 const prereqBusy = ref<string | null>(null)
 const prereqProgress = ref<JobProgress | null>(null)
 const prereqMessage = ref<string | null>(null)
@@ -67,8 +97,8 @@ const cleanupTarget = ref<PrerequisiteStatus | null>(null)
 const cleanupStep = ref<1 | 2>(1)
 let prereqRefreshTimer: number | null = null
 
-// ---- SF6 Slots Loader ----
-const slotsGame = computed(() => props.games.find((game) => game.key === 'sf6' || game.presetId === 'sf6') ?? null)
+// ---- SF6 Slots Loader（仅当前选中游戏为 SF6 时显示/加载） ----
+const slotsGame = computed(() => (isSelectedSf6.value ? componentGame.value : null))
 const slotsLoader = ref<SlotsLoaderStatus | null>(null)
 const slotsLoaderBusy = ref<'install' | 'uninstall' | null>(null)
 const slotsLoaderProgress = ref<JobProgress | null>(null)
@@ -134,14 +164,25 @@ async function loadBepInExStatuses() {
   }
 }
 
-async function checkBepInEx() {
+function mergeStatuses<T extends { gameKey: string }>(current: T[], updated: T[]): T[] {
+  const map = new Map(current.map((item) => [item.gameKey, item]))
+  for (const item of updated) {
+    map.set(item.gameKey, item)
+  }
+  return [...map.values()]
+}
+
+async function checkBepInEx(gameKey?: string) {
+  const key = gameKey ?? componentGame.value?.key
+  if (!key) return
   bepInExBusy.value = 'check'
   bepInExMessage.value = null
   bepInExNote.value = null
   try {
-    bepInExStatuses.value = await runJob<BepInExStatus[]>('bepinex.check', {}, (progress) => {
+    const updated = await runJob<BepInExStatus[]>('bepinex.check', { gameKey: key }, (progress) => {
       bepInExProgress.value = progress
     })
+    bepInExStatuses.value = mergeStatuses(bepInExStatuses.value, updated)
   } catch (caught) {
     bepInExMessage.value = caught instanceof Error ? caught.message : String(caught)
   } finally {
@@ -424,15 +465,31 @@ function confirmSlotsAction() {
 }
 
 watch(
-  () => slotsGame.value?.key,
+  () => props.games.map((game) => game.key).join('|'),
   () => {
+    if (!props.games.some((game) => game.key === componentGameKey.value)) {
+      componentGameKey.value = props.games[0]?.key ?? ''
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  () => componentGame.value?.key,
+  () => {
+    prereqMessage.value = null
+    prereqNote.value = null
+    bepInExMessage.value = null
+    bepInExNote.value = null
     slotsLoaderMessage.value = null
     slotsLoaderNote.value = null
+    componentGameMenuOpen.value = false
     void loadSlotsLoader()
   },
 )
 
 onMounted(async () => {
+  window.addEventListener('click', closeComponentGameMenu)
   try {
     const settings = await rpc.call<{ closeToTray: boolean }>('ui.settings.get')
     closeToTray.value = settings.closeToTray
@@ -450,6 +507,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('click', closeComponentGameMenu)
   if (prereqRefreshTimer !== null) {
     window.clearInterval(prereqRefreshTimer)
     prereqRefreshTimer = null
@@ -464,14 +522,17 @@ async function loadPrerequisites() {
   }
 }
 
-async function checkPrerequisites() {
+async function checkPrerequisites(gameKey?: string) {
+  const key = gameKey ?? componentGame.value?.key
+  if (!key) return
   prereqBusy.value = 'check'
   prereqMessage.value = null
   prereqNote.value = null
   try {
-    prerequisites.value = await runJob<PrerequisiteStatus[]>('prereq.check', {}, (progress) => {
+    const updated = await runJob<PrerequisiteStatus[]>('prereq.check', { gameKey: key }, (progress) => {
       prereqProgress.value = progress
     })
+    prerequisites.value = mergeStatuses(prerequisites.value, updated)
   } catch (caught) {
     prereqMessage.value = caught instanceof Error ? caught.message : String(caught)
   } finally {
@@ -834,30 +895,61 @@ async function togglePinned(preset: PresetInfo, visible: boolean) {
         </div>
       </div>
 
+      <!-- 按游戏的组件区：前置组件 / BepInEx / SF6 Slots Loader -->
       <div class="rounded-xl border border-border/70 bg-card/50">
-        <div class="flex items-center gap-2 border-b border-border/60 px-5 py-3">
+        <div class="flex flex-wrap items-center gap-2 border-b border-border/60 px-5 py-3">
           <Download class="size-4 text-muted-foreground" />
-          <span class="text-sm font-medium">前置组件</span>
-          <span class="text-xs text-muted-foreground">每个游戏独立下载与安装</span>
-          <button
-            class="ml-auto rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
-            :disabled="prereqBusy !== null"
-            @click="checkPrerequisites"
-          >
-            {{ prereqBusy === 'check' ? '检查中…' : '检查更新' }}
-          </button>
+          <span class="text-sm font-medium">游戏组件</span>
+          <span class="text-xs text-muted-foreground">按游戏管理前置组件、运行环境与 Slots Loader</span>
+          <div v-if="componentGame" class="relative ml-auto">
+            <button
+              class="flex min-w-44 items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs hover:bg-accent"
+              @click.stop="componentGameMenuOpen = !componentGameMenuOpen"
+            >
+              <span class="min-w-0 flex-1 truncate text-left">{{ componentGame.displayName }}</span>
+              <ChevronDown class="size-3 shrink-0 text-muted-foreground" />
+            </button>
+            <div
+              v-if="componentGameMenuOpen"
+              class="absolute right-0 top-full z-30 mt-1 max-h-72 w-64 overflow-y-auto rounded-md border border-border bg-card py-1 text-xs shadow-2xl"
+              @click.stop
+            >
+              <button
+                v-for="game in componentGames"
+                :key="game.key"
+                class="menu-item flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-accent"
+                :class="componentGame.key === game.key ? 'bg-accent/60' : ''"
+                @click="selectComponentGame(game.key)"
+              >
+                <span class="min-w-0 flex-1 truncate">{{ game.displayName }}</span>
+                <span class="shrink-0 font-mono text-[10px] text-muted-foreground">{{ game.key }}</span>
+              </button>
+            </div>
+          </div>
         </div>
-        <div v-if="prerequisites.length === 0" class="px-5 py-4 text-xs text-muted-foreground">
-          还没有注册游戏。
+        <div v-if="componentGames.length === 0" class="px-5 py-4 text-xs text-muted-foreground">
+          还没有已注册游戏；请先在下方「支持的游戏」中选择目录添加游戏。
         </div>
-        <div v-else class="divide-y divide-border/60">
-          <div v-for="item in prerequisites" :key="item.gameKey" class="px-5 py-3">
-            <div class="flex items-center gap-3">
-              <div class="min-w-0">
-                <div class="text-sm font-medium">
-                  {{ games.find((game) => game.key === item.gameKey)?.displayName ?? item.gameKey }}
-                </div>
-                <div class="mt-0.5 text-[11px] text-muted-foreground">
+        <template v-else-if="componentGame">
+          <!-- REFramework / FirstNatives -->
+          <div class="px-5 py-4">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-medium">REFramework / FirstNatives</span>
+              <span class="text-[11px] text-muted-foreground">{{ componentGame.displayName }}</span>
+              <button
+                class="ml-auto rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+                :disabled="prereqBusy !== null"
+                @click="checkPrerequisites(componentGame.key)"
+              >
+                {{ prereqBusy === 'check' ? '检查中…' : '检查更新' }}
+              </button>
+            </div>
+            <div v-if="!selectedPrerequisite" class="mt-2 text-xs text-muted-foreground">读取状态中…</div>
+            <div v-else class="mt-2">
+              <div v-for="item in [selectedPrerequisite]" :key="item.gameKey">
+                <div class="flex flex-wrap items-center gap-3">
+                  <div class="min-w-0 flex-1">
+                    <div class="text-[11px] text-muted-foreground">
                   <template v-if="!item.supported">没有可用的 stable REFramework 资产</template>
                   <template v-else>
                     REFramework
@@ -911,184 +1003,178 @@ async function togglePinned(preset: PresetInfo, visible: boolean) {
                 </button>
               </div>
             </div>
-            <div v-if="item.error" class="mt-1 text-[11px] text-destructive">{{ item.error }}</div>
-          </div>
-        </div>
-        <div v-if="prereqProgress" class="border-t border-border/60 px-5 py-2">
-          <Progress :value="prereqPercent === null ? 35 : prereqPercent" />
-          <p class="mt-1 text-[11px] text-muted-foreground">{{ prereqText }}</p>
-        </div>
-        <div v-if="prereqNote" class="border-t border-border/60 px-5 py-2 text-[11px] text-primary">
-          {{ prereqNote }}
-        </div>
-        <div v-if="prereqMessage" class="border-t border-border/60 px-5 py-2 text-[11px] text-destructive">
-          {{ prereqMessage }}
-        </div>
-      </div>
-
-      <!-- SF6 Slots Loader -->
-      <div v-if="slotsGame" class="rounded-xl border border-border/70 bg-card/50">
-        <div class="flex items-center gap-2 border-b border-border/60 px-5 py-3">
-          <Download class="size-4 text-muted-foreground" />
-          <span class="text-sm font-medium">SF6 Slots Loader</span>
-          <span class="text-xs text-muted-foreground">
-            官方完整包 · 固定版本 {{ slotsLoader?.pinnedVersion ?? '1.42.0.1' }}
-          </span>
-          <button
-            class="ml-auto rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
-            :disabled="slotsLoaderBusy !== null"
-            @click="loadSlotsLoader"
-          >
-            刷新
-          </button>
-        </div>
-
-        <div v-if="!slotsLoader" class="px-5 py-3 text-xs text-muted-foreground">读取状态中…</div>
-        <div v-else class="px-5 py-3">
-          <div class="flex items-center gap-3">
-            <div class="min-w-0">
-              <div class="text-sm font-medium">{{ slotsGame.displayName || 'Street Fighter 6' }}</div>
-              <div class="mt-0.5 text-[11px] text-muted-foreground">
-                Slots Loader {{ slotsLoader.installed ? (slotsLoader.installedVersion ?? '已安装') : '未安装' }}
-                · 固定版本 {{ slotsLoader.pinnedVersion }}
-                <template v-if="slotsLoader.updateAvailable"> · 可更新</template>
-                <template v-if="slotsLoader.modifiedFiles.length > 0">
-                  · {{ slotsLoader.modifiedFiles.length }} 个文件被修改/缺失
-                </template>
-                <template v-if="!slotsLoader.reframeworkInstalled"> · 需要先安装 REFramework</template>
-                <template v-if="slotsLoader.gameRunning">
-                  <span class="mx-1">·</span>
-                  <span class="text-primary">游戏运行中</span>
-                </template>
+              <div v-if="item.error" class="mt-1 text-[11px] text-destructive">{{ item.error }}</div>
               </div>
-              <p class="mt-1 text-[11px] text-muted-foreground">
-                用于 SF6 额外服装槽位；卸载不会删除服装槽位和配置。
-              </p>
             </div>
-            <div class="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-              <button
-                v-if="slotsLoader.installed"
-                class="rounded border border-destructive/40 px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-40"
-                :disabled="slotsLoaderBusy !== null || slotsLoader.gameRunning"
-                @click="requestSlotsLoaderUninstall"
-              >
-                {{ slotsLoaderBusy === 'uninstall' ? '卸载中…' : '卸载' }}
-              </button>
-              <button
-                class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
-                :disabled="slotsLoaderBusy !== null || slotsLoader.gameRunning"
-                @click="requestSlotsLoaderInstall()"
-              >
-                {{
-                  slotsLoaderBusy === 'install'
-                    ? '处理中…'
-                    : slotsLoader.installed
-                      ? slotsLoader.updateAvailable || slotsLoader.modifiedFiles.length > 0
-                        ? '更新'
-                        : '重装'
-                      : '安装'
-                }}
-              </button>
-              <button
-                class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
-                :disabled="slotsLoaderBusy !== null || slotsLoader.gameRunning"
-                @click="pickLocalSlotsZip"
-              >
-                本地 zip
-              </button>
+            <div v-if="prereqProgress" class="mt-3">
+              <Progress :value="prereqPercent === null ? 35 : prereqPercent" />
+              <p class="mt-1 text-[11px] text-muted-foreground">{{ prereqText }}</p>
+            </div>
+            <div v-if="prereqNote" class="mt-2 text-[11px] text-primary">
+              {{ prereqNote }}
+            </div>
+            <div v-if="prereqMessage" class="mt-2 text-[11px] text-destructive">
+              {{ prereqMessage }}
             </div>
           </div>
-        </div>
 
-        <div v-if="slotsLoaderProgress" class="border-t border-border/60 px-5 py-2">
-          <Progress :value="slotsLoaderPercent === null ? 35 : slotsLoaderPercent" />
-          <p class="mt-1 text-[11px] text-muted-foreground">{{ slotsLoaderText }}</p>
-        </div>
-        <div v-if="slotsLoaderNote" class="border-t border-border/60 px-5 py-2 text-[11px] text-primary">
-          {{ slotsLoaderNote }}
-        </div>
-        <div v-if="slotsLoaderMessage" class="border-t border-border/60 px-5 py-2 text-[11px] text-destructive">
-          {{ slotsLoaderMessage }}
-        </div>
-      </div>
-
-      <!-- BepInEx 运行环境（Unity 游戏） -->
-      <div v-if="bepInExStatuses.length > 0" class="rounded-xl border border-border/70 bg-card/50">
-        <div class="flex items-center gap-2 border-b border-border/60 px-5 py-3">
-          <Download class="size-4 text-muted-foreground" />
-          <span class="text-sm font-medium">BepInEx 运行环境</span>
-          <span class="text-xs text-muted-foreground">Unity / BepInEx 5</span>
-          <button
-            class="ml-auto rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
-            :disabled="bepInExBusy !== null"
-            @click="checkBepInEx"
-          >
-            {{ bepInExBusy === 'check' ? '检查中…' : '检查更新' }}
-          </button>
-        </div>
-
-        <div class="divide-y divide-border/60">
-          <div v-for="item in bepInExStatuses" :key="item.gameKey" class="px-5 py-3">
-            <div class="flex items-center gap-3">
-              <div class="min-w-0">
-                <div class="text-sm font-medium">
-                  {{ games.find((game) => game.key === item.gameKey)?.displayName ?? item.gameKey }}
+          <!-- BepInEx 运行环境 -->
+          <div v-if="selectedBepInEx" class="border-t border-border/60 px-5 py-4">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-medium">BepInEx 运行环境</span>
+              <span class="text-[11px] text-muted-foreground">Unity / BepInEx 5</span>
+              <button
+                class="ml-auto rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+                :disabled="bepInExBusy !== null"
+                @click="checkBepInEx(componentGame.key)"
+              >
+                {{ bepInExBusy === 'check' ? '检查中…' : '检查更新' }}
+              </button>
+            </div>
+            <div class="mt-2">
+              <div v-for="item in [selectedBepInEx]" :key="item.gameKey">
+                <div class="flex flex-wrap items-center gap-3">
+                  <div class="min-w-0 flex-1">
+                    <div class="text-[11px] text-muted-foreground">
+                      <template v-if="!item.supported">该游戏没有标记 BepInEx 需求</template>
+                      <template v-else>
+                        BepInEx
+                        {{ item.installed ? (item.installedVersion ?? '已安装') : '未安装' }}
+                        <template v-if="item.latestVersion"> · 最新 {{ item.latestVersion }}</template>
+                        <template v-if="item.updateAvailable"> · 可更新</template>
+                        · plugins {{ item.pluginsDirectoryExists ? '已生成' : '首次运行后生成' }}
+                      </template>
+                      <template v-if="item.gameRunning">
+                        <span class="mx-1">·</span>
+                        <span class="text-primary">游戏运行中</span>
+                      </template>
+                    </div>
+                  </div>
+                  <div class="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
+                    <button
+                      v-if="item.supported && item.installed"
+                      class="rounded border border-destructive/40 px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-40"
+                      :disabled="bepInExBusy !== null || item.gameRunning"
+                      @click="askBepInExCleanup(item)"
+                    >
+                      {{ bepInExBusy === `${item.gameKey}:cleanup` ? '清理中…' : '清理' }}
+                    </button>
+                    <button
+                      class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+                      :disabled="!item.supported || bepInExBusy !== null || item.gameRunning"
+                      @click="installBepInEx(item.gameKey)"
+                    >
+                      {{
+                        bepInExBusy === `${item.gameKey}:install`
+                          ? '安装中…'
+                          : item.updateAvailable
+                            ? '更新'
+                            : item.installed
+                              ? '重装'
+                              : '安装'
+                      }}
+                    </button>
+                  </div>
                 </div>
-                <div class="mt-0.5 text-[11px] text-muted-foreground">
-                  <template v-if="!item.supported">该游戏没有标记 BepInEx 需求</template>
-                  <template v-else>
-                    BepInEx
-                    {{ item.installed ? (item.installedVersion ?? '已安装') : '未安装' }}
-                    <template v-if="item.latestVersion"> · 最新 {{ item.latestVersion }}</template>
-                    <template v-if="item.updateAvailable"> · 可更新</template>
-                    · plugins {{ item.pluginsDirectoryExists ? '已生成' : '首次运行后生成' }}
-                  </template>
-                  <template v-if="item.gameRunning">
-                    <span class="mx-1">·</span>
-                    <span class="text-primary">游戏运行中</span>
-                  </template>
-                </div>
+                <div v-if="item.error" class="mt-1 text-[11px] text-destructive">{{ item.error }}</div>
               </div>
-              <div class="ml-auto flex shrink-0 items-center gap-1.5">
-                <button
-                  v-if="item.supported && item.installed"
-                  class="rounded border border-destructive/40 px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-40"
-                  :disabled="bepInExBusy !== null || item.gameRunning"
-                  @click="askBepInExCleanup(item)"
-                >
-                  {{ bepInExBusy === `${item.gameKey}:cleanup` ? '清理中…' : '清理' }}
-                </button>
-                <button
-                  class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
-                  :disabled="!item.supported || bepInExBusy !== null || item.gameRunning"
-                  @click="installBepInEx(item.gameKey)"
-                >
-                  {{
-                    bepInExBusy === `${item.gameKey}:install`
-                      ? '安装中…'
-                      : item.updateAvailable
-                        ? '更新'
-                        : item.installed
-                          ? '重装'
+            </div>
+            <div v-if="bepInExProgress" class="mt-3">
+              <Progress :value="bepInExPercent === null ? 35 : bepInExPercent" />
+              <p class="mt-1 text-[11px] text-muted-foreground">{{ bepInExText }}</p>
+            </div>
+            <div v-if="bepInExNote" class="mt-2 text-[11px] text-primary">
+              {{ bepInExNote }}
+            </div>
+            <div v-if="bepInExMessage" class="mt-2 text-[11px] text-destructive">
+              {{ bepInExMessage }}
+            </div>
+          </div>
+
+          <!-- SF6 Slots Loader -->
+          <div v-if="isSelectedSf6" class="border-t border-border/60 px-5 py-4">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-medium">SF6 Slots Loader</span>
+              <span class="text-[11px] text-muted-foreground">
+                官方完整包 · 固定版本 {{ slotsLoader?.pinnedVersion ?? '1.42.0.1' }}
+              </span>
+              <button
+                class="ml-auto rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+                :disabled="slotsLoaderBusy !== null"
+                @click="loadSlotsLoader"
+              >
+                刷新
+              </button>
+            </div>
+
+            <div v-if="!slotsLoader" class="mt-2 text-xs text-muted-foreground">读取状态中…</div>
+            <div v-else class="mt-2">
+              <div class="flex flex-wrap items-center gap-3">
+                <div class="min-w-0 flex-1">
+                  <div class="text-[11px] text-muted-foreground">
+                    Slots Loader {{ slotsLoader.installed ? (slotsLoader.installedVersion ?? '已安装') : '未安装' }}
+                    · 固定版本 {{ slotsLoader.pinnedVersion }}
+                    <template v-if="slotsLoader.updateAvailable"> · 可更新</template>
+                    <template v-if="slotsLoader.modifiedFiles.length > 0">
+                      · {{ slotsLoader.modifiedFiles.length }} 个文件被修改/缺失
+                    </template>
+                    <template v-if="!slotsLoader.reframeworkInstalled"> · 需要先安装 REFramework</template>
+                    <template v-if="slotsLoader.gameRunning">
+                      <span class="mx-1">·</span>
+                      <span class="text-primary">游戏运行中</span>
+                    </template>
+                  </div>
+                  <p class="mt-1 text-[11px] text-muted-foreground">
+                    用于 SF6 额外服装槽位；卸载不会删除服装槽位和配置。
+                  </p>
+                </div>
+                <div class="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                  <button
+                    v-if="slotsLoader.installed"
+                    class="rounded border border-destructive/40 px-2 py-1 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-40"
+                    :disabled="slotsLoaderBusy !== null || slotsLoader.gameRunning"
+                    @click="requestSlotsLoaderUninstall"
+                  >
+                    {{ slotsLoaderBusy === 'uninstall' ? '卸载中…' : '卸载' }}
+                  </button>
+                  <button
+                    class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+                    :disabled="slotsLoaderBusy !== null || slotsLoader.gameRunning"
+                    @click="requestSlotsLoaderInstall()"
+                  >
+                    {{
+                      slotsLoaderBusy === 'install'
+                        ? '处理中…'
+                        : slotsLoader.installed
+                          ? slotsLoader.updateAvailable || slotsLoader.modifiedFiles.length > 0
+                            ? '更新'
+                            : '重装'
                           : '安装'
-                  }}
-                </button>
+                    }}
+                  </button>
+                  <button
+                    class="rounded border border-border px-2 py-1 text-[11px] hover:bg-accent disabled:opacity-40"
+                    :disabled="slotsLoaderBusy !== null || slotsLoader.gameRunning"
+                    @click="pickLocalSlotsZip"
+                  >
+                    本地 zip
+                  </button>
+                </div>
               </div>
             </div>
-            <div v-if="item.error" class="mt-1 text-[11px] text-destructive">{{ item.error }}</div>
-          </div>
-        </div>
 
-        <div v-if="bepInExProgress" class="border-t border-border/60 px-5 py-2">
-          <Progress :value="bepInExPercent === null ? 35 : bepInExPercent" />
-          <p class="mt-1 text-[11px] text-muted-foreground">{{ bepInExText }}</p>
-        </div>
-        <div v-if="bepInExNote" class="border-t border-border/60 px-5 py-2 text-[11px] text-primary">
-          {{ bepInExNote }}
-        </div>
-        <div v-if="bepInExMessage" class="border-t border-border/60 px-5 py-2 text-[11px] text-destructive">
-          {{ bepInExMessage }}
-        </div>
+            <div v-if="slotsLoaderProgress" class="mt-3">
+              <Progress :value="slotsLoaderPercent === null ? 35 : slotsLoaderPercent" />
+              <p class="mt-1 text-[11px] text-muted-foreground">{{ slotsLoaderText }}</p>
+            </div>
+            <div v-if="slotsLoaderNote" class="mt-2 text-[11px] text-primary">
+              {{ slotsLoaderNote }}
+            </div>
+            <div v-if="slotsLoaderMessage" class="mt-2 text-[11px] text-destructive">
+              {{ slotsLoaderMessage }}
+            </div>
+          </div>
+        </template>
       </div>
 
       <!-- 支持的游戏：可展开收起，避免把下面的设置挤到屏幕外 -->
@@ -1100,7 +1186,7 @@ async function togglePinned(preset: PresetInfo, visible: boolean) {
           <Gamepad2 class="size-4 text-muted-foreground" />
           <span class="text-sm font-medium">支持的游戏</span>
           <span class="text-xs text-muted-foreground">
-            {{ presets.length }} 个 · 左栏预置 {{ pinnedCount }} 个
+            {{ presets.length }} 个 · 已启用 {{ enabledPresetCount }} 个
           </span>
           <ChevronDown
             class="ml-auto size-4 text-muted-foreground transition-transform"
@@ -1143,9 +1229,9 @@ async function togglePinned(preset: PresetInfo, visible: boolean) {
 
             <label
               class="flex w-32 items-center justify-end gap-2 text-[11px] text-muted-foreground"
-              :title="gameFor(preset) ? '已添加的游戏也可以隐藏左栏图标，注册和 mod 不受影响' : '未添加时是否在左栏显示入口'"
+              :title="gameFor(preset) ? '启用后在左栏显示游戏入口；关闭只隐藏图标，注册和 mod 不受影响' : '启用后在左栏显示入口，未添加时仍可直接选择目录'"
             >
-              显示在左栏
+              启用
               <input
                 type="checkbox"
                 class="size-4 accent-[var(--primary)]"
