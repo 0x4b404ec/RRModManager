@@ -88,7 +88,7 @@ interface ModConflictGroup {
 
 interface RowConflict {
   path: string
-  others: Array<{ rowKey: string; name: string; enabled: boolean }>
+  others: Array<{ rowKey: string; name: string; enabled: boolean; slot: boolean; active: boolean }>
 }
 
 /** 全库同目标路径重叠（由后端按目标映射计算；同合集内部不算冲突）。 */
@@ -1048,18 +1048,54 @@ async function loadConflicts() {
   }
 }
 
+const slotsBySource = computed(() => {
+  const map = new Map<string, OutfitSlotView[]>()
+  for (const slot of slotsReport.value?.slots ?? []) {
+    const key = slot.sourceId.toLowerCase()
+    const list = map.get(key) ?? []
+    list.push(slot)
+    map.set(key, list)
+  }
+  return map
+})
+
+function rowSlots(row: ModRow) {
+  const sourceId = row.kind === 'mod' ? row.mod.id : row.key
+  return slotsBySource.value.get(sourceId.toLowerCase()) ?? []
+}
+
+/** 存在 RRM 管理的槽位即视为槽位安装（含待重启/不在上次结果/文件被修改）。 */
+function rowHasSlotInstall(row: ModRow) {
+  return rowSlots(row).length > 0
+}
+
+/** 列表活动状态：普通「替换安装」或「槽位安装」任一存在即高亮并计入已启用。 */
+function rowActive(row: ModRow) {
+  return rowEnabled(row) || rowHasSlotInstall(row)
+}
+
+function installModeLabel(enabled: boolean, slot: boolean) {
+  if (enabled && slot) return '替换安装 + 槽位安装'
+  if (enabled) return '替换安装'
+  if (slot) return '槽位安装'
+  return '未启用'
+}
+
 const rowConflictMap = computed(() => {
   const map = new Map<string, RowConflict[]>()
-  const modLookup = new Map<string, { rowKey: string; name: string; enabled: boolean }>()
+  type ConflictRow = { rowKey: string; name: string; enabled: boolean; slot: boolean; active: boolean }
+  const modLookup = new Map<string, ConflictRow>()
   for (const row of rows.value) {
-    const info = { rowKey: row.key, name: rowName(row), enabled: rowEnabled(row) }
+    const enabled = rowEnabled(row)
+    const slot = rowHasSlotInstall(row)
+    const info: ConflictRow = { rowKey: row.key, name: rowName(row), enabled, slot, active: enabled || slot }
     for (const mod of rowMembers(row)) {
       modLookup.set(mod.id, info)
     }
   }
 
   for (const group of conflictGroups.value) {
-    const rowsInGroup = new Map<string, { rowKey: string; name: string; enabled: boolean }>()
+    const rowsInGroup = new Map<string, ConflictRow>()
     for (const modId of group.modIds) {
       const info = modLookup.get(modId)
       if (info && !rowsInGroup.has(info.rowKey)) {
@@ -1071,7 +1107,7 @@ const rowConflictMap = computed(() => {
     for (const info of rowsInGroup.values()) {
       const others = [...rowsInGroup.values()]
         .filter((other) => other.rowKey !== info.rowKey)
-        .sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name))
+        .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name))
       const list = map.get(info.rowKey) ?? []
       list.push({ path: group.path, others })
       map.set(info.rowKey, list)
@@ -1080,9 +1116,9 @@ const rowConflictMap = computed(() => {
 
   for (const list of map.values()) {
     list.sort((a, b) => {
-      const aEnabled = a.others.some((other) => other.enabled) ? 1 : 0
-      const bEnabled = b.others.some((other) => other.enabled) ? 1 : 0
-      return bEnabled - aEnabled || a.path.localeCompare(b.path)
+      const aActive = a.others.some((other) => other.active) ? 1 : 0
+      const bActive = b.others.some((other) => other.active) ? 1 : 0
+      return bActive - aActive || a.path.localeCompare(b.path)
     })
   }
   return map
@@ -1146,10 +1182,7 @@ function currentSlotSource(): SlotSource | null {
 
 const selectedSlots = computed(() => {
   const row = selectedRow.value
-  const all = slotsReport.value?.slots ?? []
-  if (!row) return []
-  const sourceId = row.kind === 'mod' ? row.mod.id : row.key
-  return all.filter((slot) => slot.sourceId.toLowerCase() === sourceId.toLowerCase())
+  return row ? rowSlots(row) : []
 })
 
 const canInstallSlotSource = computed(() => currentSlotSource() !== null)
@@ -1403,7 +1436,7 @@ watch(visibleRows, (rows) => {
 })
 
 const entryCount = computed(() => rows.value.length)
-const enabledCount = computed(() => rows.value.filter((row) => rowEnabled(row)).length)
+const enabledCount = computed(() => rows.value.filter((row) => rowActive(row)).length)
 const totalBytes = computed(() => rows.value.reduce((sum, row) => sum + rowBytes(row), 0))
 
 /** 大小以实际占用的压缩包为准；目录来源才用服务端 totalBytes。 */
@@ -2268,7 +2301,7 @@ const progressFraction = computed(() => {
                 :class="
                   selectedRowKey === row.key
                     ? 'bg-accent/70'
-                    : rowEnabled(row)
+                    : rowActive(row)
                       ? 'bg-primary/5 hover:bg-accent/40'
                       : 'hover:bg-accent/40'
                 "
@@ -2277,11 +2310,11 @@ const progressFraction = computed(() => {
               >
                 <td class="relative min-w-0 px-3 py-2">
                   <span
-                    v-if="rowEnabled(row)"
+                    v-if="rowActive(row)"
                     class="absolute inset-y-1 left-0 w-1 rounded-full bg-primary"
                     aria-hidden="true"
                   />
-                  <div :class="rowEnabled(row) ? '' : 'opacity-60'">
+                  <div :class="rowActive(row) ? '' : 'opacity-60'">
                     <input
                       v-if="editingId === rowEditKey(row)"
                       id="rrm-rename-input"
@@ -2307,13 +2340,25 @@ const progressFraction = computed(() => {
                       >
                         合集
                       </span>
+                      <template v-if="rowEnabled(row) || rowHasSlotInstall(row)">
+                        <span
+                          v-if="rowEnabled(row)"
+                          class="shrink-0 rounded-full border border-success/40 bg-success/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-success"
+                        >
+                          替换安装
+                        </span>
+                        <span
+                          v-if="rowHasSlotInstall(row)"
+                          class="shrink-0 rounded-full border border-info/40 bg-info/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-info"
+                        >
+                          槽位安装
+                        </span>
+                      </template>
                       <span
-                        class="shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium leading-none"
-                        :class="rowEnabled(row)
-                          ? 'border-success/40 bg-success/15 text-success'
-                          : 'border-border bg-muted/60 text-muted-foreground'"
+                        v-else
+                        class="shrink-0 rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground"
                       >
-                        {{ rowEnabled(row) ? '已启用' : '未启用' }}
+                        未启用
                       </span>
                     </div>
 
@@ -2576,11 +2621,11 @@ const progressFraction = computed(() => {
                     v-for="other in conflict.others"
                     :key="other.rowKey"
                     class="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 leading-none"
-                    :class="other.enabled
+                    :class="other.active
                       ? 'border-success/40 bg-success/15 text-success'
                       : 'border-border bg-muted/40 text-muted-foreground'"
                   >
-                    {{ other.name }} · {{ other.enabled ? '已启用' : '未启用' }}
+                    {{ other.name }} · {{ installModeLabel(other.enabled, other.slot) }}
                   </span>
                 </div>
               </div>
