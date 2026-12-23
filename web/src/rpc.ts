@@ -146,6 +146,8 @@ class MockRpc implements RpcClient {
       rootPath: '.',
       installedAt: new Date().toISOString(),
       files: [{ path: 'natives/stm/product/model/esf/esf028/001/01/alice.mesh.230110883', sha256: 'x', size: 1024 }],
+      fileCount: 1,
+      characters: ['Mai'],
       totalBytes: 1024,
       warnings: [],
       bundleId: 'fluffy-demo',
@@ -173,6 +175,8 @@ class MockRpc implements RpcClient {
         { path: 'natives/stm/product/model/esf/esf009/001/01/weapon_a.mesh.230110883', sha256: 'y', size: 2048 },
         { path: 'natives/stm/product/model/esf/esf009/001/01/weapon_b.mesh.230110883', sha256: 'z', size: 4096 },
       ],
+      fileCount: 2,
+      characters: ['Cammy'],
       totalBytes: 6144,
       warnings: [],
       bundleId: 'fluffy-demo',
@@ -190,6 +194,8 @@ class MockRpc implements RpcClient {
       rootPath: '.',
       installedAt: new Date(Date.now() - 86_400_000).toISOString(),
       files: [{ path: 'natives/stm/product/model/esf/esf028/001/01/alice.mesh.230110883', sha256: 'w', size: 1024 }],
+      fileCount: 1,
+      characters: ['Mai'],
       totalBytes: 1024,
       warnings: [],
       variantName: 'Mai Alternate',
@@ -348,6 +354,17 @@ class MockRpc implements RpcClient {
         }
         return { modId, enabled: params?.enabled !== false } as T
       }
+      case 'mods.enableMany': {
+        const enable = Array.isArray(params?.enable) ? (params.enable as string[]) : []
+        const disable = Array.isArray(params?.disable) ? (params.disable as string[]) : []
+        this.selection = this.selection.filter((id) => !disable.includes(id))
+        for (const modId of enable) {
+          if (!this.selection.includes(modId)) {
+            this.selection = [...this.selection, modId]
+          }
+        }
+        return { enabled: enable, disabled: disable } as T
+      }
       case 'mods.move': {
         const modId = String(params?.modId)
         const index = this.selection.indexOf(modId)
@@ -452,7 +469,11 @@ class MockRpc implements RpcClient {
         const mod = this.mods.find((item) => item.id === ids[0]) ?? this.mods[0]
         return {
           defaultName: mod?.variantName ?? mod?.name ?? 'Mock Outfit',
-          characters: [{ character: 'Mai', characterCode: 'esf028', fileCount: mod?.files.length ?? 1 }],
+          characters: [{
+            character: 'Mai',
+            characterCode: 'esf028',
+            fileCount: mod?.fileCount ?? mod?.files?.length ?? 1,
+          }],
           warnings: [],
         } as T
       }

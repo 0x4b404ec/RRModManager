@@ -67,23 +67,27 @@ internal sealed class JobRunner
 
     private void Execute(string jobId, string payload)
     {
-        using var scope = RrmRpcService.UseProgress(new JobProgress(this, jobId));
-
+        var progress = new JobProgress(this, jobId);
         string? reply;
-        try
+        using (RrmRpcService.UseProgress(progress))
         {
-            reply = dispatcher.Dispatch(payload);
-        }
-        catch (Exception ex)
-        {
-            Post("job.done", new JsonObject
+            try
             {
-                ["jobId"] = jobId,
-                ["error"] = new JsonObject { ["code"] = -32603, ["message"] = ex.Message },
-            });
-            return;
+                reply = dispatcher.Dispatch(payload);
+            }
+            catch (Exception ex)
+            {
+                progress.Flush();
+                Post("job.done", new JsonObject
+                {
+                    ["jobId"] = jobId,
+                    ["error"] = new JsonObject { ["code"] = -32603, ["message"] = ex.Message },
+                });
+                return;
+            }
         }
 
+        progress.Flush();
         if (reply is null)
         {
             Post("job.done", new JsonObject { ["jobId"] = jobId });
@@ -154,9 +158,54 @@ internal sealed class JobRunner
         }));
     }
 
+    /// <summary>
+    /// 进度通知节流：部署几千个文件时每文件一条通知会淹没 WebView/UI 线程，
+    /// 这里按 ~150ms 合并，阶段切换与结束仍保证送达。
+    /// </summary>
     private sealed class JobProgress(JobRunner runner, string jobId) : IProgress<OperationProgress>
     {
-        public void Report(OperationProgress value) => runner.Post("job.progress", new JsonObject
+        private static readonly TimeSpan MinInterval = TimeSpan.FromMilliseconds(150);
+        private readonly object gate = new();
+        private DateTime lastPostUtc = DateTime.MinValue;
+        private string? lastStage;
+        private OperationProgress? pending;
+
+        public void Report(OperationProgress value)
+        {
+            lock (gate)
+            {
+                var now = DateTime.UtcNow;
+                var stageChanged = !string.Equals(lastStage, value.Stage, StringComparison.Ordinal);
+                if (stageChanged || now - lastPostUtc >= MinInterval)
+                {
+                    lastStage = value.Stage;
+                    lastPostUtc = now;
+                    pending = null;
+                    Post(value);
+                }
+                else
+                {
+                    pending = value;
+                }
+            }
+        }
+
+        public void Flush()
+        {
+            OperationProgress? last;
+            lock (gate)
+            {
+                last = pending;
+                pending = null;
+            }
+
+            if (last is not null)
+            {
+                Post(last);
+            }
+        }
+
+        private void Post(OperationProgress value) => runner.Post("job.progress", new JsonObject
         {
             ["jobId"] = jobId,
             ["operation"] = value.Operation,

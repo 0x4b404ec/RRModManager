@@ -403,8 +403,10 @@ public sealed class RrmRpcService
             }
 
             // 概览页不带 gameKey 时汇总各游戏的库；mod 库页始终按当前游戏查。
+            var gameList = session.Games.List();
+            var games = gameList.ToDictionary(game => game.Key, StringComparer.OrdinalIgnoreCase);
             var mods = string.IsNullOrWhiteSpace(gameKey)
-                ? session.Games.List().SelectMany(game => session.LibraryFor(game.Key).List()).ToList()
+                ? gameList.SelectMany(game => session.LibraryFor(game.Key).List()).ToList()
                 : session.LibraryFor(gameKey).List();
 
             return mods.Select(mod => new
@@ -417,7 +419,8 @@ public sealed class RrmRpcService
                 mod.SourcePath,
                 mod.RootPath,
                 mod.InstalledAt,
-                Files = mod.Files,
+                FileCount = mod.Files.Count,
+                Characters = ModCharacters(mod, games),
                 TotalBytes = mod.TotalBytes,
                 PackagePath = mod.PackagePath,
                 PackageBytes = mod.PackagePath is { Length: > 0 } packagePath &&
@@ -544,6 +547,21 @@ public sealed class RrmRpcService
             session.SetModEnabled(gameKey, modId, enabled);
 
             return new { modId, enabled };
+        });
+
+        dispatcher.On("mods.enableMany", parameters =>
+        {
+            var gameKey = RpcParams.RequireString(parameters, "gameKey");
+            var enable = (RpcParams.GetStringArray(parameters, "enable") ?? [])
+                .Select(id => session.ResolveModId(gameKey, id))
+                .ToList();
+            var disable = (RpcParams.GetStringArray(parameters, "disable") ?? [])
+                .Select(id => session.ResolveModId(gameKey, id))
+                .ToList();
+
+            session.SetModsEnabled(gameKey, enable, disable);
+
+            return new { enabled = enable, disabled = disable };
         });
 
         dispatcher.On("mods.rename", parameters =>
@@ -834,6 +852,47 @@ public sealed class RrmRpcService
         "dark" => "dark",
         _ => "system",
     };
+
+    /// <summary>
+    /// mod 列表不再下发完整文件清单：仅按路径推断 SF6 角色（与前端原 esfNNN 规则一致），
+    /// 避免几万个文件条目反复过桥造成 UI 线程卡顿与内存增长。
+    /// </summary>
+    private static IReadOnlyList<string> ModCharacters(
+        StagedMod mod,
+        IReadOnlyDictionary<string, GameDefinition> games)
+    {
+        if (!games.TryGetValue(mod.GameKey, out var game) || !game.IsSf6)
+        {
+            return [];
+        }
+
+        var codes = new SortedSet<int>();
+        foreach (var file in mod.Files)
+        {
+            if (SlotsCharacterMap.TryExtractEsf(file.Path, out var esf) &&
+                esf > 0 &&
+                SlotsCharacterMap.TryGetCharacter(esf, out _))
+            {
+                codes.Add(esf);
+            }
+        }
+
+        if (codes.Count == 0)
+        {
+            return [];
+        }
+
+        var characters = new List<string>(codes.Count);
+        foreach (var code in codes)
+        {
+            if (SlotsCharacterMap.TryGetCharacter(code, out var name))
+            {
+                characters.Add(name);
+            }
+        }
+
+        return characters;
+    }
 
     private static string ModeName(DeploymentMode mode) => mode switch
     {

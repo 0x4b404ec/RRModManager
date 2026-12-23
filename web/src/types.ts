@@ -47,7 +47,11 @@ export interface StagedMod {
   sourcePath: string
   rootPath: string
   installedAt: string
-  files: StagedFile[]
+  /** mods.list 只下发汇总字段，不再携带完整文件清单；Mock/旧数据可能仍带 files。 */
+  files?: StagedFile[]
+  fileCount?: number
+  /** SF6 按文件路径 esfNNN 推断的角色名（后端计算）。 */
+  characters?: string[]
   totalBytes?: number
   packagePath?: string | null
   packageBytes?: number | null

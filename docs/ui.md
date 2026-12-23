@@ -41,7 +41,7 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 
 | 方法 | 说明 |
 |---|---|
-| `app.info` / `games.list` / `mods.list` `{gameKey}` / `status.get` / `plan.get` | 只读 |
+| `app.info` / `games.list` / `mods.list` `{gameKey}` / `status.get` / `plan.get` | 只读；`mods.list` 只返回汇总字段（`fileCount`、SF6 `characters` 等），不下发完整 `files` 清单 |
 | `mods.import` `{gameKey, path}` | 导入（path 来自宿主的文件对话框） |
 | `mods.recognize` `{gameKey}` | 识别 `Mods` 下新放入的压缩包，清理未启用且来源丢失的条目 |
 | `fluffy.scan` `{path}` | 扫描 Fluffy 目录/压缩包里的 `modinfo.ini`，返回候选 mod |
@@ -62,6 +62,7 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 | `backup.cleanup` | 删除不再被 manifest/journal 引用的备份和半包 `.tmp` |
 | `game.running` `{gameKey}` | 只读查询游戏进程是否运行（宿主后台刷新快照，页面轮询） |
 | `mods.enable` `{gameKey, modId, enabled}` | 开关启用/禁用（界面随后自动 `deploy.run`）；游戏运行中拒绝 |
+| `mods.enableMany` `{gameKey, enable?, disable?}` | 批量开关启用/禁用（合集选项一次变更，只做一次运行检查与一次 selection 写入）；游戏运行中拒绝 |
 | `mods.rename` `{gameKey, modId, name}` | 改 mod 显示名（只改 meta） |
 | `mods.delete` `{gameKey, modId}` | 从该游戏 mod 库删除（仍启用时拒绝） |
 | `mods.preview` `{gameKey, modId}` | 取 mod 预览图（data URL） |
@@ -72,12 +73,12 @@ Core/Protocol/               JSON-RPC 分发器与服务注册（可单测）
 | `slots.uninstall` `{gameKey, slotId}` | 只删除文件与记录一致且无额外文件的 RRM 槽位目录 |
 | `slots.loader.install` `{gameKey, packagePath?, allowOverwrite?}` | 后台任务：安装/更新官方 Slots Loader；有冲突先返回 `needsConfirmation/conflicts`，确认后备份并覆盖 |
 | `slots.loader.uninstall` `{gameKey}` | 卸载 RRM 管理的 loader 文件，保留外部修改文件、槽位与配置 |
-| `mods.conflicts` `{gameKey}` | 只读返回全库按目标路径重叠的跨合集冲突组 `{path, modIds}`（同合集内部不算冲突） |
+| `mods.conflicts` `{gameKey}` | 只读返回全库按目标路径重叠的跨合集冲突组 `{path, modIds}`（同合集内部不算冲突）；前端在 mod 成员与文件摘要未变时复用上次结果 |
 | `jobs.run` `{method, params}` | 把白名单里的写方法丢到后台执行，返回 `{jobId}` |
 | `file.pickArchive` / `file.pickFolder` | 宿主弹系统对话框（WebView2 拿不到本地路径） |
 | `window.*` | 窗口控制 |
 
-写操作在后台线程执行，进度通过 `job.progress`（operation/stage/current/total/message）推送，完成后 `job.done` 带 `result` 或 `error`。前端 `runJob()` 负责把两者接到 Promise 与进度条。
+写操作在后台线程执行，进度通过 `job.progress`（operation/stage/current/total/message）推送，完成后 `job.done` 带 `result` 或 `error`。宿主对 `job.progress` 按约 150ms 节流（阶段切换与结束补发最后一条），避免大部署几千条通知淹没界面；前端 `runJob()` 负责把两者接到 Promise 与进度条，JSON-RPC 响应直接流式写出。
 
 ## 预置游戏
 
@@ -150,7 +151,7 @@ RRModManager.exe --self-test-update --root <目录>
 - mod 列表默认不选中任何行；单击行只选中、不启停。每行三层信息：① 名称 + 实心主色「合集」徽章 + 安装方式徽章（普通启用显示绿色「替换安装」；存在 RRM 管理的槽位显示蓝色「槽位安装」，即使待重启/不在上次结果/文件被修改也算；两者都有同时显示；都没有显示「未启用」）；② 角色标签 + 插槽 + 格式 + 大小；③ 版本（缺失显示「版本未知」）+ 最后导入时间（`YYYY-MM-DD HH:mm`）+ 有冲突时的红色「冲突」徽章；行尾保留「更多操作」菜单，无行悬停预览浮窗，无横向滚动。普通启用或槽位安装任一存在，行左侧显示 4px 主题色竖条与轻微染色，顶部「已启用」计数也按此统计。
 - **冲突可视化**：选中 mod/合集后，详情栏显示「冲突资源」区块，高亮冲突目标路径，并列出与当前库中其他 mod/合集的重叠及对方启用状态（已启用优先排序）；同一合集内部选项覆盖不算冲突；每行有冲突时显示红色「冲突」徽章。全库冲突由只读 `mods.conflicts` 按部署目标映射计算。
 - **空详情引导**：未选中任何 mod 时，详情区显示预览图占位引导面板，列出「预览、选项、角色/插槽、版本、导入时间、冲突、安装/卸载」等可查看内容。
-- 副标题固定为 `角色名 - 插槽 - 压缩包格式 - 大小`：SF6 角色优先按所选文件路径中的 `esfNNN` 映射推断（与 Slotsloader/`SlotsCharacterMap` 一致，同一 mod 多角色显示 `多角色`），文件里没有可识别角色时才回退 `modinfo.ini` 的 `category` 按 `>` 拆分后的最后一段（如 `!Characters > Mai` → `Mai`）；非 SF6 游戏只使用 `category` 规则；插槽从 modinfo 的 `name`/`variantName`/`AddonFor` 或来源/压缩包文件名匹配 `C+数字`（如 `C2`），或匹配按词边界的 `outfit` + 可选空格/`_`/`-` + 数字（忽略大小写、去前导零，如 `outfit01`、`Outfit 02` → `C1`/`C2`），同段文本中 `C+数字` 优先；压缩包格式取来源扩展名大写、目录为「文件夹」，大小按压缩包去重统计；缺失显示 `未知角色` / `未知插槽`，合集汇总多值显示 `多角色` / `多插槽`，多个格式显示 `多格式`。
+- 副标题固定为 `角色名 - 插槽 - 压缩包格式 - 大小`：SF6 角色优先用宿主按所选文件路径 `esfNNN` 计算并随 `mods.list` 返回的 `characters`（与 Slotsloader/`SlotsCharacterMap` 一致，同一 mod 多角色显示 `多角色`），文件里没有可识别角色时才回退 `modinfo.ini` 的 `category` 按 `>` 拆分后的最后一段（如 `!Characters > Mai` → `Mai`）；非 SF6 游戏只使用 `category` 规则；插槽从 modinfo 的 `name`/`variantName`/`AddonFor` 或来源/压缩包文件名匹配 `C+数字`（如 `C2`），或匹配按词边界的 `outfit` + 可选空格/`_`/`-` + 数字（忽略大小写、去前导零，如 `outfit01`、`Outfit 02` → `C1`/`C2`），同段文本中 `C+数字` 优先；压缩包格式取来源扩展名大写、目录为「文件夹」，大小按压缩包去重统计；缺失显示 `未知角色` / `未知插槽`，合集汇总多值显示 `多角色` / `多插槽`，多个格式显示 `多格式`。
 - 筛选区：搜索框旁提供单选角色下拉（「全部角色 (N)」+ 当前 mod 库实际出现的角色，按名称排序并显示数量；存在未知角色 mod 时追加「未知角色」选项）；角色筛选与关键词搜索按 AND 组合，合集只要任一成员匹配所选角色即显示；选项随导入/删除/刷新动态更新，刷新保留筛选，选中角色不存在时自动回到全部角色；切换游戏时重置。
 - 选中单个 mod 时中间栏按合集选项行同样式只显示一条选项，文本取 `modinfo.ini` 的 `name`（缺失回退当前显示名），默认选中；安装仍安装整个 mod；右侧详情显示预览、标题、描述与翻译；选中合集时中间栏显示树形选项列表（按 `AddonFor` / `Dummymod` 组织，二级选项组内单选且再次点击已选项可取消，支持筛选、`翻译全部备注`、`全部展开/收起`），右侧详情跟随悬停选项显示预览、说明与翻译；没有可选项时显示「暂无可预览的选项」占位。未选中时两栏分别显示占位提示。
 - 右侧详情栏底部为操作区，安装/卸载互斥只显示一个：单 mod 未启用显示 `安装`、已启用显示 `卸载`；合集未安装或当前勾选与已启用集合不一致时显示 `安装`（可直接应用新勾选），已安装且勾选一致（或已安装但清空勾选）时显示 `卸载`。`安装` 对单 mod 启用并部署整包（保留其他已启用 mod），对合集应用当前勾选集合；`卸载` 对单 mod 仅卸载当前 mod，对合集卸载该合集全部已安装变体；合集显示当前已选数量。顶部工具栏保留「卸载全部」，用于卸载当前游戏全部受管文件。
@@ -163,7 +164,7 @@ RRModManager.exe --self-test-update --root <目录>
   - 安装/卸载后提示重启游戏生效；只读解析 `reframework/data/SF6_Costumes_Data/outfits.json` 显示「已加载 / 待重启生效 / 不在上次 loader 结果中 / 文件已修改/缺失」，绝不改写 loader 数据文件；卸载只删除全部文件与记录一致且无额外文件的 RRM 槽位目录，外部修改时拒绝并保留。
 - 白色标题是显示名，**双击可重命名**（写 `mods.rename`，只改 `mods.json`，不重新部署）。
 - 表格仅名称列自适应 + 操作列固定；标题和副标题单行省略，悬停可看完整文本。窗口变窄时名称列变窄但不出现横向滚动。
-- 预览图仅在右侧详情栏展示（`object-contain`）；优先级：`modinfo.ini` 的 screenshot/preview 字段 → 根目录 `screenshot/preview/thumbnail` → 根目录 `Images/` 第一张图片（大小写不敏感、自然排序、支持 jpg/jpeg/png/webp/gif）。旧 mod 缺图时查看预览会按需从来源压缩包或 `Mods/<id>/files` 补提取并缓存。
+- 预览图仅在右侧详情栏展示（`object-contain`）；优先级：`modinfo.ini` 的 screenshot/preview 字段 → 根目录 `screenshot/preview/thumbnail` → 根目录 `Images/` 第一张图片（大小写不敏感、自然排序、支持 jpg/jpeg/png/webp/gif）。旧 mod 缺图时查看预览会按需从来源压缩包或 `Mods/<id>/files` 补提取并缓存。前端预览按需加载（合集只加载当前悬停成员，不再预加载全部成员），并只保留最近 12 张缓存。
 - 手动导入的 Fluffy 包会从包名里的站点 id 自动补上 Nexus 来源（如 `... 3093 1.1 ...`），仍用于资源网页与右键菜单；版本信息不再在界面显示，mod 数据里的 `version` 字段与更新检查逻辑已移除。
 - 多 mod 冲突**不再自动后者覆盖**：同一目标文件被两个启用的 mod 写入时整单阻塞，计划里标 `conflict`，要求先停用其中一个。
 - **Fluffy 导入**：导入压缩包/目录时先扫描 `modinfo.ini`，所有候选都会入库；同一来源的多个变体共享 `bundleId`，**在 mod 库里只显示一行合集**，选中合集后在中间栏编辑其选项（不再弹出独立选择窗口）；`Dummymod` 只作为分组节点，没有可部署文件。支持「全部展开/收起」与选项筛选。

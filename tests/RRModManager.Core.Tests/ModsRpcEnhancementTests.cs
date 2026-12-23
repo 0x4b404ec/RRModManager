@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RRModManager.Core.Games;
 using RRModManager.Core.Protocol;
 
 namespace RRModManager.Core.Tests;
@@ -11,6 +12,69 @@ public class ModsRpcEnhancementTests
             ? $$"""{"jsonrpc":"2.0","id":1,"method":"{{method}}"}"""
             : $$"""{"jsonrpc":"2.0","id":1,"method":"{{method}}","params":{{paramsJson}}}""";
         return JsonDocument.Parse(rpc.Dispatcher.Dispatch(request)!);
+    }
+
+    [Fact]
+    public void ModsListReturnsFileCountAndSf6CharactersWithoutFiles()
+    {
+        using var env = new TestEnv();
+        var sf6Dir = Path.Combine(env.BaseDirectory, "sf6-game");
+        Directory.CreateDirectory(sf6Dir);
+        env.Session.RegisterGame(
+            "sf6",
+            sf6Dir,
+            "Street Fighter 6",
+            DeploymentMode.PakMods,
+            ["natives", "reframework"],
+            presetId: "sf6");
+
+        var source = env.CreateModSource(
+            "Mai Pack",
+            ("natives/stm/product/model/esf/esf028/a.mesh.230110883", "a"),
+            ("natives/stm/product/model/esf/esf009/b.tex.241101895", "b"),
+            ("natives/common/readme.txt", "c"));
+        var imported = env.Session.Import(source, "sf6").Mod;
+
+        var rpc = new RrmRpcService(env.Session, new AppIdentity("test", "test"));
+        using var document = Call(rpc, "mods.list", """{"gameKey":"sf6"}""");
+        var item = document.RootElement.GetProperty("result")[0];
+
+        Assert.False(item.TryGetProperty("files", out _));
+        Assert.Equal(3, item.GetProperty("fileCount").GetInt32());
+        Assert.Equal(
+            ["Cammy", "Mai"],
+            item.GetProperty("characters").EnumerateArray().Select(node => node.GetString() ?? string.Empty).ToArray());
+        Assert.Equal(imported.Id, item.GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public void ModsEnableManyUpdatesSelectionInOneCall()
+    {
+        using var env = new TestEnv();
+        var first = env.ImportMod("First", ("natives/a.txt", "a"));
+        var second = env.ImportMod("Second", ("natives/b.txt", "b"));
+        var third = env.ImportMod("Third", ("natives/c.txt", "c"));
+        var rpc = new RrmRpcService(env.Session, new AppIdentity("test", "test"));
+
+        using (var enable = Call(
+                   rpc,
+                   "mods.enableMany",
+                   $$"""{"gameKey":"test","enable":["{{first.Id}}","{{second.Id}}"]}"""))
+        {
+            Assert.False(enable.RootElement.TryGetProperty("error", out _));
+        }
+
+        Assert.Equal([first.Id, second.Id], env.Session.Selections.Get("test").ModIds);
+
+        using (var update = Call(
+                   rpc,
+                   "mods.enableMany",
+                   $$"""{"gameKey":"test","enable":["{{third.Id}}"],"disable":["{{first.Id}}"]}"""))
+        {
+            Assert.False(update.RootElement.TryGetProperty("error", out _));
+        }
+
+        Assert.Equal([second.Id, third.Id], env.Session.Selections.Get("test").ModIds);
     }
 
     [Fact]

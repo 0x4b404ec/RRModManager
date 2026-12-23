@@ -980,6 +980,26 @@ public sealed class RrmSession
         return Selections.Disable(gameKey, modId);
     }
 
+    /// <summary>
+    /// 批量启用/禁用：一次游戏运行检查、一次 selection.json 读写，避免合集多选项逐个操作卡住 UI。
+    /// </summary>
+    public void SetModsEnabled(
+        string gameKey,
+        IReadOnlyCollection<string>? enable = null,
+        IReadOnlyCollection<string>? disable = null)
+    {
+        var enableIds = enable ?? [];
+        var disableIds = disable ?? [];
+        if (enableIds.Count == 0 && disableIds.Count == 0)
+        {
+            return;
+        }
+
+        var game = Games.GetRequired(gameKey);
+        GameProcessGuard.EnsureNotRunning(game);
+        Selections.Apply(gameKey, enableIds, disableIds);
+    }
+
     public DeployPlan Plan(string gameKey, bool allowOverwrite = false)
     {
         var game = Games.GetRequired(gameKey);

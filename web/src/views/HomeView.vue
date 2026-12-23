@@ -55,7 +55,7 @@ const libraryBytes = computed(() => {
       packages.add(key)
       total += mod.packageBytes ?? 0
     } else {
-      total += mod.totalBytes ?? mod.files.reduce((sum, file) => sum + file.size, 0)
+      total += mod.totalBytes ?? mod.files?.reduce((sum, file) => sum + file.size, 0) ?? 0
     }
   }
   return total

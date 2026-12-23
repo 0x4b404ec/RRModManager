@@ -19,7 +19,6 @@ import {
 } from '@lucide/vue'
 import { openExternal, rpc } from '../rpc'
 import { runJob, type JobProgress } from '../jobs'
-import { charactersFromPaths } from '../characters'
 import { formatBytes as formatSize } from '../format'
 import type {
   FluffyCandidate,
@@ -227,6 +226,7 @@ function setBundleHovered(mod: StagedMod | null) {
     translation.value = null
     if (mod) {
       void loadCachedTranslation(mod)
+      void loadPreview(mod.id)
     }
   }
 }
@@ -778,11 +778,10 @@ function characterName(category?: string | null) {
   return last && !last.startsWith('!') ? last : ''
 }
 
-/** SF6 优先按文件路径 esfNNN 推断角色（Slotsloader 语义），无法识别时才回退 modinfo.category。 */
+/** SF6 优先用后端按文件路径 esfNNN 推断的角色（Slotsloader 语义），无法识别时才回退 modinfo.category。 */
 function modCharacterNames(mod: StagedMod): string[] {
-  if (isSf6.value) {
-    const fromPaths = charactersFromPaths(mod.files.map((file) => file.path))
-    if (fromPaths.length > 0) return fromPaths
+  if (isSf6.value && mod.characters && mod.characters.length > 0) {
+    return mod.characters
   }
   const fallback = characterName(mod.category)
   return fallback ? [fallback] : []
@@ -849,13 +848,6 @@ function rowFormatLabel(row: ModRow) {
   return formats.length === 0 ? '文件夹' : formats.length === 1 ? formats[0] : '多格式'
 }
 
-function rowCharacterLabel(row: ModRow) {
-  const characters = rowCharacterNames(row)
-  return characters.length === 0
-    ? UNKNOWN_CHARACTER
-    : characters.length === 1 ? characters[0] : '多角色'
-}
-
 function rowVersionLabel(row: ModRow) {
   const members = rowMembers(row).filter((mod) => !mod.isDummy)
   const version = row.kind === 'bundle'
@@ -877,8 +869,49 @@ function rowImportedLabel(row: ModRow) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-function rowSubtitle(row: ModRow) {
-  return `${rowCharacterLabel(row)} - ${rowSlotLabel(row)} - ${rowFormatLabel(row)} - ${formatSize(rowBytes(row))}`
+interface RowDisplay {
+  characters: string[]
+  subtitle: string
+  details: string
+  version: string
+  imported: string
+}
+
+const EMPTY_ROW_DISPLAY: RowDisplay = {
+  characters: [],
+  subtitle: '',
+  details: '',
+  version: '',
+  imported: '',
+}
+
+/**
+ * 列表展示字段只在 mod 库变化时计算一次：进度条刷新会驱动模板重渲染，
+ * 不能每次都重新扫描文件路径或格式化日期。
+ */
+const rowDisplayMap = computed(() => {
+  const map = new Map<string, RowDisplay>()
+  for (const row of rows.value) {
+    const characters = rowCharacterNames(row)
+    const characterLabel = characters.length === 0
+      ? UNKNOWN_CHARACTER
+      : characters.length === 1 ? characters[0] : '多角色'
+    const slot = rowSlotLabel(row)
+    const format = rowFormatLabel(row)
+    const size = formatSize(rowBytes(row))
+    map.set(row.key, {
+      characters,
+      details: `${slot} · ${format} · ${size}`,
+      subtitle: `${characterLabel} - ${slot} - ${format} - ${size}`,
+      version: rowVersionLabel(row),
+      imported: rowImportedLabel(row),
+    })
+  }
+  return map
+})
+
+function rowDisplay(row: ModRow) {
+  return rowDisplayMap.value.get(row.key) ?? EMPTY_ROW_DISPLAY
 }
 
 function rowMatches(row: ModRow, keyword: string) {
@@ -887,7 +920,7 @@ function rowMatches(row: ModRow, keyword: string) {
     resourceName(mod).toLowerCase().includes(keyword) ||
     mod.id.toLowerCase().includes(keyword),
   ) || rowName(row).toLowerCase().includes(keyword) ||
-    rowSubtitle(row).toLowerCase().includes(keyword)
+    rowDisplay(row).subtitle.toLowerCase().includes(keyword)
 }
 
 const characterOptions = computed(() => {
@@ -1036,15 +1069,34 @@ interface SlotSource {
   sourceName: string
 }
 
+let lastConflictSignature = ''
+
+/** 启用/禁用不改变 mod 文件集合；库成员与文件摘要不变时无需重复计算冲突。 */
+function conflictSignature() {
+  return mods.value
+    .map((mod) => `${mod.id}:${mod.fileCount ?? mod.files?.length ?? 0}:${mod.totalBytes ?? 0}`)
+    .sort()
+    .join('|')
+}
+
 async function loadConflicts() {
   if (!props.gameKey) {
     conflictGroups.value = []
+    lastConflictSignature = ''
     return
   }
+
+  const signature = conflictSignature()
+  if (signature === lastConflictSignature) {
+    return
+  }
+
   try {
     conflictGroups.value = await rpc.call<ModConflictGroup[]>('mods.conflicts', { gameKey: props.gameKey })
+    lastConflictSignature = signature
   } catch {
     conflictGroups.value = []
+    lastConflictSignature = ''
   }
 }
 
@@ -1442,7 +1494,7 @@ const totalBytes = computed(() => rows.value.reduce((sum, row) => sum + rowBytes
 /** 大小以实际占用的压缩包为准；目录来源才用服务端 totalBytes。 */
 function modBytes(mod: StagedMod) {
   if (mod.packageBytes != null) return mod.packageBytes
-  return mod.totalBytes ?? mod.files.reduce((sum, file) => sum + file.size, 0)
+  return mod.totalBytes ?? mod.files?.reduce((sum, file) => sum + file.size, 0) ?? 0
 }
 
 /** 白色标题是用户可改的显示名；灰色一行显示来源资源名（Nexus 标题或压缩包名）。 */
@@ -1531,9 +1583,7 @@ function selectRow(row: ModRow) {
     }
     if (hovered) {
       void loadCachedTranslation(hovered)
-    }
-    for (const member of row.members) {
-      void loadPreview(member.id)
+      void loadPreview(hovered.id)
     }
     return
   }
@@ -1579,7 +1629,6 @@ async function setEnabled(mod: StagedMod, enabled: boolean) {
 
   try {
     await rpc.call('mods.enable', { gameKey: props.gameKey, modId: mod.id, enabled })
-    await load()
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
     return
@@ -1591,16 +1640,16 @@ async function setEnabled(mod: StagedMod, enabled: boolean) {
 /** 一次改多个变体的启用状态，再统一部署一次。 */
 async function setManyEnabled(members: StagedMod[], selectedIds: string[], label: string) {
   error.value = null
+  const selected = new Set(selectedIds)
+  const enable = members.filter((member) => selected.has(member.id)).map((member) => member.id)
+  const disable = members.filter((member) => !selected.has(member.id)).map((member) => member.id)
 
   try {
-    for (const member of members) {
-      await rpc.call('mods.enable', {
-        gameKey: props.gameKey,
-        modId: member.id,
-        enabled: selectedIds.includes(member.id),
-      })
-    }
-    await load()
+    await rpc.call('mods.enableMany', {
+      gameKey: props.gameKey,
+      enable,
+      disable,
+    })
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
     return
@@ -1609,23 +1658,39 @@ async function setManyEnabled(members: StagedMod[], selectedIds: string[], label
   await applyChanges(label)
 }
 
-const previewAttempted = new Set<string>()
+const MAX_PREVIEW_CACHE = 12
+const previewLoading = new Set<string>()
+const previewMissing = new Set<string>()
+const previewOrder: string[] = []
 
+/** 按需加载预览图并限制缓存数量，避免选中大合集时一次加载全部 base64 图占满内存。 */
 async function loadPreview(modId: string) {
-  if (previews.value[modId] || previewAttempted.has(modId)) {
+  if (previews.value[modId] || previewLoading.has(modId) || previewMissing.has(modId)) {
     return
   }
-  previewAttempted.add(modId)
+  previewLoading.add(modId)
   try {
     const result = await rpc.call<{ preview?: string | null }>('mods.preview', {
       gameKey: props.gameKey,
       modId,
     })
     if (result.preview) {
-      previews.value = { ...previews.value, [modId]: result.preview }
+      const next = { ...previews.value, [modId]: result.preview }
+      previewOrder.push(modId)
+      while (previewOrder.length > MAX_PREVIEW_CACHE) {
+        const oldest = previewOrder.shift()!
+        if (oldest !== modId) {
+          delete next[oldest]
+        }
+      }
+      previews.value = next
+    } else {
+      previewMissing.add(modId)
     }
   } catch {
-    // 预览图缺失不影响选择。
+    // 预览图缺失/读取失败不影响选择；不永久记缺失，下次可重试。
+  } finally {
+    previewLoading.delete(modId)
   }
 }
 
@@ -1698,11 +1763,17 @@ async function uninstallSelected() {
 }
 
 async function applyChanges(label: string) {
-  await runWithProgress<{ written: number; removed: number; restored: number }>(
+  const result = await runWithProgress<{ written: number; removed: number; restored: number }>(
     label,
     'deploy.run',
     { gameKey: props.gameKey },
   )
+  if (!result) {
+    // 部署失败（如冲突阻塞）时选择集合已变化：刷新列表但保留错误提示。
+    const failure = error.value
+    await load()
+    error.value = failure
+  }
 }
 
 async function runWithProgress<T>(label: string, method: string, params: Record<string, unknown>) {
@@ -2363,9 +2434,9 @@ const progressFraction = computed(() => {
                     </div>
 
                     <div class="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-muted-foreground">
-                      <template v-if="rowCharacterNames(row).length > 0">
+                      <template v-if="rowDisplay(row).characters.length > 0">
                         <span
-                          v-for="character in rowCharacterNames(row)"
+                          v-for="character in rowDisplay(row).characters"
                           :key="character"
                           class="rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] leading-none text-foreground/80"
                         >
@@ -2378,14 +2449,14 @@ const progressFraction = computed(() => {
                       >
                         {{ UNKNOWN_CHARACTER }}
                       </span>
-                      <span class="min-w-0 truncate" :title="rowSubtitle(row)">
-                        {{ rowSlotLabel(row) }} · {{ rowFormatLabel(row) }} · {{ formatSize(rowBytes(row)) }}
+                      <span class="min-w-0 truncate" :title="rowDisplay(row).subtitle">
+                        {{ rowDisplay(row).details }}
                       </span>
                     </div>
 
                     <div class="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground">
-                      <span class="truncate">{{ rowVersionLabel(row) }}</span>
-                      <span class="truncate">· 导入 {{ rowImportedLabel(row) }}</span>
+                      <span class="truncate">{{ rowDisplay(row).version }}</span>
+                      <span class="truncate">· 导入 {{ rowDisplay(row).imported }}</span>
                       <span
                         v-if="rowConflicts(row).length > 0"
                         class="shrink-0 rounded-full border border-destructive/40 bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-destructive"

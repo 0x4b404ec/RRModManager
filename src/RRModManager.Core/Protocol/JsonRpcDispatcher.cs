@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using RRModManager.Core.Serialization;
@@ -69,14 +70,40 @@ public sealed class JsonRpcDispatcher
 
     private static string Success(JsonElement? id, object? result)
     {
-        var envelope = new JsonObject
+        // 直接流式写响应，避免大结果先构建整棵 JsonNode 树再转字符串（会放大临时内存）。
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions
+               {
+                   Encoder = JsonIo.Compact.Encoder,
+                   Indented = false,
+               }))
         {
-            ["jsonrpc"] = "2.0",
-            ["id"] = JsonNode.Parse(id!.Value.GetRawText()),
-            ["result"] = result is null ? null : JsonSerializer.SerializeToNode(result, JsonIo.Compact),
-        };
+            writer.WriteStartObject();
+            writer.WriteString("jsonrpc", "2.0");
+            writer.WritePropertyName("id");
+            if (id is null)
+            {
+                writer.WriteNullValue();
+            }
+            else
+            {
+                id.Value.WriteTo(writer);
+            }
 
-        return envelope.ToJsonString(JsonIo.Compact);
+            writer.WritePropertyName("result");
+            if (result is null)
+            {
+                writer.WriteNullValue();
+            }
+            else
+            {
+                JsonSerializer.Serialize(writer, result, result.GetType(), JsonIo.Compact);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
     }
 
     private static string Error(JsonElement? id, int code, string message, int? exitCode = null)

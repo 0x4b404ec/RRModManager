@@ -50,6 +50,44 @@ public sealed class SelectionStore(string dataRoot)
         Save(selection);
     }
 
+    /// <summary>
+    /// 批量应用启用/禁用集合：只读写一次 selection.json；先追加启用项（保持传入顺序），再移除禁用项。
+    /// </summary>
+    public bool Apply(string gameKey, IEnumerable<string> enable, IEnumerable<string> disable)
+    {
+        var selection = Get(gameKey);
+        var changed = false;
+        foreach (var modId in enable)
+        {
+            if (selection.ModIds.Contains(modId, StringComparer.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            selection.ModIds.Add(modId);
+            changed = true;
+        }
+
+        foreach (var modId in disable)
+        {
+            var index = selection.ModIds.FindIndex(id => id.Equals(modId, StringComparison.OrdinalIgnoreCase));
+            if (index < 0)
+            {
+                continue;
+            }
+
+            selection.ModIds.RemoveAt(index);
+            changed = true;
+        }
+
+        if (changed)
+        {
+            Save(selection);
+        }
+
+        return changed;
+    }
+
     /// <summary>清掉 mod 库里已经不存在的 mod id（删除文件夹/外部清理后 selection 会留脏数据）。</summary>
     public bool PruneMissing(string gameKey, Func<string, bool> exists)
     {
