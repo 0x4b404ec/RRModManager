@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.5.16
+
+正式版，修复每启用一个 mod 内存增长，并让「卸载全部」/`rrm purge` 同步卸载 RRM 管理的服装槽位。
+
+- 内存优化：部署规划哈希改用池化缓冲，避免每个文件 128KB LOH 分配；`manifest`/状态 JSON 流式原子写入、大小写不敏感字典直读、提交复用计划字典并复用未变化条目；`PathNormalizer`、`Sf6FixPipeline.IsCandidate` 与事务日志追加减少临时分配；大任务结束后回收并压缩 LOH。
+- 预览图：`mods.preview` 改为返回本地虚拟主机 `rrm-preview.local` URL（映射 `data/cache/previews`），前端只保留当前详情项；12 mod × 1MB 预览场景下渲染器 JS 堆稳定约 `3–8MB`。
+- 卸载全部：GUI「卸载全部」与 CLI `rrm purge` 批量卸载 RRM 管理的 SF6 服装槽位（无普通部署 manifest 也可清理）；外部修改/含额外文件/路径异常或删除失败的槽位跳过保留并提示；`purge.run`/CLI JSON 新增 `slotsRemoved`、`slotsPreserved`、`slotWarnings`；不卸载 Slots Loader、REFramework 或非 RRM 槽位。
+- 测试：**360/360 通过**。
+
 ## 0.5.15
 
 正式版，修复内存持续上涨与多 mod 启用后界面未响应问题。
