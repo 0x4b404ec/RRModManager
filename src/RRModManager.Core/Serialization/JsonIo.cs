@@ -39,12 +39,25 @@ public static class JsonIo
         return JsonSerializer.Deserialize<T>(stream, Options);
     }
 
-    /// <summary>先写临时文件再原子替换，避免半截 JSON 让状态文件永久损坏。</summary>
+    /// <summary>
+    /// 先写临时文件再原子替换，避免半截 JSON 让状态文件永久损坏。
+    /// 直接流式写入文件，避免 manifest/mods.json 这类大对象先序列化成整段字符串占用 LOH。
+    /// </summary>
     public static void WriteFile<T>(string path, T value)
     {
-        var json = JsonSerializer.Serialize(value, Options);
         var temp = path + ".tmp";
-        Io.Fs.WriteAllText(temp, json);
+        Io.Fs.EnsureDirectory(Path.GetDirectoryName(temp)!);
+        using (var stream = new FileStream(
+                   Io.Fs.Long(temp),
+                   FileMode.Create,
+                   FileAccess.Write,
+                   FileShare.None,
+                   bufferSize: 64 * 1024))
+        {
+            JsonSerializer.Serialize(stream, value, Options);
+            stream.Flush(flushToDisk: true);
+        }
+
         Io.Fs.Move(temp, path, overwrite: true);
     }
 

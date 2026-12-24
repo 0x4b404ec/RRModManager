@@ -22,9 +22,6 @@ public sealed class OutfitSlotService(RrmSession session, SlotsLoaderService loa
     private const string CostumeModsRelative = "reframework/costume_mods";
     private const string OutfitsDataRelative = "reframework/data/SF6_Costumes_Data/outfits.json";
 
-    public string StatePath(GameDefinition game) =>
-        Path.Combine(session.DataRoot, "state", game.Key, "slots.json");
-
     public SlotInspectionResult Inspect(
         GameDefinition game,
         string sourceKind,
@@ -244,6 +241,83 @@ public sealed class OutfitSlotService(RrmSession session, SlotsLoaderService loa
         state.Slots.Remove(record);
         SaveState(game, state);
         return new SlotUninstallResult(record.Id, true, record.Files.Select(file => file.Path).ToList());
+    }
+
+    /// <summary>
+    /// 卸载 RRM 管理的全部服装槽位：安全可删的删除并移除记录；
+    /// 文件被外部修改/缺失/含额外文件或删除失败的槽位跳过保留并给出提示。
+    /// </summary>
+    public static SlotBulkUninstallResult UninstallAll(RrmSession session, GameDefinition game)
+    {
+        RequireSf6(game);
+        GameProcessGuard.EnsureNotRunning(game);
+        var state = LoadStateAt(session.DataRoot, game);
+        if (state.Slots.Count == 0)
+        {
+            return new SlotBulkUninstallResult([], [], []);
+        }
+
+        var costumeRoot = Path.Combine(game.GameDirectory, "reframework", "costume_mods");
+        var removed = new List<string>();
+        var preserved = new List<string>();
+        var warnings = new List<string>();
+        var changed = false;
+
+        foreach (var record in state.Slots.ToList())
+        {
+            var label = $"{record.Character} / {record.Name}";
+            if (!PathNormalizer.TryResolveUnder(costumeRoot, record.RelativeSource, out var targetDir, out var error))
+            {
+                preserved.Add(record.Id);
+                warnings.Add($"保留服装槽位「{label}」：路径非法（{error}）");
+                continue;
+            }
+
+            if (!Fs.DirectoryExists(targetDir))
+            {
+                if (Fs.FileExists(targetDir))
+                {
+                    preserved.Add(record.Id);
+                    warnings.Add($"保留服装槽位「{label}」：槽位路径是文件，拒绝删除");
+                    continue;
+                }
+
+                // 目录已不存在：清理失效记录，视为已卸载。
+                state.Slots.Remove(record);
+                removed.Add(record.Id);
+                changed = true;
+                continue;
+            }
+
+            if (!CheckSlotFiles(record, targetDir, out var problem))
+            {
+                preserved.Add(record.Id);
+                warnings.Add($"保留服装槽位「{label}」：{problem}");
+                continue;
+            }
+
+            try
+            {
+                Fs.DeleteDirectory(targetDir);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                preserved.Add(record.Id);
+                warnings.Add($"保留服装槽位「{label}」：删除失败（{ex.Message}）");
+                continue;
+            }
+
+            state.Slots.Remove(record);
+            removed.Add(record.Id);
+            changed = true;
+        }
+
+        if (changed)
+        {
+            SaveStateAt(session.DataRoot, game, state);
+        }
+
+        return new SlotBulkUninstallResult(removed, preserved, warnings);
     }
 
     public SlotsStatusReport Status(GameDefinition game)
@@ -775,15 +849,24 @@ public sealed class OutfitSlotService(RrmSession session, SlotsLoaderService loa
         return result;
     }
 
-    private OutfitSlotsState LoadState(GameDefinition game) =>
-        JsonIo.ReadFile<OutfitSlotsState>(StatePath(game)) ?? new OutfitSlotsState();
+    private static string StatePathAt(string dataRoot, GameDefinition game) =>
+        Path.Combine(dataRoot, "state", game.Key, "slots.json");
 
-    private void SaveState(GameDefinition game, OutfitSlotsState state)
+    public string StatePath(GameDefinition game) => StatePathAt(session.DataRoot, game);
+
+    private static OutfitSlotsState LoadStateAt(string dataRoot, GameDefinition game) =>
+        JsonIo.ReadFile<OutfitSlotsState>(StatePathAt(dataRoot, game)) ?? new OutfitSlotsState();
+
+    private OutfitSlotsState LoadState(GameDefinition game) => LoadStateAt(session.DataRoot, game);
+
+    private static void SaveStateAt(string dataRoot, GameDefinition game, OutfitSlotsState state)
     {
-        var path = StatePath(game);
+        var path = StatePathAt(dataRoot, game);
         Fs.EnsureDirectory(Path.GetDirectoryName(path)!);
         JsonIo.WriteFile(path, state);
     }
+
+    private void SaveState(GameDefinition game, OutfitSlotsState state) => SaveStateAt(session.DataRoot, game, state);
 
     private static string NormalizeTarget(GameDefinition game, string relativePath)
     {

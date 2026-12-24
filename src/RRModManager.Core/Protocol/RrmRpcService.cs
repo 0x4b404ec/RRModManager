@@ -19,6 +19,9 @@ public sealed record AppIdentity(string Version, string Distribution, string? Co
 /// </summary>
 public sealed class RrmRpcService
 {
+    /// <summary>宿主把 data/cache/previews 映射到该虚拟主机，预览图直接走浏览器加载，不再 base64 过桥。</summary>
+    public const string PreviewHost = "rrm-preview.local";
+
     private static readonly AsyncLocal<IProgress<OperationProgress>?> AmbientProgress = new();
 
     private readonly RrmSession session;
@@ -623,17 +626,30 @@ public sealed class RrmRpcService
                 return new { preview = (string?)null };
             }
 
-            var mime = Path.GetExtension(path).ToLowerInvariant() switch
+            // 只允许缓存目录下的单层文件名，避免虚拟主机 URL 暴露子目录或越界。
+            var fileName = Path.GetFileName(previewFile);
+            if (!fileName.Equals(previewFile, StringComparison.Ordinal))
             {
-                ".png" => "image/png",
-                ".webp" => "image/webp",
-                ".gif" => "image/gif",
-                _ => "image/jpeg",
-            };
+                return new { preview = (string?)null };
+            }
+
+            var cachePath = Path.Combine(library.PreviewsDirectory, fileName);
+            if (!Io.Fs.FileExists(cachePath))
+            {
+                try
+                {
+                    Io.Fs.EnsureDirectory(library.PreviewsDirectory);
+                    Io.Fs.Copy(path, cachePath, overwrite: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return new { preview = (string?)null };
+                }
+            }
 
             return new
             {
-                preview = $"data:{mime};base64," + Convert.ToBase64String(File.ReadAllBytes(path)),
+                preview = $"http://{PreviewHost}/{Uri.EscapeDataString(gameKey)}/{Uri.EscapeDataString(fileName)}",
             };
         });
 
@@ -665,6 +681,9 @@ public sealed class RrmRpcService
                 result.Removed,
                 result.Restored,
                 result.Preserved,
+                SlotsRemoved = result.Slots.RemovedSlotIds,
+                SlotsPreserved = result.Slots.PreservedSlotIds,
+                SlotWarnings = result.Slots.Warnings,
             };
         });
 

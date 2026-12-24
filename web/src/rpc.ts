@@ -250,7 +250,7 @@ class MockRpc implements RpcClient {
     } else if (method === 'mods.recognize') {
       result = { scanned: 0, imported: 0, removed: 0, failed: [] }
     } else if (method === 'purge.run') {
-      result = { removed: 3, restored: 0, preserved: [] }
+      result = { removed: 3, restored: 0, preserved: [], slotsRemoved: [], slotsPreserved: [], slotWarnings: [] }
     } else if (method === 'slots.install') {
       const now = new Date().toISOString()
       const character = String(params.character ?? 'Mai')

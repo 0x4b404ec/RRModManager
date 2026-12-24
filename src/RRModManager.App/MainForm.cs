@@ -1384,6 +1384,13 @@ internal sealed class MainForm : Form
                 webRoot,
                 CoreWebView2HostResourceAccessKind.Allow);
 
+            var previewsRoot = Path.Combine(session.DataRoot, "cache", "previews");
+            Directory.CreateDirectory(previewsRoot);
+            core.SetVirtualHostNameToFolderMapping(
+                RrmRpcService.PreviewHost,
+                previewsRoot,
+                CoreWebView2HostResourceAccessKind.Allow);
+
             core.WebMessageReceived += (_, eventArgs) =>
             {
                 var reply = dispatcher.Dispatch(eventArgs.WebMessageAsJson);

@@ -1,8 +1,10 @@
 using System.Net;
 using System.Security.Cryptography;
+using System.Text.Json;
 using RRModManager.Core.Activities;
 using RRModManager.Core.Games;
 using RRModManager.Core.Library;
+using RRModManager.Core.Protocol;
 using RRModManager.Core.Slots;
 
 namespace RRModManager.Core.Tests;
@@ -276,6 +278,84 @@ public class OutfitSlotTests
         var result = slots.Uninstall(game, installed.Slot.Id);
         Assert.True(result.Removed);
         Assert.Empty(slots.Status(game).Slots);
+    }
+
+    [Fact]
+    public void PurgeUninstallsManagedSlotsEvenWithoutDeployManifest()
+    {
+        using var env = new TestEnv();
+        var game = RegisterSf6(env);
+        var (_, slots) = CreateServices(env);
+        var mod = MaiMod(env, "Mai", "mesh");
+        var installed = slots.Install(game, "mod", mod.Id, [mod.Id], "Mai", "Removable");
+
+        var purge = env.Session.Purge("sf6");
+
+        Assert.False(Directory.Exists(env.GamePath("reframework/costume_mods/Mai/Removable")));
+        Assert.Empty(slots.Status(game).Slots);
+        Assert.Equal(0, purge.Removed);
+        Assert.Null(purge.Deploy);
+        Assert.Equal([installed.Slot.Id], purge.Slots.RemovedSlotIds);
+        Assert.Empty(purge.Slots.PreservedSlotIds);
+        Assert.Empty(purge.Slots.Warnings);
+        Assert.True(File.Exists(env.GamePath("amd_ags_x64.dll")));
+        Assert.True(File.Exists(env.GamePath("dinput8.dll")));
+    }
+
+    [Fact]
+    public void PurgeUninstallsNormalDeployAndSlotsButPreservesModifiedSlot()
+    {
+        using var env = new TestEnv();
+        var game = RegisterSf6(env);
+        var (_, slots) = CreateServices(env);
+        var mod = MaiMod(env, "Mai", "mesh");
+        var normal = slots.Install(game, "mod", mod.Id, [mod.Id], "Mai", "Normal");
+        var modified = slots.Install(game, "mod", mod.Id, [mod.Id], "Mai", "Modified");
+        env.Session.Selections.Enable("sf6", mod.Id);
+        env.Session.Deploy("sf6");
+        var deployedTarget = env.GamePath("natives/stm/product/model/esf/esf028/001/01/esf028_001_01.mesh.230110883");
+        Assert.True(File.Exists(deployedTarget));
+        var modifiedRelative = "natives/stm/product/model/esf/esf028/001/01/esf028_001_01.mesh.230110883";
+        env.WriteGameFile($"reframework/costume_mods/Mai/Modified/{modifiedRelative}", "changed");
+
+        var purge = env.Session.Purge("sf6");
+
+        Assert.False(File.Exists(deployedTarget));
+        Assert.False(Directory.Exists(env.GamePath("reframework/costume_mods/Mai/Normal")));
+        Assert.True(File.Exists(env.GamePath($"reframework/costume_mods/Mai/Modified/{modifiedRelative}")));
+        var remaining = Assert.Single(slots.Status(game).Slots);
+        Assert.Equal(modified.Slot.Id, remaining.Id);
+        Assert.NotNull(purge.Deploy);
+        Assert.Equal([normal.Slot.Id], purge.Slots.RemovedSlotIds);
+        Assert.Equal([modified.Slot.Id], purge.Slots.PreservedSlotIds);
+        Assert.Contains(purge.Slots.Warnings, warning => warning.Contains("Modified", StringComparison.Ordinal));
+        Assert.True(File.Exists(env.GamePath("amd_ags_x64.dll")));
+    }
+
+    [Fact]
+    public void PurgeRpcReturnsSlotSummaryWithoutManifest()
+    {
+        using var env = new TestEnv();
+        var game = RegisterSf6(env);
+        var (_, slots) = CreateServices(env);
+        var mod = MaiMod(env, "Mai", "mesh");
+        var normal = slots.Install(game, "mod", mod.Id, [mod.Id], "Mai", "Normal");
+        var modified = slots.Install(game, "mod", mod.Id, [mod.Id], "Mai", "Modified");
+        env.WriteGameFile("reframework/costume_mods/Mai/Modified/modinfo.ini", "changed");
+        var rpc = new RrmRpcService(env.Session, new AppIdentity("0.5.15", "test"));
+
+        var reply = rpc.Dispatcher.Dispatch(
+            """{"jsonrpc":"2.0","id":1,"method":"purge.run","params":{"gameKey":"sf6"}}""");
+        using var document = JsonDocument.Parse(reply!);
+        var result = document.RootElement.GetProperty("result");
+
+        Assert.Equal(
+            [normal.Slot.Id],
+            result.GetProperty("slotsRemoved").EnumerateArray().Select(node => node.GetString() ?? string.Empty).ToArray());
+        Assert.Equal(
+            [modified.Slot.Id],
+            result.GetProperty("slotsPreserved").EnumerateArray().Select(node => node.GetString() ?? string.Empty).ToArray());
+        Assert.True(result.GetProperty("slotWarnings").GetArrayLength() > 0);
     }
 
     [Fact]

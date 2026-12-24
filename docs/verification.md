@@ -6,7 +6,7 @@
 dotnet test
 ```
 
-全部 354 个用例应通过，耗时约 12 秒。
+全部 360 个用例应通过，耗时约 12 秒。
 
 ## 覆盖范围
 
@@ -20,7 +20,7 @@ dotnet test
 | 预设 | `GamePresetsTests`：id/别名唯一、模式与受管路径合法、REFramework 环境提示、SF6 根目录 pak 与 Tekken 8 三件套端到端部署/卸载 |
 | 更新 | `UpdatesTests` / `UiUpdateTests`：semver 比较、CLI/UI 资产名映射、SHA256SUMS 解析、下载哈希校验、直连超时/建连失败/下载中途卡住时自动切换镜像、Release `digest` 与 SHA256SUMS 交叉校验、全部来源失败报告、单文件替换与回滚、UI 整包解出（跳过 `data/`）、整目录替换与 `.old` 备份/清理、替换失败回滚、下载/解包/替换进度事件 |
 | Nexus | `NexusTests` / `NexusLinkTests`：DPAPI 凭据往返与篡改拒绝、搜索/文件/版本响应解析、**站点号→全局 id 解析**、**nxm file id 与文件版本匹配/未知时回退**、免费下载键透传、401/403/429/404 映射、下载落盘、下载→导入→启用全链路；nxm:// 链接解析（key/expires、无 key、缺 file 段、非法输入） |
-| 桌面桥 | `ProtocolTests` / `ModsRpcEnhancementTests`：JSON-RPC 成功/未知方法/应用错误带退出码/通知无响应/坏 JSON/参数透传；`app.info`、`games.list`、`mods.list` 启用标记（含不带 gameKey 的按游戏启用状态）、只返回 `fileCount`/SF6 `characters` 不下发 `files`、`mods.enable`、`mods.enableMany` 批量启用/禁用、`mods.import`→`deploy.run`→`purge.run` 全链路（含进度作用域）、阻塞项以错误返回；`mods.conflicts` 只报告跨合集同目标路径重叠 |
+| 桌面桥 | `ProtocolTests` / `ModsRpcEnhancementTests` / `SerializationTests`：JSON-RPC 成功/未知方法/应用错误带退出码/通知无响应/坏 JSON/参数透传；`app.info`、`games.list`、`mods.list` 启用标记（含不带 gameKey 的按游戏启用状态）、只返回 `fileCount`/SF6 `characters` 不下发 `files`、`mods.enable`、`mods.enableMany` 批量启用/禁用、`mods.preview` 返回本地虚拟主机 URL、`mods.import`→`deploy.run`→`purge.run` 全链路（含进度作用域）、阻塞项以错误返回；`mods.conflicts` 只报告跨合集同目标路径重叠；`JsonIo.WriteFile` 流式原子写盘、`ManifestStore` 大小写不敏感往返 |
 | 并发与进度 | `ActivityAndLockTests`：同一数据根二次加锁被拒、不同根互不影响、持锁时写命令退出 3 而只读命令仍可用、部署/导入/卸载的进度事件与 stderr 输出 |
 | 执行 | `DeployTests`：**部署→卸载后目录树哈希逐字节复原**、覆盖后还原、幂等部署、第三方改动保护、崩溃回滚、哈希单调性 |
 | CLI | `CliTests`：端到端流程、预设注册与覆盖、`--all` 跳过不适配的 mod、`version` 输出、`--post-update-cleanup` 无需命令即可执行、阻塞返回 3、未知命令返回 2、`--dry-run` 不落盘 |
@@ -36,7 +36,7 @@ dotnet test
 | 预览图清理 | `FluffyScannerTests`：删除 mod 时清理 `data/cache/previews` 下不再被索引引用的预览图 |
 | MOD 预览图 | `FluffyScannerTests`：`Images/` 首图自然排序兜底、压缩包预览提取、旧目录 mod 按需补提取 |
 | SF6 Slots Loader | `SlotsLoaderTests`：官方 pinned zip 安装与清单、哈希不符/路径越界/缺 REFramework 拒绝、直连挂起走镜像下载、冲突不落盘且确认后备份覆盖、卸载只删未修改文件并保留用户数据、外部修改/版本更新检测、游戏运行中拒绝 |
-| SF6 额外服装槽位 | `SlotsCharacterMapTests` / `OutfitSlotTests` / `SlotsRpcTests`：32 角色映射与路径 esf 提取、单/多角色分支、纯 pak 拒绝、旧贴图扩展改写、合集选项覆盖顺序、SF6 修复管线调用、同名 RRM 更新/非 RRM 拒绝、非法名称拒绝、外部修改拒绝卸载、`outfits.json` 状态（loaded/pending/modified/notInLast）、普通启用状态独立、loader 未装/运行中拒绝、RPC 结构 |
+| SF6 额外服装槽位 | `SlotsCharacterMapTests` / `OutfitSlotTests` / `SlotsRpcTests`：32 角色映射与路径 esf 提取、单/多角色分支、纯 pak 拒绝、旧贴图扩展改写、合集选项覆盖顺序、SF6 修复管线调用、同名 RRM 更新/非 RRM 拒绝、非法名称拒绝、外部修改拒绝卸载、`outfits.json` 状态（loaded/pending/modified/notInLast）、普通启用状态独立、loader 未装/运行中拒绝、RPC 结构；`purge` 同时清理 RRM 槽位（无 manifest 也可清理）、保留并提示外部修改槽位、保留 loader 文件、`purge.run` 返回槽位摘要 |
 
 ## 性能基线（本机测量）
 
@@ -45,6 +45,7 @@ dotnet test
 - 启动页从 Form 初始化到 `__rrmReady` 约 `4.4–5.2s`（WebView2 首次加载占主要部分）；
 - 大库刷新（40 mod × 1500 文件，合成数据）：`mods.list` 改为汇总字段后连续刷新 5 次，宿主私有内存稳定约 `60–67MB`，渲染器 JS 堆约 `3–4MB`（此前单次响应约 6MB，刷新后有持续增长）；
 - 大部署（单 mod 2500 文件，合成数据）：启用+部署约 10 秒，期间页面每 300ms 心跳响应约 `5ms`、无渲染器阻塞（修复前约 29 秒且主线程阻塞约 25 秒）；
+- 连续启用（6 mod × 1500 文件，合成数据）：宿主私有内存启用后稳定在约 `42–55MB`，不随启用次数阶梯上涨；12 mod 各带 1MB 预览图时渲染器 JS 堆稳定约 `3–8MB`（修复前约 `2.6→20.8MB` 持续累积）；
 - UI Release：框架依赖版约 `2.3MB`，自包含版约 `74MB`。
 
 `--self-test` 日志会输出 `stage …` 与 `timings=…`，可用于后续对比。

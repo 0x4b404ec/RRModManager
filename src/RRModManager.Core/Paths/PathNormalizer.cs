@@ -9,19 +9,6 @@ namespace RRModManager.Core.Paths;
 /// </summary>
 public static class PathNormalizer
 {
-    private static readonly char[] InvalidChars = ['<', '>', ':', '"', '|', '?', '*'];
-
-    /// <summary>受管路径模式允许通配，只禁 Windows 文件名禁用字符。</summary>
-    private static readonly char[] InvalidCharsWithoutWildcards = ['<', '>', ':', '"', '|'];
-
-    // Windows 保留设备名。带扩展名同样非法（CON.txt == CON）。
-    private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "CON", "PRN", "AUX", "NUL",
-        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-    };
-
     public const int MaxSegmentLength = 255;
 
     /// <summary>规范化成功时 <paramref name="normalized"/> 是 '/' 分隔、无首尾斜杠的相对路径。
@@ -57,9 +44,9 @@ public static class PathNormalizer
             return false;
         }
 
-        var value = raw.Replace('\\', '/');
+        var value = raw.IndexOf('\\') >= 0 ? raw.Replace('\\', '/') : raw;
 
-        if (value.StartsWith('/'))
+        if (value[0] == '/')
         {
             error = "不允许绝对路径";
             return false;
@@ -72,84 +59,143 @@ public static class PathNormalizer
             return false;
         }
 
-        var segments = value.Split('/');
-        var result = new List<string>(segments.Length);
-
-        foreach (var segment in segments)
+        var segmentStart = 0;
+        while (segmentStart <= value.Length)
         {
-            if (segment.Length == 0)
+            var slash = value.IndexOf('/', segmentStart);
+            var segmentEnd = slash >= 0 ? slash : value.Length;
+            var segment = value.AsSpan(segmentStart, segmentEnd - segmentStart);
+            if (!ValidateSegment(segment, allowWildcards, out error))
             {
-                error = "路径包含空段（'//' 或首尾斜杠）";
                 return false;
             }
 
-            if (segment == ".")
+            if (slash < 0)
             {
-                error = "路径包含 '.' 段";
-                return false;
+                break;
             }
 
-            if (segment == "..")
-            {
-                error = "路径包含 '..' 越界段";
-                return false;
-            }
-
-            if (segment.IndexOfAny(allowWildcards ? InvalidCharsWithoutWildcards : InvalidChars) >= 0)
-            {
-                error = $"路径段包含非法字符: '{segment}'";
-                return false;
-            }
-
-            foreach (var ch in segment)
-            {
-                if (char.IsControl(ch))
-                {
-                    error = "路径段包含控制字符";
-                    return false;
-                }
-            }
-
-            if (segment[^1] is ' ' or '.')
-            {
-                error = $"路径段不能以空格或句点结尾: '{segment}'";
-                return false;
-            }
-
-            if (segment.Length > MaxSegmentLength)
-            {
-                error = "路径段超过 255 字符";
-                return false;
-            }
-
-            var stem = segment;
-            var dot = segment.IndexOf('.');
-            if (dot >= 0)
-            {
-                stem = segment[..dot];
-            }
-
-            if (ReservedNames.Contains(segment) || ReservedNames.Contains(stem))
-            {
-                error = $"Windows 保留名称: '{segment}'";
-                return false;
-            }
-
-            result.Add(segment);
+            segmentStart = slash + 1;
         }
 
-        normalized = string.Join('/', result);
+        // 合法时 normalized 与 value 完全相同（Split/Join 不会改写段内容），直接复用原字符串。
+        normalized = value;
         error = null;
         return true;
     }
 
+    private static bool ValidateSegment(ReadOnlySpan<char> segment, bool allowWildcards, out string? error)
+    {
+        error = null;
+        if (segment.Length == 0)
+        {
+            error = "路径包含空段（'//' 或首尾斜杠）";
+            return false;
+        }
+
+        if (segment.Length == 1 && segment[0] == '.')
+        {
+            error = "路径包含 '.' 段";
+            return false;
+        }
+
+        if (segment.Length == 2 && segment[0] == '.' && segment[1] == '.')
+        {
+            error = "路径包含 '..' 越界段";
+            return false;
+        }
+
+        foreach (var ch in segment)
+        {
+            if (IsInvalidFileNameChar(ch, allowWildcards))
+            {
+                error = $"路径段包含非法字符: '{segment.ToString()}'";
+                return false;
+            }
+        }
+
+        foreach (var ch in segment)
+        {
+            if (char.IsControl(ch))
+            {
+                error = "路径段包含控制字符";
+                return false;
+            }
+        }
+
+        if (segment[^1] is ' ' or '.')
+        {
+            error = $"路径段不能以空格或句点结尾: '{segment.ToString()}'";
+            return false;
+        }
+
+        if (segment.Length > MaxSegmentLength)
+        {
+            error = "路径段超过 255 字符";
+            return false;
+        }
+
+        var dot = segment.IndexOf('.');
+        var stem = dot >= 0 ? segment[..dot] : segment;
+        if (IsReservedName(segment) || IsReservedName(stem))
+        {
+            error = $"Windows 保留名称: '{segment.ToString()}'";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsInvalidFileNameChar(char ch, bool allowWildcards)
+    {
+        if (ch is '<' or '>' or ':' or '"' or '|')
+        {
+            return true;
+        }
+
+        return !allowWildcards && (ch is '?' or '*');
+    }
+
+    private static bool IsReservedName(ReadOnlySpan<char> value)
+    {
+        if (value.Length == 3)
+        {
+            return value.Equals("CON", StringComparison.OrdinalIgnoreCase) ||
+                   value.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
+                   value.Equals("AUX", StringComparison.OrdinalIgnoreCase) ||
+                   value.Equals("NUL", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (value.Length == 4 && value[3] is >= '1' and <= '9')
+        {
+            return value.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
+                   value.StartsWith("LPT", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
     /// <summary>比较用的键：小写（Windows 文件系统大小写不敏感）。</summary>
-    public static string ToKey(string normalizedOrRaw) => normalizedOrRaw.Replace('\\', '/').ToLowerInvariant();
+    public static string ToKey(string normalizedOrRaw)
+    {
+        var slashed = normalizedOrRaw.IndexOf('\\') >= 0 ? normalizedOrRaw.Replace('\\', '/') : normalizedOrRaw;
+        return slashed.ToLowerInvariant();
+    }
 
     /// <summary>
     /// 把相对路径拼到根目录下，并再次校验结果没有逃出根目录（防止符号链接/拼接漏洞）。
     /// </summary>
     public static bool TryResolveUnder(string root, string relative, out string fullPath, out string? error)
+    {
+        var rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return TryResolveUnderRoot(rootFull, relative, out fullPath, out error);
+    }
+
+    /// <summary>
+    /// <paramref name="rootFull"/> 必须是已规范化为绝对路径且去掉末尾分隔符的根（调用方缓存）；
+    /// 行为与 <see cref="TryResolveUnder"/> 相同，避免逐文件重复 Path.GetFullPath(root)。
+    /// </summary>
+    public static bool TryResolveUnderRoot(string rootFull, string relative, out string fullPath, out string? error)
     {
         fullPath = string.Empty;
 
@@ -158,11 +204,24 @@ public static class PathNormalizer
             return false;
         }
 
-        var rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var combined = Path.GetFullPath(Path.Combine(rootFull, normalized.Replace('/', Path.DirectorySeparatorChar)));
+        var combined = string.Create(
+            rootFull.Length + 1 + normalized.Length,
+            (Root: rootFull, Relative: normalized),
+            static (span, state) =>
+            {
+                state.Root.AsSpan().CopyTo(span);
+                span[state.Root.Length] = Path.DirectorySeparatorChar;
+                var target = span[(state.Root.Length + 1)..];
+                for (var index = 0; index < state.Relative.Length; index++)
+                {
+                    var ch = state.Relative[index];
+                    target[index] = ch == '/' ? Path.DirectorySeparatorChar : ch;
+                }
+            });
 
-        if (!combined.Equals(rootFull, StringComparison.OrdinalIgnoreCase) &&
-            !combined.StartsWith(rootFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        if (combined.Length <= rootFull.Length + 1 ||
+            combined[rootFull.Length] != Path.DirectorySeparatorChar ||
+            !combined.AsSpan().StartsWith(rootFull.AsSpan(), StringComparison.OrdinalIgnoreCase))
         {
             error = "解析后的路径逃出了根目录";
             return false;
@@ -187,6 +246,7 @@ public static class PathNormalizer
     }
 
     private static readonly ConcurrentDictionary<string, Regex> ManagedPatternCache = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, string> ManagedKeyCache = new(StringComparer.Ordinal);
 
     /// <summary>
     /// 受管路径匹配。模式含通配符时按"整条相对路径"匹配（通配符不跨 '/'），
@@ -194,7 +254,7 @@ public static class PathNormalizer
     /// </summary>
     public static bool MatchesManaged(string relativeKey, string managedPattern)
     {
-        var pattern = ToKey(managedPattern);
+        var pattern = ManagedKeyCache.GetOrAdd(managedPattern, static p => ToKey(p));
 
         if (pattern.IndexOfAny(['*', '?']) < 0)
         {

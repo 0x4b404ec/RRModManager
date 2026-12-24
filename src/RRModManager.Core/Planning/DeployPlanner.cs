@@ -137,6 +137,8 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
     {
         var problems = new List<PlanProblem>();
         var notes = new List<string>();
+        var gameRootFull = Path.GetFullPath(game.GameDirectory)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
         if (!Fs.DirectoryExists(game.GameDirectory))
         {
@@ -154,6 +156,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
         // SF6 这类"根目录 *.pak"的游戏只认 patch 序号命名；直接放原名游戏不会加载。
         // 复用 manifest 里记录的源路径 → patch 名，保证重复部署不换编号。
         var pakTargets = ExistingPakTargets(manifest);
+        // managed 路径的匹配键在 PathNormalizer 内缓存，这里只逐文件算一次小写键。
         var usedPatchNumbers = new HashSet<int>();
         var nextPatchNumber = 1;
         var renameNoted = false;
@@ -187,6 +190,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                 continue;
             }
 
+            var modFilesDirectory = mod.PackagePath is { Length: > 0 } ? null : library.FilesDirectory(mod.Id);
             foreach (var file in mod.Files)
             {
                 // 旧数据里可能还留着根目录预览图（1.jpg/readme.txt）或任意位置的图片/说明：
@@ -197,7 +201,8 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                     continue;
                 }
 
-                if (!game.IsManagedPath(file.Path))
+                var sourceKey = PathNormalizer.ToKey(file.Path);
+                if (!game.IsManagedPathKey(sourceKey))
                 {
                     problems.Add(new PlanProblem(
                         PlanProblemKind.OutOfScope,
@@ -232,16 +237,13 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                     }
                 }
 
-                if (!PathNormalizer.TryResolveUnder(game.GameDirectory, targetRelative, out var target, out var pathError))
+                if (!PathNormalizer.TryResolveUnderRoot(gameRootFull, targetRelative, out var target, out var pathError))
                 {
                     problems.Add(new PlanProblem(PlanProblemKind.OutOfScope, targetRelative, mod.Id, pathError ?? "路径非法"));
                     continue;
                 }
 
-                var source = Path.Combine(
-                    library.FilesDirectory(mod.Id),
-                    file.Path.Replace('/', Path.DirectorySeparatorChar));
-
+                string source;
                 if (mod.PackagePath is { Length: > 0 } packagePath)
                 {
                     // 懒加载包：包文件必须还在；部署时直接从包读 entry。
@@ -256,18 +258,27 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                         continue;
                     }
                 }
-                else if (!Fs.FileExists(source))
+                else
                 {
-                    problems.Add(new PlanProblem(
-                        PlanProblemKind.MissingSource, file.Path, mod.Id, "mod 库里的文件丢失，请重新导入该 mod"));
-                    continue;
+                    var platformPath = file.Path.IndexOf('/') >= 0
+                        ? file.Path.Replace('/', Path.DirectorySeparatorChar)
+                        : file.Path;
+                    source = string.Concat(modFilesDirectory!, Path.DirectorySeparatorChar, platformPath);
+                    if (!Fs.FileExists(source))
+                    {
+                        problems.Add(new PlanProblem(
+                            PlanProblemKind.MissingSource, file.Path, mod.Id, "mod 库里的文件丢失，请重新导入该 mod"));
+                        continue;
+                    }
                 }
 
                 var packageEntry = mod.PackagePath is { Length: > 0 }
                     ? PackageSource.CombineEntry(mod.PackageRoot, file.Path)
                     : null;
 
-                var key = PathNormalizer.ToKey(targetRelative);
+                var key = string.Equals(targetRelative, file.Path, StringComparison.Ordinal)
+                    ? sourceKey
+                    : PathNormalizer.ToKey(targetRelative);
                 var current = new DesiredFile(
                     targetRelative,
                     file.Path,
@@ -352,26 +363,40 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
 
         var writes = new List<PlannedWrite>();
         var backups = new List<PlannedBackup>();
-        var nextEntries = new Dictionary<string, ManifestEntry>(StringComparer.OrdinalIgnoreCase);
+        var nextEntries = new Dictionary<string, ManifestEntry>(desired.Count + 1, StringComparer.OrdinalIgnoreCase);
         var nextOverwritten = manifest is null
             ? new Dictionary<string, OverwrittenEntry>(StringComparer.OrdinalIgnoreCase)
             : new Dictionary<string, OverwrittenEntry>(manifest.Overwritten, StringComparer.OrdinalIgnoreCase);
 
         foreach (var (key, file) in desired.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
-            var entry = new ManifestEntry
-            {
-                Path = file.Path,
-                SourcePath = file.SourcePath,
-                Sha256 = file.Sha256,
-                Size = file.Size,
-                ModId = file.ModId,
-            };
-
             var exists = Fs.FileExists(file.TargetFullPath);
             var diskSha = exists ? Hashing.Sha256File(file.TargetFullPath) : null;
             ManifestEntry? existingEntry = null;
             manifest?.Entries.TryGetValue(key, out existingEntry);
+
+            // 未变化的条目直接复用旧对象，避免每次启用都重建全部已启用文件的 ManifestEntry。
+            ManifestEntry entry;
+            if (existingEntry is not null &&
+                string.Equals(existingEntry.Path, file.Path, StringComparison.Ordinal) &&
+                string.Equals(existingEntry.SourcePath, file.SourcePath, StringComparison.Ordinal) &&
+                string.Equals(existingEntry.Sha256, file.Sha256, StringComparison.Ordinal) &&
+                existingEntry.Size == file.Size &&
+                string.Equals(existingEntry.ModId, file.ModId, StringComparison.OrdinalIgnoreCase))
+            {
+                entry = existingEntry;
+            }
+            else
+            {
+                entry = new ManifestEntry
+                {
+                    Path = file.Path,
+                    SourcePath = file.SourcePath,
+                    Sha256 = file.Sha256,
+                    Size = file.Size,
+                    ModId = file.ModId,
+                };
+            }
 
             if (exists && diskSha == file.Sha256)
             {
@@ -437,7 +462,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                     continue;
                 }
 
-                if (!PathNormalizer.TryResolveUnder(game.GameDirectory, entry.Path, out var target, out _))
+                if (!PathNormalizer.TryResolveUnderRoot(gameRootFull, entry.Path, out var target, out _))
                 {
                     // manifest 被手改坏了：不要盲删，交给 purge/status 报告。
                     problems.Add(new PlanProblem(
@@ -461,7 +486,7 @@ public sealed class DeployPlanner(ModLibrary library, GameDefinition game)
                     continue; // 本次仍然覆盖它，备份记录继续保留
                 }
 
-                if (!PathNormalizer.TryResolveUnder(game.GameDirectory, overwritten.Path, out var target, out _))
+                if (!PathNormalizer.TryResolveUnderRoot(gameRootFull, overwritten.Path, out var target, out _))
                 {
                     problems.Add(new PlanProblem(
                         PlanProblemKind.OutOfScope, overwritten.Path, string.Empty, "manifest 里的还原记录路径非法，已忽略"));

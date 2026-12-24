@@ -33,7 +33,8 @@ public static class Fs
     public static long FileLength(string path) => new FileInfo(Long(path)).Length;
 
     public static Stream OpenRead(string path) =>
-        new FileStream(Long(path), FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.SequentialScan);
+        // 64KB 低于 LOH 阈值，避免每次读取状态文件都在大对象堆分配缓冲。
+        new FileStream(Long(path), FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, FileOptions.SequentialScan);
 
     public static void Copy(string source, string destination, bool overwrite)
     {
@@ -91,15 +92,24 @@ public static class Fs
         stream.Flush(flushToDisk: true);
     }
 
-    /// <summary>追加一行并强制落盘；事务日志依赖这个语义。</summary>
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
+    /// <summary>
+    /// 追加一行并强制落盘；事务日志依赖这个语义。
+    /// 用最小缓冲直接写 UTF-8 字节，避免每个日志记录创建 4KB FileStream 缓冲与 StreamWriter。
+    /// </summary>
     public static void AppendLineFlushed(string path, string line)
     {
         EnsureDirectory(Path.GetDirectoryName(path)!);
-        using var stream = new FileStream(Long(path), FileMode.Append, FileAccess.Write, FileShare.Read);
-        using var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        writer.Write(line);
-        writer.Write('\n');
-        writer.Flush();
+        var bytes = Utf8NoBom.GetBytes(line);
+        using var stream = new FileStream(
+            Long(path),
+            FileMode.Append,
+            FileAccess.Write,
+            FileShare.Read,
+            bufferSize: 1);
+        stream.Write(bytes, 0, bytes.Length);
+        stream.WriteByte((byte)'\n');
         stream.Flush(flushToDisk: true);
     }
 }

@@ -137,3 +137,12 @@ public sealed record SlotUninstallResult(
     string SlotId,
     bool Removed,
     IReadOnlyList<string> RemovedFiles);
+
+public sealed record SlotBulkUninstallResult(
+    IReadOnlyList<string> RemovedSlotIds,
+    IReadOnlyList<string> PreservedSlotIds,
+    IReadOnlyList<string> Warnings)
+{
+    public int RemovedCount => RemovedSlotIds.Count;
+    public int PreservedCount => PreservedSlotIds.Count;
+}

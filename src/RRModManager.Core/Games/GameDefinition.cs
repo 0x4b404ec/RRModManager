@@ -47,7 +47,10 @@ public sealed class GameDefinition
     /// <summary>Steam AppID（自动识别或手填）；有的话左栏优先用商店头图当图标。</summary>
     public string? SteamAppId { get; set; }
 
-    public bool IsManagedPath(string relativePath)
+    public bool IsManagedPath(string relativePath) => IsManagedPathKey(PathNormalizer.ToKey(relativePath));
+
+    /// <summary>与 <see cref="IsManagedPath"/> 相同，但接收已经 ToKey 的小写键，供 planner 复用同一份键。</summary>
+    public bool IsManagedPathKey(string pathKey)
     {
         // Plugins 模式在导入时不做白名单过滤；真正的元数据/图片由 planner 统一跳过。
         if (Mode == DeploymentMode.Plugins)
@@ -55,8 +58,7 @@ public sealed class GameDefinition
             return true;
         }
 
-        var key = PathNormalizer.ToKey(relativePath);
-        return ManagedPaths.Any(managed => PathNormalizer.MatchesManaged(key, managed));
+        return ManagedPaths.Any(managed => PathNormalizer.MatchesManaged(pathKey, managed));
     }
 
     /// <summary>

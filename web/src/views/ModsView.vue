@@ -108,7 +108,7 @@ const slotDialog = ref<{
   error: string | null
 } | null>(null)
 
-/** 按 modId 缓存的详情预览图。 */
+/** 当前详情项的预览 URL（只保留一项；图片由本地虚拟主机直读，不再把 base64 图片过桥）。 */
 const previews = ref<Record<string, string>>({})
 
 /** Fluffy 合集：选中合集行时在中间栏编辑选项（selected=已勾选，hovered=详情展示项）。 */
@@ -1015,6 +1015,16 @@ const detailPreview = computed(() => {
   const mod = detailMod.value
   return mod ? previews.value[mod.id] ?? null : null
 })
+
+watch(
+  () => detailMod.value?.id ?? '',
+  (id) => {
+    // 只释放与当前详情项无关的旧预览；异步返回的旧请求结果不会再写入缓存。
+    if (Object.keys(previews.value).some((key) => key !== id)) {
+      previews.value = {}
+    }
+  },
+)
 const canInstallSelected = computed(() => {
   const row = selectedRow.value
   if (!row) return false
@@ -1658,12 +1668,10 @@ async function setManyEnabled(members: StagedMod[], selectedIds: string[], label
   await applyChanges(label)
 }
 
-const MAX_PREVIEW_CACHE = 12
 const previewLoading = new Set<string>()
 const previewMissing = new Set<string>()
-const previewOrder: string[] = []
 
-/** 按需加载预览图并限制缓存数量，避免选中大合集时一次加载全部 base64 图占满内存。 */
+/** 按需加载当前详情项预览 URL；只保留当前一项，切换 mod/悬停项时释放旧项。 */
 async function loadPreview(modId: string) {
   if (previews.value[modId] || previewLoading.has(modId) || previewMissing.has(modId)) {
     return
@@ -1675,15 +1683,9 @@ async function loadPreview(modId: string) {
       modId,
     })
     if (result.preview) {
-      const next = { ...previews.value, [modId]: result.preview }
-      previewOrder.push(modId)
-      while (previewOrder.length > MAX_PREVIEW_CACHE) {
-        const oldest = previewOrder.shift()!
-        if (oldest !== modId) {
-          delete next[oldest]
-        }
+      if (detailMod.value?.id === modId) {
+        previews.value = { [modId]: result.preview }
       }
-      previews.value = next
     } else {
       previewMissing.add(modId)
     }
@@ -1928,12 +1930,30 @@ async function importFluffy(path: string, keys: string[]) {
 }
 
 async function purge() {
+  const message = isSf6.value
+    ? '确定卸载该游戏的全部受管文件？被覆盖的原始文件会从备份还原；RRM 管理的服装槽位也会被卸载，被外部修改的槽位会保留并提示。'
+    : '确定卸载该游戏的全部受管文件？被覆盖的原始文件会从备份还原。'
   askConfirm(
     '卸载全部 mod',
-    '确定卸载该游戏的全部受管文件？被覆盖的原始文件会从备份还原。',
+    message,
     '卸载全部',
     true,
-    () => runWithProgress('卸载全部', 'purge.run', { gameKey: props.gameKey }),
+    async () => {
+      const result = await runWithProgress<{
+        slotsRemoved?: string[]
+        slotsPreserved?: string[]
+        slotWarnings?: string[]
+      }>('卸载全部', 'purge.run', { gameKey: props.gameKey })
+      if (!result) return
+      const removed = result.slotsRemoved?.length ?? 0
+      const preserved = result.slotsPreserved?.length ?? 0
+      if (preserved > 0) {
+        const detail = result.slotWarnings?.length ? `：${result.slotWarnings[0]}` : ''
+        notice.value = `已卸载全部；服装槽位卸载 ${removed} 个，保留 ${preserved} 个${detail}`
+      } else if (removed > 0) {
+        notice.value = `已卸载全部，含 ${removed} 个服装槽位`
+      }
+    },
   )
 }
 

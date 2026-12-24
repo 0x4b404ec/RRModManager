@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using RRModManager.Core.Serialization;
 
 namespace RRModManager.Core.Deployment;
@@ -38,7 +39,11 @@ public sealed class Manifest
     public string GameKey { get; set; } = string.Empty;
     public string ToolVersion { get; set; } = string.Empty;
     public DateTimeOffset DeployedAt { get; set; }
+
+    [JsonConverter(typeof(CaseInsensitiveDictionaryConverter<ManifestEntry>))]
     public Dictionary<string, ManifestEntry> Entries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    [JsonConverter(typeof(CaseInsensitiveDictionaryConverter<OverwrittenEntry>))]
     public Dictionary<string, OverwrittenEntry> Overwritten { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public static Manifest CreateEmpty(string gameKey) => new()
@@ -56,19 +61,9 @@ public sealed class ManifestStore(string dataRoot)
 
     public string ManifestPath(string gameKey) => Path.Combine(StateDirectory(gameKey), "manifest.json");
 
-    public Manifest? Read(string gameKey)
-    {
-        var manifest = JsonIo.ReadFile<Manifest>(ManifestPath(gameKey));
-        if (manifest is null)
-        {
-            return null;
-        }
-
-        // JSON 反序列化出来的字典可能丢 comparer，统一补回大小写不敏感。
-        manifest.Entries = new Dictionary<string, ManifestEntry>(manifest.Entries, StringComparer.OrdinalIgnoreCase);
-        manifest.Overwritten = new Dictionary<string, OverwrittenEntry>(manifest.Overwritten, StringComparer.OrdinalIgnoreCase);
-        return manifest;
-    }
+    public Manifest? Read(string gameKey) =>
+        // Entries/Overwritten 的转换器直接生成大小写不敏感字典，不再整体复制一遍。
+        JsonIo.ReadFile<Manifest>(ManifestPath(gameKey));
 
     public void Write(Manifest manifest) => JsonIo.WriteFile(ManifestPath(manifest.GameKey), manifest);
 

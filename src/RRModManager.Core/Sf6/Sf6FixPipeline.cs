@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using RRModManager.Core.Deployment;
 using RRModManager.Core.Games;
 
@@ -42,24 +41,45 @@ internal sealed record Sf6FixOutcome(byte[] Data, bool Changed, IReadOnlyList<Sf
 internal static class Sf6FixPipeline
 {
     private static readonly HashSet<uint> UpgradableCrcTypes = [Sf6GameData.MaterialDataType];
-    private static readonly Regex TexSuffix = new(@"\.tex\.\d+$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public static Sf6FixContext CreateContext(GameDefinition game) => Sf6FixContext.Load(game.GameDirectory);
 
-    /// <summary>只对可能触发修复的路径读取/计算，避免计划阶段读取全部无关大文件。</summary>
+    /// <summary>
+    /// 只对可能触发修复的路径读取/计算，避免计划阶段读取全部无关大文件。
+    /// 用 span 后缀匹配，不重建归一化路径和小写字符串（planner 会对所有已启用文件调用）。
+    /// </summary>
     public static bool IsCandidate(string relativePath)
     {
-        var path = KpkaArchive.NormalizePath(relativePath).TrimStart('/');
-        var lower = path.ToLowerInvariant();
-        if (!path.Contains('/') && lower.EndsWith(".pak", StringComparison.Ordinal))
+        var span = relativePath.AsSpan().Trim(" \t\r\n".AsSpan());
+        var start = 0;
+        while (start < span.Length && span[start] is '/' or '\\')
+        {
+            start++;
+        }
+
+        span = span[start..];
+        if (span.IndexOfAny('/', '\\') < 0 &&
+            span.EndsWith(".pak", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
-        return lower.EndsWith(".user.2", StringComparison.Ordinal) ||
-               lower.EndsWith(".scn.20", StringComparison.Ordinal) ||
-               lower.EndsWith(".pfb.17", StringComparison.Ordinal) ||
-               TexSuffix.IsMatch(lower);
+        if (span.EndsWith(".user.2", StringComparison.OrdinalIgnoreCase) ||
+            span.EndsWith(".scn.20", StringComparison.OrdinalIgnoreCase) ||
+            span.EndsWith(".pfb.17", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var digitsStart = span.Length;
+        while (digitsStart > 0 && char.IsAsciiDigit(span[digitsStart - 1]))
+        {
+            digitsStart--;
+        }
+
+        return digitsStart < span.Length &&
+               digitsStart >= 4 &&
+               span[..digitsStart].EndsWith(".tex.", StringComparison.OrdinalIgnoreCase);
     }
 
     public static Sf6FixOutcome Apply(string relativePath, byte[] input, Sf6FixContext context)

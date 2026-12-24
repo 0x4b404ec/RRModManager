@@ -48,6 +48,26 @@ public class ModsRpcEnhancementTests
     }
 
     [Fact]
+    public void ModsPreviewReturnsLocalVirtualHostUrl()
+    {
+        using var env = new TestEnv();
+        var mod = env.ImportMod("Preview Mod", ("natives/a.txt", "a"));
+        var previewsDirectory = env.Session.LibraryFor("test").PreviewsDirectory;
+        Directory.CreateDirectory(previewsDirectory);
+        var fileName = mod.Id + ".jpg";
+        File.WriteAllBytes(Path.Combine(previewsDirectory, fileName), [0xFF, 0xD8, 0xFF, 0xD9]);
+        mod.PreviewFile = fileName;
+        env.Library.Save(mod);
+
+        var rpc = new RrmRpcService(env.Session, new AppIdentity("test", "test"));
+        using var document = Call(rpc, "mods.preview", $$"""{"gameKey":"test","modId":"{{mod.Id}}"}""");
+
+        Assert.Equal(
+            $"http://{RrmRpcService.PreviewHost}/test/{Uri.EscapeDataString(fileName)}",
+            document.RootElement.GetProperty("result").GetProperty("preview").GetString());
+    }
+
+    [Fact]
     public void ModsEnableManyUpdatesSelectionInOneCall()
     {
         using var env = new TestEnv();

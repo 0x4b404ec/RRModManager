@@ -6,6 +6,7 @@ using RRModManager.Core.Io;
 using RRModManager.Core.Library;
 using RRModManager.Core.Metadata;
 using RRModManager.Core.Planning;
+using RRModManager.Core.Slots;
 using RRModManager.Core.State;
 
 namespace RRModManager.Core.Application;
@@ -37,6 +38,21 @@ public sealed record GameRegistration(
     DeploymentMode Mode,
     IReadOnlyList<string> ManagedPaths,
     bool RequiresReframework);
+
+/// <summary>
+/// 「卸载全部」的结果：普通部署部分可能不存在（例如只安装了服装槽位、没有 manifest）；
+/// 转发 Deploy 字段保持既有 CLI/测试调用方式。
+/// </summary>
+public sealed record PurgeResult(DeployResult? Deploy, SlotBulkUninstallResult Slots)
+{
+    public string? TransactionId => Deploy?.TransactionId;
+    public int Written => Deploy?.Written ?? 0;
+    public int Removed => Deploy?.Removed ?? 0;
+    public int Restored => Deploy?.Restored ?? 0;
+    public int BackedUp => Deploy?.BackedUp ?? 0;
+    public IReadOnlyList<string> Preserved => Deploy?.Preserved ?? [];
+    public DeployPlan? Plan => Deploy?.Plan;
+}
 
 public sealed record FluffyLibraryImportResult(
     int ImportedSources,
@@ -1035,19 +1051,37 @@ public sealed class RrmSession
         return Deployer.Execute(game, plan, progress, ActivityNames.Deploy);
     }
 
-    public DeployResult Purge(string gameKey, IProgress<OperationProgress>? progress = null)
+    public PurgeResult Purge(string gameKey, IProgress<OperationProgress>? progress = null)
     {
         var game = Games.GetRequired(gameKey);
         GameProcessGuard.EnsureNotRunning(game);
-        var manifest = Manifests.Read(gameKey)
-            ?? throw new NeedsAttentionException($"游戏 '{gameKey}' 没有部署记录，无需卸载");
+        var manifest = Manifests.Read(gameKey);
 
-        var planner = new DeployPlanner(LibraryFor(gameKey), game);
-        var plan = planner.BuildPurge(manifest);
-        var result = Deployer.Execute(game, plan, progress, ActivityNames.Purge);
+        DeployResult? deployed = null;
+        if (manifest is not null)
+        {
+            var planner = new DeployPlanner(LibraryFor(gameKey), game);
+            var plan = planner.BuildPurge(manifest);
+            deployed = Deployer.Execute(game, plan, progress, ActivityNames.Purge);
+        }
+
+        // 服装槽位独立于 manifest：即使没有普通部署记录也要清理；被外部修改的槽位由 UninstallAll 保留并报告。
+        var slots = game.IsSf6
+            ? OutfitSlotService.UninstallAll(this, game)
+            : new SlotBulkUninstallResult([], [], []);
+
+        if (manifest is null && slots.RemovedCount == 0 && slots.PreservedCount == 0)
+        {
+            throw new NeedsAttentionException($"游戏 '{gameKey}' 没有部署记录，无需卸载");
+        }
+
         Selections.Clear(gameKey);
-        TryCleanupBackups();
-        return result;
+        if (manifest is not null)
+        {
+            TryCleanupBackups();
+        }
+
+        return new PurgeResult(deployed, slots);
     }
 
     public RecoverResult Recover(string gameKey)

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using SharpCompress.Archives;
 using SharpCompress.Readers;
@@ -55,7 +56,7 @@ public sealed class PackageSource : IDisposable
 
         using var input = entry.OpenEntryStream();
         using var output = new FileStream(
-            Fs.Long(destination), FileMode.Create, FileAccess.Write, FileShare.None, 128 * 1024);
+            Fs.Long(destination), FileMode.Create, FileAccess.Write, FileShare.None, 64 * 1024);
         input.CopyTo(output);
     }
 
@@ -89,18 +90,31 @@ public sealed class PackageSource : IDisposable
 
     public string Sha256(string entryKey)
     {
+        const int BufferSize = 64 * 1024;
         var entry = Get(entryKey);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         using var input = entry.OpenEntryStream();
-
-        var buffer = new byte[128 * 1024];
-        int read;
-        while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+        var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+        try
         {
-            hash.AppendData(buffer, 0, read);
-        }
+            int read;
+            while ((read = input.Read(buffer, 0, BufferSize)) > 0)
+            {
+                hash.AppendData(buffer, 0, read);
+            }
 
-        return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+            Span<byte> digest = stackalloc byte[32];
+            if (!hash.TryGetHashAndReset(digest, out var written))
+            {
+                throw new CryptographicException("SHA256 输出长度不足");
+            }
+
+            return Hashing.ToLowerHex(digest[..written]);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     public void Dispose() => archive.Dispose();

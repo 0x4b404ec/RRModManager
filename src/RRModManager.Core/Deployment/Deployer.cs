@@ -357,8 +357,9 @@ public sealed class Deployer(BackupStore backups, ManifestStore manifests, Journ
         }
 
         var manifest = Manifest.CreateEmpty(gameKey);
-        manifest.Entries = new Dictionary<string, ManifestEntry>(plan.NextEntries, StringComparer.OrdinalIgnoreCase);
-        manifest.Overwritten = new Dictionary<string, OverwrittenEntry>(plan.NextOverwritten, StringComparer.OrdinalIgnoreCase);
+        // DeployPlan 的字典本来就是最终内容且大小写不敏感，直接移交所有权，避免每次部署复制成千上万条记录。
+        manifest.Entries = plan.NextEntries;
+        manifest.Overwritten = plan.NextOverwritten;
         manifests.Write(manifest);
     }
 

@@ -65,7 +65,29 @@ internal sealed class JobRunner
         return new { jobId };
     }
 
+    private const long LargeJobAllocationThreshold = 8 * 1024 * 1024;
+
     private void Execute(string jobId, string payload)
+    {
+        var allocatedBefore = GC.GetTotalAllocatedBytes(false);
+        try
+        {
+            ExecuteCore(jobId, payload);
+        }
+        finally
+        {
+            // 大部署会临时生成 manifest/plan 等垃圾；结束后主动回收并压缩 LOH，
+            // 避免宿主私有内存按启用次数阶梯上涨。
+            if (GC.GetTotalAllocatedBytes(false) - allocatedBefore >= LargeJobAllocationThreshold)
+            {
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode =
+                    System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            }
+        }
+    }
+
+    private void ExecuteCore(string jobId, string payload)
     {
         var progress = new JobProgress(this, jobId);
         string? reply;

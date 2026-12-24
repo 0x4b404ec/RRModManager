@@ -576,18 +576,37 @@ public static class CliRunner
                 result.Removed,
                 result.Restored,
                 result.Preserved,
+                SlotsRemoved = result.Slots.RemovedSlotIds,
+                SlotsPreserved = result.Slots.PreservedSlotIds,
+                SlotWarnings = result.Slots.Warnings,
             }));
             return 0;
         }
 
-        stdout.WriteLine($"卸载完成（事务 {result.TransactionId}）");
-        stdout.WriteLine($"  删除 {result.Removed} · 还原 {result.Restored}");
-        if (result.Preserved.Count > 0)
+        if (result.Deploy is not null)
         {
-            stdout.WriteLine($"  保留 {result.Preserved.Count} 个被改动过的文件（请人工确认）：");
-            foreach (var path in result.Preserved.Take(20))
+            stdout.WriteLine($"卸载完成（事务 {result.TransactionId}）");
+            stdout.WriteLine($"  删除 {result.Removed} · 还原 {result.Restored}");
+            if (result.Preserved.Count > 0)
             {
-                stdout.WriteLine($"    - {path}");
+                stdout.WriteLine($"  保留 {result.Preserved.Count} 个被改动过的文件（请人工确认）：");
+                foreach (var path in result.Preserved.Take(20))
+                {
+                    stdout.WriteLine($"    - {path}");
+                }
+            }
+        }
+        else
+        {
+            stdout.WriteLine("卸载完成（无普通部署记录，已清理服装槽位）");
+        }
+
+        if (result.Slots.RemovedCount > 0 || result.Slots.PreservedCount > 0)
+        {
+            stdout.WriteLine($"  服装槽位：卸载 {result.Slots.RemovedCount} 个 · 保留 {result.Slots.PreservedCount} 个");
+            foreach (var warning in result.Slots.Warnings)
+            {
+                stdout.WriteLine($"    - {warning}");
             }
         }
 
